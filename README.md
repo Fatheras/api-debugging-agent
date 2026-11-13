@@ -49,3 +49,17 @@ must remain in a separate operator environment.
 Contributor instructions: read `AGENTS.md` and relevant implementation-plan
 sections, keep `uv.lock` with dependency changes, run focused offline tests, and
 record actual compatibility outcomes. See [compatibility](docs/compatibility.md).
+
+The tiny synthetic pagination scenario uses a real loopback HTTP server with
+three fixture pages. Run its integration smoke test separately:
+
+```bash
+uv run --offline --frozen pytest -q -m integration tests/integration/test_pagination.py
+```
+
+This requires permission to bind a loopback socket, but needs no cloud access or
+credentials. The test checks the same client against the same fixture with an
+incorrect and a corrected continuation-field configuration, asserting both IDs
+and the server-observed request targets. Expected IDs remain in the test fixture.
+The runtime code lives in `src/api_debugger/lab/`; configuration preflight remains
+offline and does not run the HTTP experiment.

@@ -1,7 +1,7 @@
 # Phase 0 compatibility record
 
-Observed 2026-11-13 on Linux x86_64. This delivery covers offline bootstrap and
-configuration validation only. The complete Phase 0 acceptance gate remains open.
+Observed 2026-11-13 on Linux x86_64. This delivery covers offline bootstrap,
+configuration validation, and the deterministic HTTP pagination slice. The complete Phase 0 acceptance gate remains open.
 No billable probes, provider calls, or cloud authentication were performed.
 
 ## Exact versions
@@ -36,7 +36,7 @@ The host initially had Python 3.12.3 and no uv or Python 3.13. uv's installer
 installed uv into `/tmp/api-debugger-tools`. Python and uv caches were deliberately
 kept in writable `/tmp` directories. The initial sandboxed uv download, Python
 download, and dependency resolution failed with DNS errors; authorized retries
-with network access succeeded. No application probe needed network access.
+with network access succeeded. Bootstrap/configuration probes needed no network access.
 A first `uv pip list` without a cache override failed because the host's default
 cache directory was read-only; the invocation below succeeded.
 
@@ -82,8 +82,8 @@ git diff --check
 The example profile and all validation ceilings/source precedence are documented
 in `README.md` and `.env.example`. No inference credentials, database clients,
 provider SDKs, or operator credentials are consumed. The strict-msgpack process
-flag is validated, but actual serializer behavior remains untested. Tests use
-`offline`; `integration` and `live` markers are registered for future work.
+flag is validated, but actual serializer behavior remains untested. Configuration tests use `offline`; the pagination smoke uses `integration`.
+The `live` marker is registered for future explicitly authorized provider work.
 
 ## Remaining section 19 probes
 
@@ -95,10 +95,64 @@ flag is validated, but actual serializer behavior remains untested. Tests use
 | 4. Schema bridge | not_run | Installed provider/MCP SDK contracts and failure cases |
 | 5. Structured output | not_run | Model report parsing and invalid-output path |
 | 6. Checkpoint | not_run | PostgreSQL restart/resume, effective strict msgpack, unsupported type rejection |
-| 7. Tiny diagnostic slice | not_run | Actual pagination defect and independent repair verification |
+| 7. Tiny diagnostic slice (deterministic HTTP) | passed | Real loopback defect/repaired trials and independent fixture assertions; no model-generated candidate claimed |
 | 8. Embedding smoke | not_run | Pinned CPU artifacts, retrieval, container size, timing and memory |
 | 9. Retry/accounting | not_run | Physical attempts, reservations, failure/restart/cancellation boundaries |
 | 10. Redaction/context beyond config errors | not_run | Interleaved runs, headers/URLs/tool errors/artifacts/span sinks |
 | Dependency probes and local artifact/manifest checks | not_run | Database/MCP/identity connectivity, artifact presence and embedding manifests |
 
 No complete Phase 0 probe is claimed passed merely because modules import.
+
+
+## Tiny pagination slice (2026-11-13)
+
+The synthetic API and configurable client use only the Python standard library
+and the already installed Pydantic dependency. No dependencies or lockfile
+changed. The versions above remain in use; rechecked CPython 3.13.18 and
+uv 0.13.8 for this run.
+
+The test fixture owns five explicit expected customer IDs and an independent
+request-sequence oracle. The runtime API receives only executable page payloads,
+with two customers on each of the first two pages and one on the final page.
+No expected total or grading information is exposed by HTTP. Both trials use the
+same `CustomerClient` instance and the same running server, bound to an ephemeral
+`127.0.0.1` port. Only the continuation-field configuration changes.
+
+Exact commands:
+
+```bash
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache UV_PYTHON_INSTALL_DIR=/tmp/api-debugger-python /tmp/api-debugger-tools/uv run --frozen pytest -q -m integration tests/integration/test_pagination.py
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache UV_PYTHON_INSTALL_DIR=/tmp/api-debugger-python /tmp/api-debugger-tools/uv run --frozen pytest -q -m offline
+```
+
+| Check | Status | Observed outcome |
+| --- | --- | --- |
+| Initial sandbox integration invocation | failed | Exit 1, socket creation denied with `PermissionError: [Errno 1] Operation not permitted` before serving HTTP |
+| Integration smoke, same command with authorized socket access outside sandbox | passed | Exit 0, **1 passed in 0.07s** |
+| Existing offline suite | passed | Exit 0, **101 passed, 1 deselected in 0.63s**; integration test excluded by marker |
+| Wrong continuation field (`continuation_token`) | passed | Imported exactly `cust-101`, `cust-205`; server observed exactly one request |
+| Correct continuation field (`next_cursor`) | passed | Imported `cust-101`, `cust-205`, `cust-309`, `cust-412`, `cust-518` exactly once; server observed exactly three requests |
+
+Server-observed request targets, asserted literally by the fixture:
+
+```text
+Wrong configuration:
+/v1/customers
+
+Correct configuration:
+/v1/customers
+/v1/customers?cursor=batch%2F2+%2B%3D
+/v1/customers?cursor=batch%2F3+%3F%26
+```
+
+The second and third requests forward, respectively, `batch/2 +=` and
+`batch/3 ?&` from their preceding response. The server rejects unknown cursors,
+so the successful full import also exercises decoding of those query values.
+The test retains the first trial's request evidence after the repair. The client
+has explicit finite per-request timeouts and a three-request default ceiling;
+the server shuts down through a context manager, including on assertion failure.
+
+This proves the deterministic pagination slice, with a test-selected candidate.
+Model-driven diagnosis/candidate selection remains `not_run`; the complete
+Phase 0 gate and all other outstanding probes above remain open. Routine
+configuration preflight does not start this server or issue HTTP requests.
