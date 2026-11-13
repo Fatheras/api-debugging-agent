@@ -1,0 +1,22 @@
+[project]
+name = "api-debugger"
+version = "0.1.0"
+description = "Offline bootstrap and configuration preflight for the API debugging agent"
+requires-python = "==3.13.*"
+dependencies = ["pydantic-settings>=2.12,<3"]
+
+[dependency-groups]
+dev = ["pytest>=9,<10"]
+
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers"
+markers = [
+  "offline: no network or cloud credentials required",
+  "integration: requires explicitly provisioned local services",
+  "live: explicitly authorized bounded provider calls",
+]

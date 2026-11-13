@@ -1,0 +1,143 @@
+"""Configuration boundaries exercised without credentials or network access."""
+
+import json
+import os
+import socket
+import subprocess
+import sys
+from decimal import Decimal
+
+import pytest
+from pydantic import ValidationError
+
+from api_debugger.cli import main
+from api_debugger.config import CommonSettings, LiveWorkerSettings
+
+pytestmark = pytest.mark.offline
+
+LIVE = {
+    "AGENT_MODEL_ID": "example-model",
+    "AGENT_MODEL_API_VERSION": "v1",
+    "GOOGLE_CLOUD_PROJECT": "example-project",
+    "GOOGLE_CLOUD_LOCATION": "example-location",
+    "LANGGRAPH_STRICT_MSGPACK": "true",
+    "MAX_MODEL_TURNS": "15",
+    "MAX_TOOL_CALLS": "25",
+    "MAX_TRIALS": "3",
+    "MAX_LAB_HTTP_REQUESTS": "100",
+    "MAX_RUN_TOKENS": "20000",
+    "MAX_MODEL_OUTPUT_TOKENS": "2000",
+    "MAX_ATTEMPTS_PER_REQUEST": "3",
+    "MAX_ACTIVE_SECONDS": "300",
+    "MAX_ESTIMATED_RUN_COST": "0.50",
+}
+BUDGETS = [key for key in LIVE if key.startswith("MAX_")]
+
+
+@pytest.fixture(autouse=True)
+def isolated_environment(monkeypatch):
+    for key in list(os.environ):
+        monkeypatch.delenv(key)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("offline code attempted networking")
+
+    monkeypatch.setattr(socket, "socket", forbidden)
+    monkeypatch.setattr(socket, "create_connection", forbidden)
+    monkeypatch.setattr(socket, "getaddrinfo", forbidden)
+
+
+def live_env(monkeypatch):
+    for key, value in LIVE.items():
+        monkeypatch.setenv(key, value)
+
+
+def invoke(capsys, component="worker", mode="live"):
+    code = main(["preflight", "--component", component, "--mode", mode])
+    output = capsys.readouterr()
+    assert output.err == ""
+    return code, json.loads(output.out), output.out
+
+
+def test_valid_live_settings(monkeypatch, capsys):
+    live_env(monkeypatch)
+    assert LiveWorkerSettings().max_estimated_run_cost == Decimal("0.50")
+    code, report, output = invoke(capsys)
+    assert code == 0
+    assert report["checks"][0] == {"check": "configuration", "status": "passed"}
+    assert all(LIVE[key] not in output for key in ("AGENT_MODEL_ID", "GOOGLE_CLOUD_PROJECT"))
+    assert next(check for check in report["checks"] if check["check"] == "model_access")["status"] == "not_run"
+
+
+def test_lab_without_google_or_dotenv(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text("APP_EXPOSURE_MODE=invalid\n")
+    assert invoke(capsys, "lab", "deterministic")[0] == 0
+
+
+@pytest.mark.parametrize("field", list(LIVE))
+def test_every_live_setting_is_required(field, monkeypatch, capsys):
+    live_env(monkeypatch)
+    monkeypatch.delenv(field)
+    code, report, _ = invoke(capsys)
+    assert code != 0
+    assert {"field": field.lower(), "type": "missing"} in report["checks"][0]["errors"]
+
+
+@pytest.mark.parametrize("field", BUDGETS)
+@pytest.mark.parametrize("value", ["0", "-1", "NaN", "Infinity", "-Infinity", "inf", "1e1000"])
+def test_bad_budgets_fail(field, value, monkeypatch, capsys):
+    live_env(monkeypatch)
+    monkeypatch.setenv(field, value)
+    code, report, _ = invoke(capsys)
+    assert code != 0
+    assert report["checks"][0]["errors"][0]["field"] == field.lower()
+
+
+@pytest.mark.parametrize("field", ["AGENT_MODEL_ID", "AGENT_MODEL_API_VERSION", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION"])
+@pytest.mark.parametrize("value", ["", "  "])
+def test_nonempty_identifiers(field, value, monkeypatch, capsys):
+    live_env(monkeypatch)
+    monkeypatch.setenv(field, value)
+    assert invoke(capsys)[0] != 0
+
+
+@pytest.mark.parametrize("field,value", [("MAX_ATTEMPTS_PER_REQUEST", "4"), ("MAX_ACTIVE_SECONDS", "86401"), ("MAX_ESTIMATED_RUN_COST", "1001"), ("MAX_MODEL_TURNS", "1000001"), ("MAX_MODEL_OUTPUT_TOKENS", "20001"), ("LANGGRAPH_STRICT_MSGPACK", "false"), ("APP_EXPOSURE_MODE", "public"), ("ARTIFACT_BACKEND", "unknown"), ("ARTIFACT_BACKEND", "gcs")])
+def test_upper_bounds_and_compatible_settings(field, value, monkeypatch, capsys):
+    live_env(monkeypatch)
+    monkeypatch.setenv(field, value)
+    assert invoke(capsys)[0] != 0
+
+
+def test_sanitized_errors(monkeypatch, capsys):
+    live_env(monkeypatch)
+    canary = "https://user:CANARY_SECRET@host/private?token=CANARY_SECRET"
+    monkeypatch.setenv("MAX_RUN_TOKENS", canary)
+    monkeypatch.setenv("LANGGRAPH_STRICT_MSGPACK", canary)
+    monkeypatch.setenv("DATABASE_URL", canary)
+    code, report, output = invoke(capsys)
+    assert code != 0
+    assert "CANARY" not in output
+    assert "https://" not in output
+    assert report["checks"][0]["errors"] == [
+        {"field": "langgraph_strict_msgpack", "type": "literal_error"},
+        {"field": "max_run_tokens", "type": "int_parsing"},
+    ]
+    with pytest.raises(ValidationError) as error:
+        LiveWorkerSettings()
+    assert "CANARY" not in str(error.value)
+
+
+def test_explicit_local_profile_environment_precedence(tmp_path, monkeypatch):
+    path = tmp_path / ".env"
+    path.write_text("LOG_LEVEL=DEBUG\n")
+    monkeypatch.setenv("LOG_LEVEL", "ERROR")
+    assert CommonSettings(_env_file=path).log_level == "ERROR"
+
+
+@pytest.mark.parametrize("component,mode,env,expected", [("lab", "deterministic", {}, 0), ("worker", "live", LIVE, 0), ("worker", "live", {}, 1)])
+def test_module_exit_codes(component, mode, env, expected):
+    result = subprocess.run([sys.executable, "-m", "api_debugger.cli", "preflight", "--component", component, "--mode", mode], env=env, capture_output=True, text=True)
+    assert result.returncode == expected
+    assert result.stderr == ""
+    assert json.loads(result.stdout)["component"] == component

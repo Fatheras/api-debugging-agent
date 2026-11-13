@@ -1,0 +1,51 @@
+# API debugging agent
+
+Phase 0 currently implements offline bootstrap and configuration preflight.
+Use uv and the CPython 3.13.18 patch pinned in `.python-version`:
+
+```bash
+uv sync --frozen
+uv run python -m api_debugger.cli preflight --component lab --mode deterministic
+# Bash: explicitly export the example local profile (replace example IDs for real use).
+set -a
+source .env.example
+set +a
+uv run python -m api_debugger.cli preflight --component worker --mode live
+uv run --offline --frozen pytest -q -m offline
+```
+
+Once installed, both preflight commands work offline. Set `UV_OFFLINE=1` to
+also disable uv's network access. Live mode checks configuration only; success
+does not prove authentication, model access, or strict-msgpack serializer behavior.
+The JSON report marks those probes `not_run`. No provider SDK is installed and
+no credentials are read. Dependency checks and billable probes are future work.
+Only lab/deterministic and worker/live are currently supported.
+
+`config.py` owns reusable Pydantic settings validation for startup and preflight.
+The CLI reads process environment, then defaults; it never automatically reads
+`.env`. Explicit local callers may pass `_env_file=...` to the settings classes;
+precedence is constructor values, process environment, that file, defaults.
+Deployment should inject environment settings and never pass `_env_file`.
+Export `LANGGRAPH_STRICT_MSGPACK=true` before any future serializer imports.
+No settings dumps or exception text are emitted. Validation failures contain
+only field paths and error types (`$` denotes a cross-field validation error).
+
+Every live budget in `.env.example` is required, finite, and strictly positive.
+Counts must be integers. Bootstrap safety upper bounds are 1,000,000 for model,
+tool, trial, HTTP and per-output token counts; 1,000,000,000 run tokens; 3
+transport attempts; 86,400 active seconds; and USD 1,000 estimated run cost.
+These are validation guardrails, not measured provider limits. Output tokens
+cannot exceed run tokens; transport attempts cannot exceed model attempts.
+Costs use `Decimal` in USD. Example ceilings are explicit local examples, not
+production defaults or a provider-account billing cap.
+
+Exposure currently permits only `private`; artifact backend permits `local` or
+`gcs` (the latter requires a nonempty bucket). Artifact availability is not yet
+probed. Future database, MCP, embedding, and operator settings are documented as
+comments in `.env.example` and are not consumed by this bootstrap. Add their
+component-specific contracts when implementing those consumers; owner settings
+must remain in a separate operator environment.
+
+Contributor instructions: read `AGENTS.md` and relevant implementation-plan
+sections, keep `uv.lock` with dependency changes, run focused offline tests, and
+record actual compatibility outcomes. See [compatibility](docs/compatibility.md).

@@ -1,0 +1,83 @@
+"""Shared startup/preflight settings. No implicit dotenv or network access."""
+
+from decimal import Decimal
+from typing import Annotated, Literal
+
+from pydantic import Field, ValidationError, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+Identifier = Annotated[str, Field(min_length=1, max_length=256)]
+Count = Annotated[int, Field(gt=0, le=1_000_000)]
+
+
+class CommonSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=None,
+        extra="ignore",
+        hide_input_in_errors=True,
+        str_strip_whitespace=True,
+        allow_inf_nan=False,
+    )
+
+    app_exposure_mode: Literal["private"] = "private"
+    artifact_backend: Literal["local", "gcs"] = "local"
+    artifact_bucket: Identifier | None = None
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+    log_format: Literal["json", "text"] = "json"
+    otel_service_name: Identifier = "api-debugger"
+
+    @model_validator(mode="after")
+    def check_artifact_backend(self) -> "CommonSettings":
+        if self.artifact_backend == "gcs" and self.artifact_bucket is None:
+            raise ValueError("artifact bucket required")
+        return self
+
+
+class LabSettings(CommonSettings):
+    """The deterministic bootstrap does not consume Google settings."""
+
+
+class LiveWorkerSettings(CommonSettings):
+    """Explicit ceilings; no production budget defaults or provider fallback."""
+
+    agent_model_id: Identifier
+    agent_model_api_version: Identifier
+    google_cloud_project: Identifier
+    google_cloud_location: Identifier
+    langgraph_strict_msgpack: Literal["true"]
+    max_model_turns: Count
+    max_tool_calls: Count
+    max_trials: Count
+    max_lab_http_requests: Count
+    max_run_tokens: Annotated[int, Field(gt=0, le=1_000_000_000)]
+    max_model_output_tokens: Annotated[int, Field(gt=0, le=1_000_000)]
+    max_attempts_per_request: Annotated[int, Field(gt=0, le=3)]
+    max_active_seconds: Annotated[float, Field(gt=0, le=86_400)]
+    max_estimated_run_cost: Annotated[Decimal, Field(gt=0, le=Decimal("1000"))]
+
+    @model_validator(mode="after")
+    def check_budget_relationships(self) -> "LiveWorkerSettings":
+        if self.max_model_output_tokens > self.max_run_tokens:
+            raise ValueError("output allowance exceeds run allowance")
+        if self.max_attempts_per_request > self.max_model_turns:
+            raise ValueError("transport allowance exceeds model allowance")
+        return self
+
+
+def load_settings(
+    component: Literal["lab", "worker"], mode: Literal["deterministic", "live"]
+) -> CommonSettings:
+    """Instantiate the same classes future component startup will use."""
+    if component == "lab" and mode == "deterministic":
+        return LabSettings()
+    if component == "worker" and mode == "live":
+        return LiveWorkerSettings()
+    raise ValueError("unsupported component/mode")
+
+
+def safe_validation_errors(error: ValidationError) -> list[dict[str, str]]:
+    """Never include input, messages, context, URLs, or raw exception strings."""
+    return [
+        {"field": ".".join(str(part) for part in item["loc"]) or "$", "type": item["type"]}
+        for item in error.errors(include_input=False, include_context=False, include_url=False)
+    ]
