@@ -162,3 +162,30 @@ def test_live_probe_requires_additional_settings(monkeypatch, capsys):
 def test_live_probe_rejects_lab(capsys):
     assert main(["preflight", "--component", "lab", "--mode", "deterministic", "--live-probe"]) == 1
     assert json.loads(capsys.readouterr().out)["checks"][0]["status"] == "failed"
+
+
+def test_probe_selector_requires_live_flag(monkeypatch, capsys):
+    live_env(monkeypatch)
+    assert main(["preflight", "--component", "worker", "--mode", "live",
+                 "--probe", "structured-output"]) == 1
+    assert json.loads(capsys.readouterr().out)["checks"][0]["status"] == "failed"
+
+
+def test_default_live_probe_remains_round_trip(monkeypatch, capsys):
+    from api_debugger import live_probe
+
+    live_env(monkeypatch)
+    for key, value in {
+        "PROBE_REQUEST_TIMEOUT_SECONDS": "5", "PROBE_INPUT_TOKEN_ALLOWANCE": "4000",
+        "PROBE_INPUT_USD_PER_MILLION": "1", "PROBE_OUTPUT_USD_PER_MILLION": "5",
+        "PROBE_PRICING_REVISION": "test-v1",
+    }.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(live_probe, "manual_probe", lambda settings: {"selected": "round-trip"})
+
+    def unexpected(settings):
+        raise AssertionError("structured output must require explicit selection")
+
+    monkeypatch.setattr(live_probe, "manual_structured_probe", unexpected)
+    assert main(["preflight", "--component", "worker", "--mode", "live", "--live-probe"]) == 0
+    assert json.loads(capsys.readouterr().out)["checks"][-1]["selected"] == "round-trip"

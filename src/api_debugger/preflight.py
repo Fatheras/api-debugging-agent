@@ -9,9 +9,11 @@ from pydantic_settings import SettingsError
 from api_debugger.config import LiveProbeSettings, load_settings, safe_validation_errors
 
 
-def run_preflight(component: str, mode: str, live_probe: bool = False) -> tuple[dict, int]:
+def run_preflight(component: str, mode: str, live_probe: bool = False, probe: str | None = None) -> tuple[dict, int]:
     checks = []
     try:
+        if probe is not None and (not live_probe or probe not in ("round-trip", "structured-output")):
+            raise ValueError("probe selector requires live probe")
         load_settings(component, mode)
         if live_probe:
             if (component, mode) != ("worker", "live"):
@@ -31,9 +33,10 @@ def run_preflight(component: str, mode: str, live_probe: bool = False) -> tuple[
         checks.append({"check": name, "status": "not_run"})
     if live_probe and not any(check["status"] == "failed" for check in checks):
         try:
-            from api_debugger.live_probe import manual_probe
+            from api_debugger.live_probe import manual_probe, manual_structured_probe
 
-            outcome = manual_probe(settings)
+            runner = manual_structured_probe if probe == "structured-output" else manual_probe
+            outcome = runner(settings)
         except Exception:
             # Provider/ADC/MCP errors can carry secrets, request URLs or content.
             checks.append({"check": "live_probe", "status": "failed",

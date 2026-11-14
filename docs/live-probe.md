@@ -1,6 +1,8 @@
 # Manual Phase 0 Gemini/MCP probe
 
-Live result: **not_run**. No real inference was executed during implementation.
+Round-trip live result: **passed**, as reported by the operator in
+[compatibility.md](compatibility.md). Automated implementation checks used stub
+transports. The structured-output live result is recorded separately below.
 
 Use CPython 3.13.18 and `uv sync --frozen`. The probe uses Google Cloud ADC,
 `google-genai` GenerateContent, and your existing verified model/project/location/
@@ -69,3 +71,33 @@ Durable accounting is **pending**. Reservations are process-local and do not
 survive a crash or prevent a second process from spending. There is no database
 checkpoint/restart claim, price verification, or provider-account billing guarantee.
 The broader multiple-call/schema/structured-final-report Phase 0 probes remain open.
+
+## Structured-output probe
+
+Structured-output live result: **not_run** until the operator runs it. Automated
+verification uses the existing stub HTTP transport. The separately recorded
+round-trip live success does not establish structured-output support.
+
+Reuse the ADC, target, pricing, and timeout environment above. This selector
+sends exactly one GenerateContent request, with JSON MIME type and a response
+schema requiring `summary` and integer `observed_record_count`. It uses a small
+synthetic observation of two customer records and a continuation marker, without
+starting MCP or the HTTP lab. Strict Pydantic validation rejects coercion and
+extra fields, and the reported count must equal the input observation. Failure
+returns a sanitized `probe_failed` error without model output or validation text.
+Retries, automatic function execution, and automatic continuation are disabled.
+
+```bash
+export MAX_MODEL_TURNS=1 MAX_ATTEMPTS_PER_REQUEST=1
+uv run --frozen python -m api_debugger.cli preflight --component worker --mode live --live-probe --probe structured-output
+```
+
+The probe reserves one request's token/cost allowance through the same process-local
+reservation path and checks time and input size before sending. The existing
+positive worker settings remain required; keep the other environment values
+above. There is no output-repair request. Durable accounting remains pending.
+A selector requires `--live-probe`; plain preflight remains offline.
+
+With no `--probe` selector, `--live-probe` still selects the two-request MCP
+round trip. `--probe round-trip` selects it explicitly; restore
+`MAX_MODEL_TURNS=2` before switching back to that probe.

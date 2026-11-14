@@ -98,7 +98,7 @@ The `live` marker is registered for future explicitly authorized provider work.
 | 3. Multiple tool calls | not_run | Ordered multiple-call responses and matching tool results |
 | 3/6. Real-provider continuation after PostgreSQL restart | not_run | Restart verification used a stub model transport only |
 | 4. Schema bridge | not_run | Installed provider/MCP SDK contracts and failure cases |
-| 5. Structured output | not_run | Model report parsing and invalid-output path |
+| 5. Structured output (real provider) | not_run | Strict report parsing and invalid-output stub cases passed; operator structured-output run remains pending |
 | 6. Local checkpoint restart | passed | Same-thread PostgreSQL restart, strict msgpack, blocked unregistered constructor; see the checkpoint record below |
 | 7. Tiny diagnostic slice (deterministic HTTP) | passed | Real loopback defect/repaired trials and independent fixture assertions; no model-generated candidate claimed |
 | 8. CPU embedding retrieval smoke | passed | Pinned artifacts, 384-dimensional vectors, real pgvector cosine ranking, fresh-process cached load/RSS; image size not_run, see record below |
@@ -500,3 +500,66 @@ git diff --check
 
 Plain preflight does not import or initialize FastEmbed, download artifacts, or
 connect to PostgreSQL. The complete Phase 0 gate remains open for other probes.
+
+## Structured-output probe (2026-11-14)
+
+**Structured-output live result: not_run.** The operator has not yet run this
+selector. The earlier operator-reported Gemini/MCP round-trip success remains
+separate and does not prove structured-output support.
+
+The worker preflight now accepts `--live-probe --probe structured-output`.
+Without a selector, `--live-probe` still runs the existing two-turn round trip;
+`--probe round-trip` selects that path explicitly. A selector without
+`--live-probe` is rejected without inference. Plain preflight remains offline.
+
+The new probe shares the Gemini adapter, request timeout, input-size check,
+Decimal token/cost reservation path, and post-response usage checks with the
+round-trip probe. It reserves a one-request allowance, and works with
+`MAX_MODEL_TURNS=1`; the default round trip still requires two allowances.
+SDK retries, automatic function execution, and automatic continuation are
+disabled. It requests JSON with a schema for `summary` and
+`observed_record_count`, using a synthetic pagination observation with count 2.
+Strict Pydantic validation forbids coercion and extra fields; the count is also
+checked against the supplied observation. Invalid output produces the sanitized
+CLI `probe_failed` error, with no raw report or validation exception. There is
+no repair attempt, MCP invocation, or lab HTTP request on this path.
+
+Exact focused test command and observed result:
+
+```bash
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache uv run --frozen pytest -q tests/integration/test_structured_output_probe.py
+```
+
+| Check | Status | Observed outcome |
+| --- | --- | --- |
+| Parameterized structured-output stub test | passed | Exit 0; **2 passed in 0.52s** |
+| Valid report | passed | Strict integer count 2 accepted; CLI success; exactly 1 physical GenerateContent HTTP request |
+| Valid JSON with wrong count type | passed | String `"2"` rejected; nonzero CLI exit; exactly 1 physical request; safe error object and no canary summary in output |
+| Outbound schema | passed | Both cases assert JSON MIME type, required string/integer fields, no extra fields, and no tool declaration |
+| Offline regressions | passed | Exit 0; **111 passed, 10 deselected in 1.21s**; includes selector gating and unchanged default round-trip selection |
+| Default round-trip stub regressions | passed | Exit 0; **5 passed in 1.41s**; shared GenerateContent helper preserves the prior loop |
+| Real structured-output model run | not_run | Manual command added to `docs/live-probe.md` |
+| Durable accounting | not_run | Process-local reservations only, unchanged |
+
+No dependency changes were needed: CPython 3.13.18, uv 0.13.8, google-genai
+3.3.0, Pydantic 2.14.3, and pytest 9.2.0 remain locked as previously recorded.
+The old session's `/tmp/api-debugger-tools/uv` path was absent (initial attempted
+test command exited 127); subsequent checks used installed `uv` from PATH.
+
+Regression commands:
+
+```bash
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache uv run --frozen pytest -q -m offline
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache uv run --frozen pytest -q tests/integration/test_model_mcp_probe.py
+git diff --check
+```
+
+The initial round-trip regression attempt in the sandbox failed in all five
+cases before HTTP because loopback socket creation was denied. It was rerun
+with authorized local socket access; model inference remained stubbed.
+
+Manual command (with the environment documented in `docs/live-probe.md`):
+
+```bash
+uv run --frozen python -m api_debugger.cli preflight --component worker --mode live --live-probe --probe structured-output
+```

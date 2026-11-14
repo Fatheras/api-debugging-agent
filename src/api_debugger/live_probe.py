@@ -17,6 +17,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from api_debugger.config import LiveProbeSettings
 from api_debugger.lab.customer_api import CustomerAPI
@@ -58,7 +59,10 @@ def unpack_content(envelope: str) -> types.Content:
 class ProbeLimits:
     """Conservative local reservations: unknown outcomes never refund allowance."""
 
-    def __init__(self, settings: LiveProbeSettings):
+    def __init__(self, settings: LiveProbeSettings, *, model_request_limit: int = 2):
+        if model_request_limit not in (1, 2):
+            raise ValueError("unsupported model request limit")
+        self.model_request_limit = model_request_limit
         self.settings = settings
         self.deadline = time.monotonic() + settings.max_active_seconds
         self.model_requests = self.tool_calls = self.lab_requests = 0
@@ -73,9 +77,9 @@ class ProbeLimits:
             + settings.max_model_output_tokens * settings.probe_output_usd_per_million
         ) / Decimal(1_000_000)
         # Refuse a partial experiment before the first send.
-        if (settings.max_model_turns < 2
-                or 2 * self.per_request_tokens > settings.max_run_tokens
-                or 2 * self.per_request_cost > settings.max_estimated_run_cost):
+        if (settings.max_model_turns < model_request_limit
+                or model_request_limit * self.per_request_tokens > settings.max_run_tokens
+                or model_request_limit * self.per_request_cost > settings.max_estimated_run_cost):
             raise ProbeFailure("insufficient_probe_budget")
         self.check_time()
 
@@ -90,7 +94,7 @@ class ProbeLimits:
         size = len(json.dumps([c.model_dump(mode="json") for c in contents]).encode())
         if size > self.settings.probe_input_token_allowance:
             raise ProbeFailure("input_allowance_exceeded")
-        if (self.model_requests >= min(2, self.settings.max_model_turns)
+        if (self.model_requests >= min(self.model_request_limit, self.settings.max_model_turns)
                 or self.tokens + self.per_request_tokens > self.settings.max_run_tokens
                 or self.cost + self.per_request_cost > self.settings.max_estimated_run_cost):
             raise ProbeFailure("probe_budget_exhausted")
@@ -218,19 +222,7 @@ async def run_probe(settings: LiveProbeSettings, lab_url: str, client=None) -> d
                                 max_output_tokens=settings.max_model_output_tokens,
                                 candidate_count=1,
                             )
-                            # Include declaration/config bytes in the allowance.
-                            limits.reserve_model(contents + [types.Content(parts=[
-                                types.Part(text=config.model_dump_json())])])
-                            async with asyncio.timeout(settings.probe_request_timeout_seconds):
-                                response = await client.aio.models.generate_content(
-                                    model=settings.agent_model_id, contents=contents, config=config)
-                            usage = response.usage_metadata
-                            if usage and (
-                                (usage.prompt_token_count or 0) > settings.probe_input_token_allowance
-                                or (usage.total_token_count or 0) > limits.per_request_tokens
-                            ):
-                                raise ProbeFailure("reported_usage_exceeded_reservation")
-                            return response
+                            return await generate_once(client, settings, limits, contents, config)
 
                         first = await generate("ANY")
                         if not first.candidates or first.candidates[0].content is None:
@@ -286,3 +278,72 @@ def manual_probe(settings: LiveProbeSettings) -> dict:
     ProbeLimits(settings)
     with lab.serve() as lab_url:
         return asyncio.run(run_probe(settings, lab_url))
+
+
+async def generate_once(client, settings, limits, contents, config):
+    """Shared pre-send reservation, timeout and usage checks for one SDK request."""
+    limits.reserve_model(contents + [types.Content(parts=[
+        types.Part(text=config.model_dump_json())])])
+    async with asyncio.timeout(settings.probe_request_timeout_seconds):
+        response = await client.aio.models.generate_content(
+            model=settings.agent_model_id, contents=contents, config=config)
+    usage = response.usage_metadata
+    if usage and (
+        (usage.prompt_token_count or 0) > settings.probe_input_token_allowance
+        or (usage.total_token_count or 0) > limits.per_request_tokens
+    ):
+        raise ProbeFailure("reported_usage_exceeded_reservation")
+    return response
+
+
+class PaginationReport(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
+
+    summary: str = Field(min_length=1, max_length=1000)
+    observed_record_count: int = Field(ge=0)
+
+
+async def run_structured_probe(settings: LiveProbeSettings, client=None) -> dict:
+    limits = ProbeLimits(settings, model_request_limit=1)
+    owned = client is None
+    client = client or model_client(settings)
+    try:
+        async with asyncio.timeout(limits.deadline - time.monotonic()):
+            observation = {"http_status": 200, "observed_record_count": 2,
+                           "continuation_present": True}
+            contents = [types.Content(role="user", parts=[types.Part(text=(
+                "Report this synthetic pagination observation. Return a summary and "
+                "observed_record_count exactly as observed: " + json.dumps(observation)
+            ))])]
+            config = types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_json_schema=PaginationReport.model_json_schema(),
+                max_output_tokens=settings.max_model_output_tokens,
+                candidate_count=1,
+                automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+                automatic_continuation=False,
+            )
+            response = await generate_once(client, settings, limits, contents, config)
+            if not response.candidates or not response.candidates[0].content:
+                raise ProbeFailure("invalid_structured_output")
+            parts = response.candidates[0].content.parts or []
+            if any(part.function_call for part in parts):
+                raise ProbeFailure("invalid_structured_output")
+            text = "".join(part.text for part in parts if part.text and not part.thought)
+            try:
+                report = PaginationReport.model_validate_json(text, strict=True)
+            except ValidationError:
+                raise ProbeFailure("invalid_structured_output") from None
+            if report.observed_record_count != observation["observed_record_count"]:
+                raise ProbeFailure("structured_count_mismatch")
+            return {"model_requests": limits.model_requests, "tool_invocations": 0,
+                    "lab_requests": 0, "structured_output": "passed",
+                    "grounding": "passed", "accounting": "process_local"}
+    finally:
+        if owned:
+            await client.aio.aclose()
+            client.close()
+
+
+def manual_structured_probe(settings: LiveProbeSettings) -> dict:
+    return asyncio.run(run_structured_probe(settings))
