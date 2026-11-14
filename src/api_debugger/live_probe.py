@@ -1,0 +1,288 @@
+"""Bounded manual Phase 0 probe. No durable accounting or restart guarantee."""
+
+import asyncio
+import base64
+import json
+import socket
+import time
+from contextlib import asynccontextmanager
+from decimal import Decimal
+
+import httpx
+import jsonschema
+import uvicorn
+from google import genai
+from google.genai import types
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+from mcp.server.fastmcp import FastMCP
+from mcp.types import ToolAnnotations
+
+from api_debugger.config import LiveProbeSettings
+from api_debugger.lab.customer_api import CustomerAPI
+
+
+class ProbeFailure(Exception):
+    """No raw provider, tool, credential or transport error may reach the CLI."""
+
+
+def pack_content(content: types.Content) -> str:
+    def pack(value):
+        if isinstance(value, bytes):
+            return {"$bytes": base64.b64encode(value).decode("ascii")}
+        if isinstance(value, dict):
+            return {key: pack(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [pack(item) for item in value]
+        return value
+
+    return json.dumps({"version": 1, "content": pack(content.model_dump(mode="python"))})
+
+
+def unpack_content(envelope: str) -> types.Content:
+    def unpack(value):
+        if isinstance(value, dict):
+            if set(value) == {"$bytes"}:
+                return base64.b64decode(value["$bytes"], validate=True)
+            return {key: unpack(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [unpack(item) for item in value]
+        return value
+
+    data = json.loads(envelope)
+    if data["version"] != 1:
+        raise ProbeFailure("unsupported_history_version")
+    return types.Content.model_validate(unpack(data["content"]))
+
+
+class ProbeLimits:
+    """Conservative local reservations: unknown outcomes never refund allowance."""
+
+    def __init__(self, settings: LiveProbeSettings):
+        self.settings = settings
+        self.deadline = time.monotonic() + settings.max_active_seconds
+        self.model_requests = self.tool_calls = self.lab_requests = 0
+        self.server_invocations = 0
+        self.tokens = 0
+        self.cost = Decimal(0)
+        self.per_request_tokens = (
+            settings.probe_input_token_allowance + settings.max_model_output_tokens
+        )
+        self.per_request_cost = (
+            settings.probe_input_token_allowance * settings.probe_input_usd_per_million
+            + settings.max_model_output_tokens * settings.probe_output_usd_per_million
+        ) / Decimal(1_000_000)
+        # Refuse a partial experiment before the first send.
+        if (settings.max_model_turns < 2
+                or 2 * self.per_request_tokens > settings.max_run_tokens
+                or 2 * self.per_request_cost > settings.max_estimated_run_cost):
+            raise ProbeFailure("insufficient_probe_budget")
+        self.check_time()
+
+    def check_time(self):
+        if self.deadline - time.monotonic() < self.settings.probe_request_timeout_seconds:
+            raise ProbeFailure("insufficient_probe_time")
+
+    def reserve_model(self, contents):
+        self.check_time()
+        # UTF-8 serialized bytes conservatively bound text/signature input tokens
+        # for this tiny probe; reject oversized history before the send.
+        size = len(json.dumps([c.model_dump(mode="json") for c in contents]).encode())
+        if size > self.settings.probe_input_token_allowance:
+            raise ProbeFailure("input_allowance_exceeded")
+        if (self.model_requests >= min(2, self.settings.max_model_turns)
+                or self.tokens + self.per_request_tokens > self.settings.max_run_tokens
+                or self.cost + self.per_request_cost > self.settings.max_estimated_run_cost):
+            raise ProbeFailure("probe_budget_exhausted")
+        self.model_requests += 1
+        self.tokens += self.per_request_tokens
+        self.cost += self.per_request_cost
+
+    def reserve_tool(self):
+        self.check_time()
+        if self.tool_calls >= min(1, self.settings.max_tool_calls):
+            raise ProbeFailure("tool_budget_exhausted")
+        self.tool_calls += 1
+
+    def reserve_lab(self):
+        self.check_time()
+        if self.lab_requests >= min(1, self.settings.max_lab_http_requests):
+            raise ProbeFailure("lab_budget_exhausted")
+        self.lab_requests += 1
+
+
+def model_client(settings: LiveProbeSettings, *, credentials=None, transport=None):
+    """Production uses ADC. Injection is for nonbillable HTTP-transport tests."""
+    return genai.Client(
+        vertexai=True,
+        project=settings.google_cloud_project,
+        location=settings.google_cloud_location,
+        credentials=credentials,
+        http_options=types.HttpOptions(
+            api_version=settings.agent_model_api_version,
+            timeout=int(settings.probe_request_timeout_seconds * 1000),
+            retry_options=types.HttpRetryOptions(attempts=1),
+            async_client_args={"transport": transport} if transport else {},
+        ),
+    )
+
+
+@asynccontextmanager
+async def diagnostic_server(lab_url: str, limits: ProbeLimits):
+    mcp = FastMCP("synthetic-pagination", stateless_http=True, json_response=True,
+                  log_level="CRITICAL")
+
+    @mcp.tool(structured_output=True, annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))
+    async def inspect_customer_page() -> dict[str, object]:
+        """Observe the first page of the authorized synthetic customer API."""
+        limits.server_invocations += 1
+        if limits.server_invocations > 1:
+            raise ProbeFailure("tool_budget_exhausted")
+        limits.reserve_lab()
+        async with httpx.AsyncClient(trust_env=False, follow_redirects=False) as client:
+            response = await client.get(
+                lab_url + "/v1/customers",
+                timeout=min(10, limits.settings.probe_request_timeout_seconds),
+            )
+            response.raise_for_status()
+            page = response.json()
+        return {"status": "ok", "data": {
+            "http_status": response.status_code,
+            "observed_record_count": len(page["customers"]),
+            "first_customer_id": page["customers"][0]["id"],
+            "continuation_present": page.get("next_cursor") is not None,
+        }, "evidence_refs": ["phase0-first-page"], "truncated": False,
+            "next_cursor": None, "warnings": []}
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        sock.listen()
+        port = sock.getsockname()[1]
+        server = uvicorn.Server(uvicorn.Config(
+            mcp.streamable_http_app(), log_level="critical", access_log=False,
+            timeout_graceful_shutdown=1,
+        ))
+        task = asyncio.create_task(server.serve(sockets=[sock]))
+        try:
+            while not server.started:
+                if task.done():
+                    await task
+                    raise ProbeFailure("mcp_start_failed")
+                await asyncio.sleep(0.01)
+            yield f"http://127.0.0.1:{port}/mcp"
+        finally:
+            server.should_exit = True
+            await task
+
+
+async def run_probe(settings: LiveProbeSettings, lab_url: str, client=None) -> dict:
+    limits = ProbeLimits(settings)
+    owned = client is None
+    client = client or model_client(settings)
+    try:
+        async with asyncio.timeout(limits.deadline - time.monotonic()):
+            async with diagnostic_server(lab_url, limits) as mcp_url:
+                async with httpx.AsyncClient(
+                    trust_env=False, timeout=settings.probe_request_timeout_seconds,
+                    follow_redirects=False,
+                ) as http_client, streamable_http_client(
+                    mcp_url, http_client=http_client,
+                ) as (read, write, _):
+                    async with ClientSession(read, write) as session:
+                        await session.initialize()
+                        discovered = (await session.list_tools()).tools
+                        if len(discovered) != 1 or discovered[0].name != "inspect_customer_page":
+                            raise ProbeFailure("unexpected_tool_schema")
+                        tool = discovered[0]
+                        # This bridge intentionally supports exactly the discovered
+                        # no-argument object schema, without dropping constraints.
+                        schema = tool.inputSchema
+                        if schema.get("type") != "object" or schema.get("properties") != {}:
+                            raise ProbeFailure("unsupported_tool_schema")
+                        declaration = types.FunctionDeclaration(
+                            name=tool.name, description=tool.description,
+                            parameters_json_schema=schema,
+                        )
+                        contents = [types.Content(role="user", parts=[types.Part(text=(
+                            "Call inspect_customer_page once with no arguments. Then report "
+                            "the first_customer_id exactly as observed in the tool result."
+                        ))])]
+
+                        async def generate(mode):
+                            config = types.GenerateContentConfig(
+                                tools=[types.Tool(function_declarations=[declaration])],
+                                tool_config=types.ToolConfig(function_calling_config=
+                                    types.FunctionCallingConfig(mode=mode)),
+                                automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+                                automatic_continuation=False,
+                                max_output_tokens=settings.max_model_output_tokens,
+                                candidate_count=1,
+                            )
+                            # Include declaration/config bytes in the allowance.
+                            limits.reserve_model(contents + [types.Content(parts=[
+                                types.Part(text=config.model_dump_json())])])
+                            async with asyncio.timeout(settings.probe_request_timeout_seconds):
+                                response = await client.aio.models.generate_content(
+                                    model=settings.agent_model_id, contents=contents, config=config)
+                            usage = response.usage_metadata
+                            if usage and (
+                                (usage.prompt_token_count or 0) > settings.probe_input_token_allowance
+                                or (usage.total_token_count or 0) > limits.per_request_tokens
+                            ):
+                                raise ProbeFailure("reported_usage_exceeded_reservation")
+                            return response
+
+                        first = await generate("ANY")
+                        if not first.candidates or first.candidates[0].content is None:
+                            raise ProbeFailure("missing_model_content")
+                        original = first.candidates[0].content
+                        restored = unpack_content(pack_content(original))
+                        if restored != original:
+                            raise ProbeFailure("history_roundtrip_failed")
+                        calls = [p.function_call for p in restored.parts or [] if p.function_call]
+                        if len(calls) != 1 or calls[0].name != tool.name:
+                            raise ProbeFailure("invalid_tool_name_or_count")
+                        call = calls[0]
+                        jsonschema.validate(call.args or {}, schema)
+                        if call.args not in ({}, None):
+                            raise ProbeFailure("invalid_tool_arguments")
+                        limits.reserve_tool()
+                        result = await session.call_tool(call.name, arguments=call.args or {})
+                        if result.isError or result.structuredContent is None:
+                            raise ProbeFailure("tool_failed")
+                        observation = result.structuredContent
+                        contents.extend([restored, types.Content(role="user", parts=[
+                            types.Part(function_response=types.FunctionResponse(
+                                name=call.name, id=call.id, response=observation))])])
+                        second = await generate("NONE")
+                        if not second.candidates or not second.candidates[0].content:
+                            raise ProbeFailure("missing_final_content")
+                        final_parts = second.candidates[0].content.parts or []
+                        if any(part.function_call for part in final_parts):
+                            raise ProbeFailure("unexpected_final_tool_call")
+                        answer = " ".join(p.text for p in final_parts if p.text and not p.thought)
+                        observed = observation["data"]["first_customer_id"]
+                        if observed not in answer:
+                            raise ProbeFailure("final_answer_not_grounded")
+                        return {"model_requests": limits.model_requests,
+                                "tool_invocations": limits.server_invocations,
+                                "lab_requests": limits.lab_requests,
+                                "history_roundtrip": "passed", "grounding": "passed",
+                                "accounting": "process_local"}
+    finally:
+        if owned:
+            await client.aio.aclose()
+            client.close()
+
+
+def manual_probe(settings: LiveProbeSettings) -> dict:
+    # Executable synthetic fixture only; no evaluator expected IDs or fault labels.
+    lab = CustomerAPI({
+        None: {"customers": [{"id": "synthetic-101"}, {"id": "synthetic-205"}], "next_cursor": "page-2"},
+        "page-2": {"customers": [{"id": "synthetic-309"}], "next_cursor": "page-3"},
+        "page-3": {"customers": [{"id": "synthetic-412"}], "next_cursor": None},
+    })
+    # Validate reservations before starting any local service or constructing ADC.
+    ProbeLimits(settings)
+    with lab.serve() as lab_url:
+        return asyncio.run(run_probe(settings, lab_url))

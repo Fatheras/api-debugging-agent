@@ -141,3 +141,24 @@ def test_module_exit_codes(component, mode, env, expected):
     assert result.returncode == expected
     assert result.stderr == ""
     assert json.loads(result.stdout)["component"] == component
+
+
+def test_plain_preflight_never_imports_live_probe(monkeypatch, capsys):
+    import sys
+
+    live_env(monkeypatch)
+    monkeypatch.setitem(sys.modules, "api_debugger.live_probe", None)
+    assert invoke(capsys)[0] == 0
+
+
+def test_live_probe_requires_additional_settings(monkeypatch, capsys):
+    live_env(monkeypatch)
+    code = main(["preflight", "--component", "worker", "--mode", "live", "--live-probe"])
+    output = json.loads(capsys.readouterr().out)
+    assert code == 1
+    assert {"field": "probe_pricing_revision", "type": "missing"} in output["checks"][0]["errors"]
+
+
+def test_live_probe_rejects_lab(capsys):
+    assert main(["preflight", "--component", "lab", "--mode", "deterministic", "--live-probe"]) == 1
+    assert json.loads(capsys.readouterr().out)["checks"][0]["status"] == "failed"

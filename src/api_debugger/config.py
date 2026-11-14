@@ -81,3 +81,13 @@ def safe_validation_errors(error: ValidationError) -> list[dict[str, str]]:
         {"field": ".".join(str(part) for part in item["loc"]) or "$", "type": item["type"]}
         for item in error.errors(include_input=False, include_context=False, include_url=False)
     ]
+
+
+class LiveProbeSettings(LiveWorkerSettings):
+    """Manual probe allowances and operator-supplied versioned pricing estimate."""
+
+    probe_request_timeout_seconds: Annotated[float, Field(gt=0, le=60)]
+    probe_input_token_allowance: Annotated[int, Field(gt=0, le=100_000)]
+    probe_input_usd_per_million: Annotated[Decimal, Field(gt=0, le=Decimal("1000"))]
+    probe_output_usd_per_million: Annotated[Decimal, Field(gt=0, le=Decimal("1000"))]
+    probe_pricing_revision: Identifier

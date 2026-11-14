@@ -156,3 +156,99 @@ This proves the deterministic pagination slice, with a test-selected candidate.
 Model-driven diagnosis/candidate selection remains `not_run`; the complete
 Phase 0 gate and all other outstanding probes above remain open. Routine
 configuration preflight does not start this server or issue HTTP requests.
+
+## Gemini → MCP → Gemini probe (2026-11-13)
+
+**Real Google/ADC live result: not_run.** No billable request was made. The
+native tool loop is implemented but its real-provider acceptance gate remains
+open. The earlier version tables describe the bootstrap snapshot; this change
+adds the SDKs to `pyproject.toml` and regenerates `uv.lock` with uv.
+
+| Runtime/tool | Exact version |
+| --- | --- |
+| CPython / uv | 3.13.18 / 0.13.8 |
+| google-genai | 3.3.0 |
+| google-auth | 2.62.2 |
+| mcp (official Python SDK) | 1.30.0 |
+| httpx / httpx2 | 0.28.1 / 2.16.0 |
+| uvicorn | 0.54.0 |
+| starlette / sse-starlette | 1.10.0 / 3.7.0 |
+| anyio | 4.16.0 |
+| jsonschema | 4.26.0 |
+| Pydantic / pydantic-settings / pytest | 2.14.3 / 2.16.3 / 9.2.0 |
+
+All transitive versions and hashes are in `uv.lock`. Dependencies were installed
+with this exact command (exit 0, resolved 52 packages, installed 37 after
+replacing the editable project; the first sandbox attempt failed with DNS errors):
+
+```bash
+UV_CACHE_DIR=/tmp/api-debugger-uv-cache UV_PYTHON_INSTALL_DIR=/tmp/api-debugger-python /tmp/api-debugger-tools/uv add google-genai 'mcp<2' uvicorn jsonschema
+```
+
+Verification commands:
+
+```bash
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache UV_PYTHON_INSTALL_DIR=/tmp/api-debugger-python /tmp/api-debugger-tools/uv run --frozen pytest -q -m integration
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache UV_PYTHON_INSTALL_DIR=/tmp/api-debugger-python /tmp/api-debugger-tools/uv run --frozen pytest -q -m offline
+git diff --check
+```
+
+| Check | Status | Observed outcome |
+| --- | --- | --- |
+| Final loopback integration suite, authorized outside sandbox | passed | Exit 0; **6 passed, 109 deselected in 1.47s** (5 Gemini/MCP cases, 1 existing pagination smoke) |
+| Final offline suite | passed | Exit 0; **109 passed, 6 deselected in 0.91s** |
+| Happy Gemini/MCP case | passed | Exactly 2 physical stub GenerateContent HTTP requests, 1 server-observed MCP invocation, 1 actual lab GET |
+| Serialized/reloaded original content | passed | Ordered thought/text/function parts and call ID `call-007` preserved; non-UTF8 signature bytes equal on second HTTP request |
+| Actual MCP observation forwarded | passed | Second request contains actual structured result, including fixture-specific `observed-only-742`; final answer uses that ID |
+| Transient 503, no hidden retry | passed | Exactly 1 stub model request, zero lab requests, non-success outcome |
+| Unknown name / extra arguments | passed | Each rejected after 1 model request, zero lab requests; model cannot supply a target URL |
+| Ungrounded final answer | passed | Rejected after 2 model requests and 1 lab GET |
+| Preflight gating and safe config errors | passed | Plain preflight works with live adapter import blocked; live probe requires additional settings and rejects lab mode |
+| Process-local allowance guards | passed | Insufficient attempts/time/tokens/cost refused; caps of 2 model / 1 tool / 1 lab enforced, reservations retained |
+| Real ADC/model access and final real model response | not_run | Operator must run the manual probe |
+| Durable reservation/accounting/restart recovery | not_run | **Pending**; no existing shared reservation path was present, this manual probe uses conservative process-local reservations only |
+| PostgreSQL checkpoint restart / multiple tool calls / broader schema bridge / structured final report | not_run | Outside this single-tool manual probe |
+
+The initial focused test command was:
+
+```bash
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache UV_PYTHON_INSTALL_DIR=/tmp/api-debugger-python /tmp/api-debugger-tools/uv run --frozen pytest -q tests/integration/test_model_mcp_probe.py
+```
+
+Its first sandbox run failed before HTTP with socket permission denied. Initial
+outside-sandbox development runs failed on anonymous stub credential refresh,
+a missing structured result due to a bare `dict` return annotation, and a test
+comparison of standard versus URL-safe base64. These were corrected: the test
+uses a nonrefreshing fake token, the tool declares `dict[str, object]`, and the
+signature assertion decodes the SDK's URL-safe base64 and checks byte equality.
+The focused success case then passed (1 passed in 0.59s); the final parameterized
+suite above additionally verifies failure boundaries. No SDK behavior was mocked
+above the HTTP transport: discovery, initialization, invocation, lab GET, SDK
+request serialization and response parsing all execute normally.
+
+The history envelope is versioned JSON with tagged base64 bytes, serialized and
+reloaded in memory. This is not a persistent database checkpoint or a restart
+claim. Tool declarations come from official MCP discovery; the bridge accepts
+only this no-argument object schema, passes it through intact, validates the
+requested name and JSON arguments, and rejects unsupported arguments before
+invoking MCP. No arbitrary URL, credentials, scenario controls, or expected-ID
+oracle is model-visible. The diagnostic tool is annotated read-only.
+
+GenerateContent uses the configured Vertex project/location/model/API version
+and ADC. SDK retry attempts are set to 1; automatic function calling and the
+SDK's automatic response continuation are disabled. Each model dispatch reserves
+input/output token allowances and Decimal estimated USD before send; reported
+over-allowance usage stops continuation. A bounded size check covers the history
+and declaration/config. No refunds occur, including on unknown outcomes. Prices
+are explicit operator inputs identified by a pricing revision, not verified rates
+or a provider-account billing cap. Active-time and per-request timeouts are
+explicit. CLI output omits transcript, signatures, final answer, and raw errors.
+
+The exact shell settings and manual command are in [live-probe.md](live-probe.md).
+The command ends with:
+
+```bash
+uv run --frozen python -m api_debugger.cli preflight --component worker --mode live --live-probe
+```
+
+Plain preflight remains offline, including `--mode live` without `--live-probe`.

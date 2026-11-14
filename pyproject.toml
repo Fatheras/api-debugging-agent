@@ -3,7 +3,13 @@ name = "api-debugger"
 version = "0.1.0"
 description = "Offline bootstrap and configuration preflight for the API debugging agent"
 requires-python = "==3.13.*"
-dependencies = ["pydantic-settings>=2.12,<3"]
+dependencies = [
+    "google-genai>=3.3.0",
+    "jsonschema>=4.26.0",
+    "mcp<2",
+    "pydantic-settings>=2.12,<3",
+    "uvicorn>=0.54.0",
+]
 
 [dependency-groups]
 dev = ["pytest>=9,<10"]

@@ -17,8 +17,10 @@ uv run --offline --frozen pytest -q -m offline
 Once installed, both preflight commands work offline. Set `UV_OFFLINE=1` to
 also disable uv's network access. Live mode checks configuration only; success
 does not prove authentication, model access, or strict-msgpack serializer behavior.
-The JSON report marks those probes `not_run`. No provider SDK is installed and
-no credentials are read. Dependency checks and billable probes are future work.
+The JSON report marks those probes `not_run`. Plain preflight does not import
+the provider adapter or read credentials. Explicit `--live-probe` enables the
+bounded Gemini/MCP experiment; see [manual settings and command](docs/live-probe.md).
+Dependency checks remain future work.
 Only lab/deterministic and worker/live are currently supported.
 
 `config.py` owns reusable Pydantic settings validation for startup and preflight.
