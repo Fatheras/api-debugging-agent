@@ -1,7 +1,8 @@
 # Phase 0 compatibility record
 
 Observed 2026-11-13 on Linux x86_64. This delivery covers offline bootstrap,
-configuration validation, and the deterministic HTTP pagination slice. The complete Phase 0 acceptance gate remains open.
+configuration validation, the deterministic HTTP pagination slice, and a local
+confirmed-stop PostgreSQL checkpoint restart. The complete Phase 0 acceptance gate remains open.
 No billable probes, provider calls, or cloud authentication were performed.
 
 ## Exact versions
@@ -94,7 +95,7 @@ The `live` marker is registered for future explicitly authorized provider work.
 | 3. Native tool loop | not_run | Real MCP/model round trip, provider history persistence and multiple calls |
 | 4. Schema bridge | not_run | Installed provider/MCP SDK contracts and failure cases |
 | 5. Structured output | not_run | Model report parsing and invalid-output path |
-| 6. Checkpoint | not_run | PostgreSQL restart/resume, effective strict msgpack, unsupported type rejection |
+| 6. Local checkpoint restart | passed | Same-thread PostgreSQL restart, strict msgpack, blocked unregistered constructor; see the checkpoint record below |
 | 7. Tiny diagnostic slice (deterministic HTTP) | passed | Real loopback defect/repaired trials and independent fixture assertions; no model-generated candidate claimed |
 | 8. Embedding smoke | not_run | Pinned CPU artifacts, retrieval, container size, timing and memory |
 | 9. Retry/accounting | not_run | Physical attempts, reservations, failure/restart/cancellation boundaries |
@@ -207,7 +208,7 @@ git diff --check
 | Process-local allowance guards | passed | Insufficient attempts/time/tokens/cost refused; caps of 2 model / 1 tool / 1 lab enforced, reservations retained |
 | Real ADC/model access and final real model response | not_run | Operator must run the manual probe |
 | Durable reservation/accounting/restart recovery | not_run | **Pending**; no existing shared reservation path was present, this manual probe uses conservative process-local reservations only |
-| PostgreSQL checkpoint restart / multiple tool calls / broader schema bridge / structured final report | not_run | Outside this single-tool manual probe |
+| Multiple tool calls / broader schema bridge / structured final report | not_run | Outside this single-tool manual probe; local checkpoint restart is recorded separately below |
 
 The initial focused test command was:
 
@@ -252,3 +253,112 @@ uv run --frozen python -m api_debugger.cli preflight --component worker --mode l
 ```
 
 Plain preflight remains offline, including `--mode live` without `--live-probe`.
+
+## Local PostgreSQL checkpoint restart (2026-11-13)
+
+| Check | Status | Observed outcome |
+| --- | --- | --- |
+| Focused two-process checkpoint test | passed | Exit 0; **1 passed in 2.93s** |
+| Existing integration probes with shared stub setup | passed | Exit 0; **7 passed, 109 deselected in 3.56s** |
+| Offline regression suite | passed | Exit 0; **109 passed, 7 deselected in 1.13s** |
+| Process A stops before B starts | passed | Parent awaits/reaps A with exit 0 before launching B; distinct OS process IDs asserted |
+| Fresh Postgres connection and same thread | passed | Distinct PostgreSQL backend PIDs, identical thread ID and `app` schema asserted |
+| Primitive/binary-envelope state round trip | passed | Three history envelopes saved before interrupt, read by B from PostgreSQL; SDK reconstruction happens only at provider boundary |
+| Matching tool result and signature preservation | passed | Resumed stub HTTP request asserts ordered model parts, call ID, exact decoded non-UTF8 signature bytes, and actual prior MCP observation |
+| No duplicate MCP call on resume | passed | Real server-side invocation count and actual lab GET sequence remain exactly 1 across both processes; A sends no model request, B sends exactly 1 stub GenerateContent request |
+| Strict serializer effective before imports | passed | Child environment is set before interpreter launch; import-time strict flag and the actual compiled checkpointer serializer are checked in A and B |
+| Harmless unregistered type reconstruction | passed | Valid msgpack constructor extension returns inert `{'label': 'canary'}`; custom constructor is never invoked in either child |
+| Tracked diff whitespace check | passed | `git diff --check` exit 0, no output |
+| Durable model/tool budget reservations | not_run | Still pending; this restart probe is nonbillable and does not implement durable accounting |
+| Real-provider continuation after restart | not_run | Stub transport only; no cloud credentials, ADC authentication, or real Gemini calls used |
+| Uncertain/crashed-operation recovery and automatic failover | not_run | This probe demonstrates controlled interrupt and confirmed process exit only |
+
+Exact setup and focused test commands:
+
+```bash
+UV_CACHE_DIR=/tmp/api-debugger-uv-cache UV_PYTHON_INSTALL_DIR=/tmp/api-debugger-python /tmp/api-debugger-tools/uv add 'langgraph-checkpoint-postgres>=3.2.0,<4' 'langgraph-checkpoint>=4.3.0,<5' langgraph 'psycopg[binary,pool]>=3.2,<4'
+docker compose up -d --wait postgres
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache UV_PYTHON_INSTALL_DIR=/tmp/api-debugger-python /tmp/api-debugger-tools/uv run --frozen pytest -q tests/integration/test_checkpoint_restart.py
+```
+
+Dependency installation and Compose startup succeeded with authorized network/
+Docker access. The initial sandbox dependency attempt failed with DNS errors;
+the first sandbox test invocation failed at local PostgreSQL connection setup
+(`OperationalError`, 1 error in 0.53s). The exact focused command above then
+passed outside the sandbox with local socket access. No application changes were
+needed between those test attempts.
+
+Regression commands (integration run also requires local socket access):
+
+```bash
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache UV_PYTHON_INSTALL_DIR=/tmp/api-debugger-python /tmp/api-debugger-tools/uv run --frozen pytest -q -m integration
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache UV_PYTHON_INSTALL_DIR=/tmp/api-debugger-python /tmp/api-debugger-tools/uv run --frozen pytest -q -m offline
+git diff --check
+```
+
+Exact versions locked in `uv.lock` for this addition:
+
+| Distribution/runtime | Version |
+| --- | --- |
+| CPython / uv | 3.13.18 / 0.13.8 |
+| langgraph | 1.2.21 |
+| langgraph-checkpoint-postgres | 3.2.0 |
+| langgraph-checkpoint | 4.3.1 |
+| langgraph-prebuilt / langgraph-sdk | 1.1.1 / 0.4.14 |
+| langchain-core / langchain-protocol | 1.8.0 / 0.0.21 |
+| langsmith | 0.14.17 |
+| psycopg / psycopg-binary / psycopg-pool | 3.3.9 / 3.3.9 / 3.3.3 |
+| ormsgpack / orjson | 1.13.1 / 3.13.0 |
+| jsonpatch / jsonpointer | 1.47 / 3.12 |
+| pyyaml / requests-toolbelt | 6.0.3 / 1.0.0 |
+| uuid-utils / xxhash / zstandard | 0.19.0 / 4.1.0 / 0.25.0 |
+| PostgreSQL container server (observed, not a uv package) | 16.16 (Debian 16.16-1.pgdg13+1) |
+
+Existing Gemini, MCP, HTTPX, pytest, and Pydantic versions are unchanged from the
+preceding probe record. The checkpoint dependency floors satisfy the plan's
+patched package baseline; this is not a claim of a complete security audit.
+
+No existing Compose service or running container was available. `compose.yaml`
+adds a minimal loopback-only service on `127.0.0.1:55432`, with a health check and
+persistent local volume. The image is pinned to the exact pulled digest:
+
+```text
+postgres:16@sha256:63e83b5a3dc36a917dccb76fe1bd2ac51f1ec9c1deb47ff20d4f04233bf6eae9
+```
+
+The server version was observed with:
+
+```bash
+docker compose exec -T postgres psql -U checkpoint -d checkpoint_probe -Atc 'SHOW server_version'
+```
+
+Each test creates an isolated database, restricts public schema privileges,
+creates the `app` schema without PUBLIC access, and removes only that generated
+test database in teardown. The official `AsyncPostgresSaver.from_conn_string`
+opens each child connection with its supported connection defaults; `.setup()`
+runs the official checkpointer migrations. The local bootstrap role is not a
+production runtime-role/grants demonstration.
+
+The reusable graph is in `src/api_debugger/checkpoint_probe.py`. The completed
+observation node stores the pending tool response before a separate side-effect-free
+interrupt node. On resume that interrupt node replays, then only the model node
+runs. B receives no seed history: it loads the same saved thread from PostgreSQL.
+The graph stores the existing Gemini/MCP `pack_content` JSON envelope, not SDK
+objects, and uses the default `JsonPlusSerializer` under the effective process
+flag, without permissive pickle fallback or broad type allowances.
+
+`tests/integration/probe_support.py` shares the prior probe's settings and actual
+`httpx.MockTransport` client construction; `checkpoint_child.py` is a fresh-process
+test driver, not a live model entry point. The parent keeps the real loopback MCP
+and synthetic lab servers running to observe dispatches across A/B. Each child
+is launched with `LANGGRAPH_STRICT_MSGPACK=true` before any LangGraph import;
+tracing is explicitly disabled. The serializer canary uses a valid constructor
+extension referring to an available harmless custom class. The configured
+serializer blocks reconstruction by returning inert plain kwargs rather than
+raising an exception; the test checks both the returned data and zero constructor
+calls. It does not weaken the serializer or register the canary to make state load.
+
+PostgreSQL remains available through Compose for local development; use
+`docker compose stop postgres` to stop it. Plain preflight and offline tests do
+not connect to PostgreSQL. The complete Phase 0 gate remains open pending the
+real-provider and other outstanding probes.

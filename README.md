@@ -65,3 +65,20 @@ incorrect and a corrected continuation-field configuration, asserting both IDs
 and the server-observed request targets. Expected IDs remain in the test fixture.
 The runtime code lives in `src/api_debugger/lab/`; configuration preflight remains
 offline and does not run the HTTP experiment.
+
+The checkpoint integration probe uses the pinned local PostgreSQL 16 Compose
+service and the same Gemini stub/MCP setup:
+
+```bash
+docker compose up -d --wait postgres
+uv run --offline --frozen pytest -q tests/integration/test_checkpoint_restart.py
+```
+
+It creates and removes an isolated test database, checkpoints primitive history
+envelopes in its private `app` schema, and starts process B only after process A
+has exited. The children export strict msgpack before LangGraph imports and test
+the configured serializer's type reconstruction boundary. No real inference is
+used. PostgreSQL listens on `127.0.0.1:55432`; the local-only connection defaults
+are in `compose.yaml`. An optional `CHECKPOINT_DATABASE_URL` may select another
+loopback PostgreSQL 16 instance; its test role needs `CREATEDB`. Stop the local
+service with `docker compose stop postgres` when finished.
