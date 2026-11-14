@@ -82,3 +82,25 @@ used. PostgreSQL listens on `127.0.0.1:55432`; the local-only connection default
 are in `compose.yaml`. An optional `CHECKPOINT_DATABASE_URL` may select another
 loopback PostgreSQL 16 instance; its test role needs `CREATEDB`. Stop the local
 service with `docker compose stop postgres` when finished.
+
+For the CPU embedding/pgvector smoke probe, explicitly download the pinned public
+model once, then run the integration test with the cached model:
+
+```bash
+uv sync --frozen
+uv run --frozen python scripts/cache_embedding_model.py
+docker compose up -d --wait postgres
+uv run --offline --frozen pytest -q -s tests/integration/test_embedding_smoke.py
+```
+
+The shared PostgreSQL 16 service now uses the pinned pgvector image, retaining
+its existing volume. New volumes enable `vector` through the init SQL; for an
+existing volume, run `docker compose exec -T postgres psql -U checkpoint -d
+checkpoint_probe -c 'CREATE EXTENSION IF NOT EXISTS vector'`. The test installs
+`vector` independently in its isolated database. Model files stay under ignored
+`.cache/embedding-model`; their pinned revision and SHA-256 hashes are recorded
+in `knowledge/embedding-manifest.json` and checked before every smoke run.
+`EMBEDDING_MODEL_PATH` can select another directory with those exact files.
+The test spawns a fresh CPU process, blocks Python network access, measures load
+time and RSS, and queries real pgvector cosine distance. Plain preflight remains
+offline and does not import FastEmbed or load/download models.

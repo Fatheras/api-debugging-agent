@@ -97,7 +97,7 @@ The `live` marker is registered for future explicitly authorized provider work.
 | 5. Structured output | not_run | Model report parsing and invalid-output path |
 | 6. Local checkpoint restart | passed | Same-thread PostgreSQL restart, strict msgpack, blocked unregistered constructor; see the checkpoint record below |
 | 7. Tiny diagnostic slice (deterministic HTTP) | passed | Real loopback defect/repaired trials and independent fixture assertions; no model-generated candidate claimed |
-| 8. Embedding smoke | not_run | Pinned CPU artifacts, retrieval, container size, timing and memory |
+| 8. CPU embedding retrieval smoke | passed | Pinned artifacts, 384-dimensional vectors, real pgvector cosine ranking, fresh-process cached load/RSS; image size not_run, see record below |
 | 9. Retry/accounting | not_run | Physical attempts, reservations, failure/restart/cancellation boundaries |
 | 10. Redaction/context beyond config errors | not_run | Interleaved runs, headers/URLs/tool errors/artifacts/span sinks |
 | Dependency probes and local artifact/manifest checks | not_run | Database/MCP/identity connectivity, artifact presence and embedding manifests |
@@ -362,3 +362,123 @@ PostgreSQL remains available through Compose for local development; use
 `docker compose stop postgres` to stop it. Plain preflight and offline tests do
 not connect to PostgreSQL. The complete Phase 0 gate remains open pending the
 real-provider and other outstanding probes.
+
+## CPU FastEmbed / pgvector smoke (2026-11-13)
+
+| Check | Status | Observed outcome |
+| --- | --- | --- |
+| Focused embedding integration test | passed | Exit 0; **1 passed in 1.23s** |
+| Integration regressions after image/fixture change | passed | Exit 0; **8 passed, 109 deselected in 5.02s** |
+| Offline regressions | passed | Exit 0; **109 passed, 8 deselected in 1.25s** |
+| Model and tokenizer integrity | passed | Every SHA-256 in `knowledge/embedding-manifest.json` matched before inference |
+| CPU vectors | passed | Three passage vectors and one query vector: 384 dimensions, finite, unit norm; only `CPUExecutionProvider`, one thread |
+| Real cosine retrieval | passed | pgvector `<=>` ranked pagination first: passage 0 distance **0.2703822037691531**, bread passage 1 **0.5130228102207184**, astronomy passage 2 **0.5944578824775778** |
+| Cached-model startup in fresh process | passed | Model constructor/load **0.178304323 s**; import + artifact verification + load + embedding **0.797852343 s** |
+| Process RSS after embedding | passed | Current RSS **271440 KiB** (~265.1 MiB); peak RSS **271440 KiB**, Linux process measurements |
+| Image size | not_run | No image-size measurement performed; no embedding runtime image built |
+| Uncached download/startup timing | not_run | Download was explicit bootstrap; measured test used cached artifacts |
+| Cloud/model-provider calls | not_run | Local CPU model only; no credentials or billable inference |
+
+Exact commands used to install dependencies, bootstrap artifacts, and run the
+focused test from the repository root:
+
+```bash
+UV_CACHE_DIR=/tmp/api-debugger-uv-cache UV_PYTHON_INSTALL_DIR=/tmp/api-debugger-python /tmp/api-debugger-tools/uv add fastembed pgvector
+HF_HUB_DISABLE_XET=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache UV_PYTHON_INSTALL_DIR=/tmp/api-debugger-python /tmp/api-debugger-tools/uv run --frozen python scripts/cache_embedding_model.py
+docker compose up -d --wait postgres
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache UV_PYTHON_INSTALL_DIR=/tmp/api-debugger-python /tmp/api-debugger-tools/uv run --frozen pytest -q -s tests/integration/test_embedding_smoke.py
+```
+
+Dependency and public-model downloads used authorized network access. The
+initial sandbox dependency resolution failed with DNS errors. The model
+bootstrap records the immutable Hugging Face revision, then subsequent runs
+fetch only that revision and verify all hashes. The focused test itself sets
+`HF_HUB_OFFLINE=1`, requests `local_files_only=True` with an explicit model path,
+and rejects Python socket/DNS calls in the embedding child. PostgreSQL access
+requires local socket permission, so integration tests ran outside the sandbox.
+
+The initial focused run failed before embedding because the previous PostgreSQL
+image used Debian's collation 2.41 while the pgvector image provides 2.36:
+**1 error in 0.28s**, template database collation mismatch. The existing local
+databases were reindexed before refreshing metadata; the volume was preserved:
+
+```bash
+docker compose exec -T postgres psql -U checkpoint -d template1 -c 'REINDEX DATABASE template1' -c 'ALTER DATABASE template1 REFRESH COLLATION VERSION'
+docker compose exec -T postgres psql -U checkpoint -d checkpoint_probe -c 'REINDEX DATABASE checkpoint_probe' -c 'ALTER DATABASE checkpoint_probe REFRESH COLLATION VERSION' -c 'CREATE EXTENSION IF NOT EXISTS vector' -c 'SHOW server_version' -c "SELECT extversion FROM pg_extension WHERE extname='vector'"
+```
+
+These commands succeeded. The current shared service runs PostgreSQL **16.16
+(Debian 16.16-1.pgdg12+1)** with vector extension **0.8.7**, using the same
+loopback port and data volume. `compose.yaml` pins the pulled image:
+
+```text
+pgvector/pgvector:pg16@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
+```
+
+`deploy/postgres/001-vector.sql` enables vector on new volumes. Existing volumes
+use the explicit `CREATE EXTENSION` above. The shared isolated database fixture
+was moved to `tests/integration/conftest.py`; embedding tests enable vector in
+that database's `app` schema and remove the database on teardown. The checkpoint
+restart regression also passed on the updated service.
+
+Exact locked versions (CPython 3.13.18, uv 0.13.8):
+
+| Distribution | Version |
+| --- | --- |
+| fastembed | 0.9.1 |
+| onnxruntime | 1.32.0 |
+| tokenizers | 0.23.3 |
+| numpy | 2.5.4 |
+| pgvector (Python adapter) | 0.5.1 |
+| huggingface-hub / hf-xet | 1.33.0 / 1.8.0 |
+| filelock / fsspec | 4.2.10 / 2026.9.0 |
+| flatbuffers / protobuf | 25.12.19 / 7.36.2 |
+| loguru / mmh3 | 0.7.3 / 5.3.1 |
+| pillow / py-rust-stemmers / tqdm | 13.0.0 / 0.1.8 / 4.70.1 |
+
+Remaining dependency versions are unchanged and locked in `uv.lock`.
+
+Model identity: **BAAI/bge-small-en-v1.5**, FastEmbed's quantized CPU ONNX export
+from `Qdrant/bge-small-en-v1.5-onnx-Q`, revision
+`aa8f8b060edb00e03bfdd08813a2949946c8ba55`. SHA-256 fingerprints:
+
+| Artifact | SHA-256 |
+| --- | --- |
+| model_optimized.onnx | `51f1bd0addd6e859e42c2c8021a5e5461385bb676a649f4b269aa445449f2431` |
+| tokenizer.json | `d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66` |
+| tokenizer_config.json | `0b29c7bfc889e53b36d9dd3e686dd4300f6525110eaa98c76a5dafceb2029f53` |
+| special_tokens_map.json | `5d5b662e421ea9fac075174bb0688ee0d9431699900b90662acd44b2a350503a` |
+| vocab.txt | `07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3` |
+| config.json | `13582bcf2effc85b7bf3d3f5532e686bc1c9ce86bb009d10f0ec33cbe92299dd` |
+| ort_config.json | `99881c45e073696289224931dd48694398bc6bcd1fe7cb7018bca1e0cc00e1fc` |
+
+The public passage is `knowledge/pagination.md`: `/v1/customers`, the
+`customers` array, `next_cursor`, forwarding it as `cursor`, and final null
+continuation match the implemented lab. It contains no private expected IDs or
+total. The test adds bread-making and astronomy passages, then queries:
+“How can I fetch the remaining customers after receiving the initial batch?”
+
+`passage_embed` and `query_embed` are used separately. For this installed BGE
+implementation both delegate to the same text embedding preprocessing, adding
+no prefix. The child verifies the query embedding matches direct embedding of
+the same text and checks normalized output; no second prefix is injected. Four
+vectors are sent to actual PostgreSQL, where a temporary `vector(384)` table is
+ranked by exact cosine distance without an approximate index.
+
+Metrics come from one fresh child interpreter loading cached artifacts, not a
+warm model object. Constructor timing excludes imports, integrity hashing and
+embedding; the second timing includes those stages. Current RSS comes from
+`/proc/self/status`, peak from `resource.getrusage`; both include the imports,
+artifact verification, ONNX session, and small embedding batch. This is a smoke
+measurement, not a deployment capacity or retrieval-quality benchmark.
+
+Regression commands:
+
+```bash
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache UV_PYTHON_INSTALL_DIR=/tmp/api-debugger-python /tmp/api-debugger-tools/uv run --frozen pytest -q -m integration
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache UV_PYTHON_INSTALL_DIR=/tmp/api-debugger-python /tmp/api-debugger-tools/uv run --frozen pytest -q -m offline
+git diff --check
+```
+
+Plain preflight does not import or initialize FastEmbed, download artifacts, or
+connect to PostgreSQL. The complete Phase 0 gate remains open for other probes.
