@@ -3,7 +3,9 @@
 Observed 2026-11-13 on Linux x86_64. This delivery covers offline bootstrap,
 configuration validation, the deterministic HTTP pagination slice, and a local
 confirmed-stop PostgreSQL checkpoint restart. The complete Phase 0 acceptance gate remains open.
-No billable probes, provider calls, or cloud authentication were performed.
+Automated verification performed no billable probes, provider calls, or cloud
+authentication. The operator-reported manual live run is recorded separately in
+the Gemini → MCP → Gemini probe section below.
 
 ## Exact versions
 
@@ -88,17 +90,19 @@ The `live` marker is registered for future explicitly authorized provider work.
 
 ## Remaining section 19 probes
 
-| Probe | Status | Scope still outstanding |
+| Probe | Status | Verified scope and remaining work |
 | --- | --- | --- |
 | 1. Environment/settings: remaining compatibility | not_run | Other target CPU wheels, container build, PostgreSQL/vector query, Pyright with SQLAlchemy/provider SDK types |
-| 2. Google model access | not_run | Authentication, verified model/location/API version, usage availability |
-| 3. Native tool loop | not_run | Real MCP/model round trip, provider history persistence and multiple calls |
+| 2. Google model access via live probe | passed | Operator verified ADC access to `gemini-3.8-flash`, location `global`, API `v1`; CLI did not report token usage |
+| 3. Single-call native tool loop | passed | Operator live run: 2 model requests, 1 MCP invocation, 1 lab HTTP request; grounding and history round trip passed |
+| 3. Multiple tool calls | not_run | Ordered multiple-call responses and matching tool results |
+| 3/6. Real-provider continuation after PostgreSQL restart | not_run | Restart verification used a stub model transport only |
 | 4. Schema bridge | not_run | Installed provider/MCP SDK contracts and failure cases |
 | 5. Structured output | not_run | Model report parsing and invalid-output path |
 | 6. Local checkpoint restart | passed | Same-thread PostgreSQL restart, strict msgpack, blocked unregistered constructor; see the checkpoint record below |
 | 7. Tiny diagnostic slice (deterministic HTTP) | passed | Real loopback defect/repaired trials and independent fixture assertions; no model-generated candidate claimed |
 | 8. CPU embedding retrieval smoke | passed | Pinned artifacts, 384-dimensional vectors, real pgvector cosine ranking, fresh-process cached load/RSS; image size not_run, see record below |
-| 9. Retry/accounting | not_run | Physical attempts, reservations, failure/restart/cancellation boundaries |
+| 9. Retry/durable accounting | not_run | Durable reservations and failure/restart/cancellation boundaries remain pending; manual probe accounting is process-local |
 | 10. Redaction/context beyond config errors | not_run | Interleaved runs, headers/URLs/tool errors/artifacts/span sinks |
 | Dependency probes and local artifact/manifest checks | not_run | Database/MCP/identity connectivity, artifact presence and embedding manifests |
 
@@ -160,10 +164,24 @@ configuration preflight does not start this server or issue HTTP requests.
 
 ## Gemini → MCP → Gemini probe (2026-11-13)
 
-**Real Google/ADC live result: not_run.** No billable request was made. The
-native tool loop is implemented but its real-provider acceptance gate remains
-open. The earlier version tables describe the bootstrap snapshot; this change
-adds the SDKs to `pyproject.toml` and regenerates `uv.lock` with uv.
+**Real Google/ADC live result: passed.** Operator-reported manual verification,
+recorded 2026-11-14, used `gemini-3.8-flash`, location `global`, and API `v1`.
+The single-call native tool loop passed. Multiple calls, real-provider
+continuation after PostgreSQL restart, structured output, and durable accounting
+remain `not_run`. Automated verification used stub model transports; the manual
+live result is recorded separately here. The earlier version tables describe the
+bootstrap snapshot; the SDK dependencies are locked in `uv.lock`.
+
+Operator's manual command:
+
+```bash
+uv run --frozen python -m api_debugger.cli preflight --component worker --mode live --live-probe
+```
+
+Observed CLI results: `grounding=passed`, `history_roundtrip=passed`,
+2 model requests, 1 MCP invocation, 1 lab HTTP request, and
+`accounting=process_local`. The CLI did not report token usage; this run does
+not establish provider token-usage availability or durable accounting.
 
 | Runtime/tool | Exact version |
 | --- | --- |
@@ -206,7 +224,7 @@ git diff --check
 | Ungrounded final answer | passed | Rejected after 2 model requests and 1 lab GET |
 | Preflight gating and safe config errors | passed | Plain preflight works with live adapter import blocked; live probe requires additional settings and rejects lab mode |
 | Process-local allowance guards | passed | Insufficient attempts/time/tokens/cost refused; caps of 2 model / 1 tool / 1 lab enforced, reservations retained |
-| Real ADC/model access and final real model response | not_run | Operator must run the manual probe |
+| Real ADC/model access and final real model response | passed | Operator manual run: `gemini-3.8-flash`, `global`, API `v1`; `grounding=passed`, `history_roundtrip=passed`; 2 model requests, 1 MCP invocation, 1 lab HTTP request; `accounting=process_local`; CLI did not report token usage |
 | Durable reservation/accounting/restart recovery | not_run | **Pending**; no existing shared reservation path was present, this manual probe uses conservative process-local reservations only |
 | Multiple tool calls / broader schema bridge / structured final report | not_run | Outside this single-tool manual probe; local checkpoint restart is recorded separately below |
 
