@@ -135,11 +135,15 @@ def model_client(settings: LiveProbeSettings, *, credentials=None, transport=Non
 
 
 @asynccontextmanager
-async def diagnostic_server(lab_url: str, limits: ProbeLimits, *, schema_probe: bool = False):
+async def diagnostic_server(lab_url: str, limits: ProbeLimits, *, schema_probe: bool = False, accounting=None):
     async def observe_page(include_continuation=True, page="first") -> dict[str, object]:
+        if accounting is not None:
+            await accounting.reserve_action("tool")
         limits.server_invocations += 1
         if limits.server_invocations > 1:
             raise ProbeFailure("tool_budget_exhausted")
+        if accounting is not None:
+            await accounting.reserve_action("lab")
         limits.reserve_lab()
         async with httpx.AsyncClient(trust_env=False, follow_redirects=False) as client:
             response = await client.get(

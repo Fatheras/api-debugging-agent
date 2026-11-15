@@ -101,3 +101,82 @@ A selector requires `--live-probe`; plain preflight remains offline.
 With no `--probe` selector, `--live-probe` still selects the two-request MCP
 round trip. `--probe round-trip` selects it explicitly; restore
 `MAX_MODEL_TURNS=2` before switching back to that probe.
+
+## Checkpoint-restart probe
+
+Real-provider checkpoint-restart result: **not_run** until the operator runs it.
+The existing focused checkpoint integration test uses the same orchestration,
+graph, adapter, and durable accounting with stub HTTP transports in both children.
+The earlier manual round-trip success does not verify continuation after restart.
+
+Reuse the verified Google target/ADC and explicit pricing variables from above.
+Start the existing local PostgreSQL 16 service, then run:
+
+```bash
+docker compose up -d --wait postgres
+export CHECKPOINT_DATABASE_URL='postgresql://checkpoint:checkpoint-local@127.0.0.1:55432/checkpoint_probe'
+export LANGGRAPH_STRICT_MSGPACK=true
+export MAX_MODEL_TURNS=2 MAX_ATTEMPTS_PER_REQUEST=1
+export MAX_TOOL_CALLS=1 MAX_LAB_HTTP_REQUESTS=1 MAX_TRIALS=1
+export MAX_RUN_TOKENS=40000 MAX_MODEL_OUTPUT_TOKENS=1024
+export MAX_ACTIVE_SECONDS=120 MAX_ESTIMATED_RUN_COST=0.50
+export PROBE_REQUEST_TIMEOUT_SECONDS=20 PROBE_INPUT_TOKEN_ALLOWANCE=16000
+: "${AGENT_MODEL_ID:?export the verified model ID}"
+: "${GOOGLE_CLOUD_PROJECT:?export your Google Cloud project}"
+: "${GOOGLE_CLOUD_LOCATION:?export the verified location}"
+: "${AGENT_MODEL_API_VERSION:?export the verified API version}"
+: "${PROBE_INPUT_USD_PER_MILLION:?export the current input price}"
+: "${PROBE_OUTPUT_USD_PER_MILLION:?export the current output price}"
+: "${PROBE_PRICING_REVISION:?export the pricing source/revision/date}"
+uv run --frozen python -m api_debugger.cli preflight --component worker --mode live --live-probe --probe checkpoint-restart
+```
+
+This URL is the synthetic local Compose profile: PostgreSQL on `127.0.0.1:55432`,
+user `checkpoint`, password `checkpoint-local`, database `checkpoint_probe`.
+Only loopback PostgreSQL URLs are accepted. The local bootstrap role must own or
+have permission to create the `app` schema and run checkpointer/accounting DDL.
+The probe creates the private schema when absent, installs the official
+checkpointer tables, and retains run reservations/checkpoints for inspection.
+It does not delete existing data. This local bootstrap role is not a production
+runtime-role/grants configuration. Neither the database URL nor its password is
+printed or passed on the child command line.
+
+The parent creates a new run/thread pair and one durable budget/deadline. Process
+A discovers the read-only pagination tool, sends the first GenerateContent request,
+executes exactly one tool call/real lab GET, and checkpoints the original ordered
+model content plus matching function response. It interrupts and exits normally.
+The parent waits for A's successful exit before starting B. B opens a fresh
+connection, loads the same run/thread, resumes the graph, and sends the restored
+content and function response as the second request. No seed history is passed
+to B. Call IDs, part order and thought-signature bytes stay inside the original
+plain-data envelopes. The final answer must use the observed first customer ID.
+
+Model reservations, token/estimated-cost ceilings and deadline are persisted
+before any inference. MCP and lab counters are also reserved in the saved run
+and capped at one each. This selector caps the run at two model sends even if
+larger environment ceilings are supplied. It requires allowance for both sends,
+disables SDK retries/automatic continuations/tool execution, and bypasses the
+Tenacity retry loop. Failed or unknown attempts stay charged. A failed child
+stops the probe; it does not automatically restart or resend. A new manual
+invocation creates a new run and is a separate authorized experiment.
+
+Success prints sanitized `restart=passed`, `history_roundtrip=passed`,
+`grounding=passed`, `accounting=durable`, total model/MCP/lab request counts,
+and opaque run/thread IDs. No transcript, signature, final-answer text, database
+URL, or raw child error is printed. Plain preflight remains offline, and the
+other probe selectors retain their prior behavior. Durable accounting here is
+local per-run accounting, not a provider-account billing cap or automatic failover.
+
+Checkpoint failures retain `type=probe_failed` and now add fixed `process`,
+`stage`, and `code` fields. For example, `process=store`,
+`stage=first_model_request`, `code=provider_http_403` identifies child A's first
+request path; `process=resume` and `stage=second_model_request` identifies B's
+continuation path. These are classifications, not a claim that a request reached
+the provider: reservation, authentication, and transport failures can precede
+HTTP dispatch. Parent stages distinguish `postgres_connect`, `postgres_schema`,
+`accounting_setup`, and `run_creation`; child stages also cover model-client
+initialization, MCP discovery, checkpoint setup, observation, and validation.
+Unknown errors use a fixed fallback code. Child stderr and exception messages,
+URLs, credentials, raw response bodies, and provider history remain private.
+Failures still stop without retrying. Use the same bounded manual command above
+for one operator rerun; no real-provider rerun was performed during investigation.

@@ -13,7 +13,7 @@ def main(argv: list[str] | None = None) -> int:
     preflight.add_argument("--component", choices=("lab", "worker"), required=True)
     preflight.add_argument("--mode", choices=("deterministic", "live"), required=True)
     preflight.add_argument("--live-probe", action="store_true")
-    preflight.add_argument("--probe", choices=("round-trip", "structured-output"))
+    preflight.add_argument("--probe", choices=("round-trip", "structured-output", "checkpoint-restart"))
     args = parser.parse_args(argv)
     report, code = run_preflight(args.component, args.mode, live_probe=args.live_probe, probe=args.probe)
     print(json.dumps(report, sort_keys=True))

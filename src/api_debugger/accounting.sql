@@ -27,3 +27,6 @@ CREATE TABLE IF NOT EXISTS app.probe_model_attempts (
     reserved_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     completed_at timestamptz
 );
+
+ALTER TABLE app.probe_model_runs ADD COLUMN IF NOT EXISTS used_tool_calls integer NOT NULL DEFAULT 0 CHECK (used_tool_calls BETWEEN 0 AND 1);
+ALTER TABLE app.probe_model_runs ADD COLUMN IF NOT EXISTS used_lab_requests integer NOT NULL DEFAULT 0 CHECK (used_lab_requests BETWEEN 0 AND 1);

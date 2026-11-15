@@ -6,19 +6,19 @@ from importlib.metadata import version
 from pydantic import ValidationError
 from pydantic_settings import SettingsError
 
-from api_debugger.config import LiveProbeSettings, load_settings, safe_validation_errors
+from api_debugger.config import CheckpointRestartSettings, LiveProbeSettings, load_settings, safe_validation_errors
 
 
 def run_preflight(component: str, mode: str, live_probe: bool = False, probe: str | None = None) -> tuple[dict, int]:
     checks = []
     try:
-        if probe is not None and (not live_probe or probe not in ("round-trip", "structured-output")):
+        if probe is not None and (not live_probe or probe not in ("round-trip", "structured-output", "checkpoint-restart")):
             raise ValueError("probe selector requires live probe")
         load_settings(component, mode)
         if live_probe:
             if (component, mode) != ("worker", "live"):
                 raise ValueError("unsupported probe mode")
-            settings = LiveProbeSettings()
+            settings = CheckpointRestartSettings() if probe == "checkpoint-restart" else LiveProbeSettings()
     except ValidationError as error:
         checks.append({"check": "configuration", "status": "failed", "errors": safe_validation_errors(error)})
     except SettingsError:
@@ -36,11 +36,20 @@ def run_preflight(component: str, mode: str, live_probe: bool = False, probe: st
             from api_debugger.live_probe import manual_probe, manual_structured_probe
 
             runner = manual_structured_probe if probe == "structured-output" else manual_probe
+            if probe == "checkpoint-restart":
+                from api_debugger.restart_probe import manual_checkpoint_restart
+                runner = manual_checkpoint_restart
             outcome = runner(settings)
-        except Exception:
+        except Exception as error:
             # Provider/ADC/MCP errors can carry secrets, request URLs or content.
+            detail = {"field": "$", "type": "probe_failed"}
+            if probe == "checkpoint-restart":
+                from api_debugger.probe_diagnostics import CheckpointFailure
+
+                if isinstance(error, CheckpointFailure):
+                    detail.update(error.public())
             checks.append({"check": "live_probe", "status": "failed",
-                           "errors": [{"field": "$", "type": "probe_failed"}]})
+                           "errors": [detail]})
         else:
             checks.append({"check": "live_probe", "status": "passed", **outcome})
     return {"component": component, "mode": mode, "checks": checks}, int(any(check["status"] == "failed" for check in checks))

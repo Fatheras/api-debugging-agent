@@ -3,23 +3,20 @@
 import asyncio
 import base64
 import json
-import os
 from pathlib import Path
 import sys
-from uuid import uuid4
 
 import pytest
-from google.genai import types
 
 from api_debugger.lab.customer_api import CustomerAPI
-from api_debugger.live_probe import ProbeLimits, diagnostic_server, pack_content
 from probe_support import probe_settings
 
 pytestmark = pytest.mark.integration
 
 
 
-def test_checkpoint_confirmed_stop_restart(checkpoint_database):
+@pytest.mark.parametrize("failure_phase", [None, "store", "resume"])
+def test_checkpoint_confirmed_stop_restart(checkpoint_database, failure_phase):
     signature = b"\x00\xff\x80restart-signature\x00"
     parts = [
         {"text": "observe the customer page", "thought": True},
@@ -27,7 +24,6 @@ def test_checkpoint_confirmed_stop_restart(checkpoint_database):
          "thoughtSignature": base64.b64encode(signature).decode()},
         {"text": "awaiting the diagnostic result"},
     ]
-    original = types.Content.model_validate({"role": "model", "parts": parts})
     observation = {"status": "ok", "data": {
         "http_status": 200, "observed_record_count": 2,
         "first_customer_id": "restart-customer-742", "continuation_present": True,
@@ -39,59 +35,50 @@ def test_checkpoint_confirmed_stop_restart(checkpoint_database):
         "page-2": {"customers": [{"id": "customer-3"}], "next_cursor": "page-3"},
         "page-3": {"customers": [{"id": "customer-4"}], "next_cursor": None},
     })
-    child_path = Path(__file__).with_name("checkpoint_child.py")
+    from api_debugger.restart_probe import run_checkpoint_restart
+    from api_debugger.probe_diagnostics import CheckpointFailure
+    import psycopg
 
-    async def child(payload):
-        env = os.environ.copy()
-        # Real environment, before interpreter startup, never a dotenv setting.
-        env.update(LANGGRAPH_STRICT_MSGPACK="true", LANGSMITH_TRACING="false",
-                   LANGCHAIN_TRACING_V2="false", LANGGRAPH_API_VARIANT="local")
-        process = await asyncio.create_subprocess_exec(
-            sys.executable, str(child_path), env=env,
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        try:
-            stdout, stderr = await asyncio.wait_for(
-                process.communicate(json.dumps(payload).encode()), timeout=45)
-        finally:
-            if process.returncode is None:
-                process.kill()
-                await process.wait()
-        assert process.returncode == 0, stderr.decode()
-        return json.loads(stdout)
-
-    async def exercise(lab_url):
-        limits = ProbeLimits(probe_settings(max_active_seconds=120))
-        async with diagnostic_server(lab_url, limits) as mcp_url:
-            base = {"database_url": checkpoint_database,
-                    "thread_id": "restart-" + uuid4().hex, "mcp_url": mcp_url}
-            stored = await child(base | {"phase": "store", "initial_history": [
-                pack_content(types.Content(role="user", parts=[types.Part(text="Inspect first customer")])),
-                pack_content(original),
-            ]})
-            # communicate() has reaped process A. Only now may process B start.
-            assert stored["interrupted"] and stored["physical_model_requests"] == 0
-            assert stored["history_entries"] == 3
-            assert limits.server_invocations == 1
-            assert lab.request_targets == ["/v1/customers"]
-            resumed = await child(base | {"phase": "resume", "oracle": {
-                "parts": parts, "tool_response": {"name": "inspect_customer_page",
-                    "id": "restart-call-007", "response": observation},
-            }})
-            assert not resumed["interrupted"]
-            assert resumed["physical_model_requests"] == resumed["model_requests"] == 1
-            assert resumed["history_entries"] == 3
-            assert stored["process_pid"] != resumed["process_pid"]
-            assert stored["backend_pid"] != resumed["backend_pid"]
-            assert stored["thread_id"] == resumed["thread_id"] == base["thread_id"]
-            assert stored["schema"] == resumed["schema"] == "app"
-            for result in (stored, resumed):
-                assert result["strict_msgpack"] and result["unregistered_type_blocked"]
-            # Assert actual server-side dispatch and lab HTTP observations, not
-            # just a persisted counter from the graph's first process.
-            assert limits.server_invocations == limits.lab_requests == 1
-            assert lab.request_targets == ["/v1/customers"]
-
-    with lab.serve() as lab_url:
-        asyncio.run(exercise(lab_url))
+    probe = run_checkpoint_restart(
+        probe_settings(max_active_seconds=120), checkpoint_database,
+        child_command=[sys.executable, str(Path(__file__).with_name("checkpoint_child.py"))],
+        child_extra={"failure_phase": failure_phase, "oracle": {"parts": parts, "tool_response": {
+            "name": "inspect_customer_page", "id": "restart-call-007", "response": observation}}},
+        lab=lab,
+    )
+    if failure_phase:
+        with pytest.raises(CheckpointFailure) as caught:
+            asyncio.run(probe)
+        assert caught.value.public() == {
+            "process": failure_phase,
+            "stage": "first_model_request" if failure_phase == "store" else "second_model_request",
+            "code": "provider_http_403",
+        }
+        assert "CANARY" not in json.dumps(caught.value.public())
+        with psycopg.connect(checkpoint_database) as conn:
+            outcomes = conn.execute("SELECT outcome FROM app.probe_model_attempts ORDER BY reserved_at").fetchall()
+            assert outcomes == ([("failed",)] if failure_phase == "store" else [("succeeded",), ("failed",)])
+            assert conn.execute("SELECT used_attempts, used_tool_calls, used_lab_requests FROM app.probe_model_runs").fetchone() == (
+                (1, 0, 0) if failure_phase == "store" else (2, 1, 1))
+        assert lab.request_targets == ([] if failure_phase == "store" else ["/v1/customers"])
+        return
+    result = asyncio.run(probe)
+    stored, resumed = result["phases"]
+    assert stored["budget_snapshot"] == resumed["budget_snapshot"]
+    assert stored["interrupted"] and not resumed["interrupted"]
+    assert stored["physical_model_requests"] == resumed["physical_model_requests"] == 1
+    assert stored["model_requests"] == 1 and resumed["model_requests"] == 2
+    assert stored["process_pid"] != resumed["process_pid"]
+    assert stored["backend_pid"] != resumed["backend_pid"]
+    for phase in (stored, resumed):
+        assert phase["history_entries"] == 3
+        assert phase["schema"] == "app"
+        assert phase["run_id"] == result["run_id"] and phase["thread_id"] == result["thread_id"]
+        assert phase["strict_msgpack"] and phase["unregistered_type_blocked"]
+    assert result["restart"] == result["grounding"] == result["history_roundtrip"] == "passed"
+    assert result["accounting"] == "durable"
+    assert (result["model_requests"], result["tool_invocations"], result["lab_requests"]) == (2, 1, 1)
+    assert lab.request_targets == ["/v1/customers"]
+    with psycopg.connect(checkpoint_database) as conn:
+        assert conn.execute("SELECT count(*), count(DISTINCT attempt_id) FROM app.probe_model_attempts WHERE run_id=%s AND outcome='succeeded'", (result["run_id"],)).fetchone() == (2, 2)
+    print(json.dumps({key: value for key, value in result.items() if key != "phases"}))

@@ -96,7 +96,7 @@ The `live` marker is registered for future explicitly authorized provider work.
 | 2. Google model access via live probe | passed | Operator verified ADC access to `gemini-3.8-flash`, location `global`, API `v1`; CLI did not report token usage |
 | 3. Single-call native tool loop | passed | Operator live run: 2 model requests, 1 MCP invocation, 1 lab HTTP request; grounding and history round trip passed |
 | 3. Multiple tool calls | not_run | Ordered multiple-call responses and matching tool results |
-| 3/6. Real-provider continuation after PostgreSQL restart | not_run | Restart verification used a stub model transport only |
+| 3/6. Real-provider continuation after PostgreSQL restart | not_run | Explicit checkpoint-restart selector implemented and locally verified with two stub turns; operator run pending |
 | 4. Schema bridge (focused stub probe) | passed | Nested objects, required enum, omitted optional boolean, extra fields, unknown tool and MCP error cases; real-provider nested-schema access remains not_run |
 | 5. Structured output (real provider) | not_run | Strict report parsing and invalid-output stub cases passed; operator structured-output run remains pending |
 | 6. Local checkpoint restart | passed | Same-thread PostgreSQL restart, strict msgpack, blocked unregistered constructor; see the checkpoint record below |
@@ -739,3 +739,137 @@ claim full production orchestration, actual crash-time provider reconciliation,
 or durable tool/lab accounting. Earlier `process_local` manual-run records remain
 accurate; no live CLI behavior was silently migrated. Plain preflight stays
 offline and does not initialize this PostgreSQL authority.
+
+## Explicit checkpoint-restart selector (2026-11-14)
+
+**Real-provider result: not_run.** No real inference was executed for this change.
+`preflight --component worker --mode live --live-probe --probe checkpoint-restart`
+now selects a two-process Gemini/MCP restart experiment. The default round trip
+and structured-output selector remain separate. The exact PostgreSQL profile,
+required exported settings, and manual command are in `docs/live-probe.md`.
+
+Exact local focused command:
+
+```bash
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache uv run --frozen pytest -q -s tests/integration/test_checkpoint_restart.py
+```
+
+Observed result: exit 0, **1 passed in 2.95s**, with sanitized outcome:
+
+```json
+{"restart":"passed","grounding":"passed","history_roundtrip":"passed","model_requests":2,"tool_invocations":1,"lab_requests":1,"accounting":"durable"}
+```
+
+The CLI also reports opaque run/thread IDs. They are shared by both child
+processes; no credentials, model transcript, signatures or final answer appear
+in the outcome. The focused test was upgraded from a synthetic pre-seeded model
+turn to use the same `run_checkpoint_restart` and `restart_child` implementation
+as the new manual selector, with the existing stub HTTP client injected only
+by the test driver.
+
+| Check | Status | Observed outcome |
+| --- | --- | --- |
+| Model turn A → tool → committed checkpoint → process exit → model turn B | passed | One stub GenerateContent request in A and one in B; no pre-seeded model content |
+| Confirmed stop and fresh connection | passed | Parent reaps successful A before launching B; distinct process and PostgreSQL backend PIDs asserted |
+| Same run/thread and persisted budget | passed | Both phases load the same IDs and see identical saved attempt/token/cost ceilings and deadline |
+| Original content integrity | passed | B's actual stub HTTP request asserts original part order, call name/ID, exact decoded non-UTF8 thought-signature bytes, and matching tool response |
+| Final grounding | passed | Final stub answer includes the real lab observation's first customer ID |
+| Durable model reservations | passed | Independent connections see one committed attempt during A's transport and two during B's; two distinct succeeded reservations stored |
+| Durable action ceilings | passed | Saved MCP/lab counters and actual lab request sequence both show exactly one; B does not repeat the tool |
+| Strict serializer | passed | Child environment set before imports; both phases verify strict serializer behavior and zero unregistered-type reconstruction |
+| CLI gating/local database validation | passed | Explicit selector routes to restart runner; missing/nonlocal database settings fail with sanitized field errors; secret canaries omitted |
+| Offline regression suite | passed | Exit 0, **115 passed, 18 deselected in 1.39s** |
+| Accounting/dispatcher/schema/structured regressions | passed | Exit 0, **15 passed in 4.17s** |
+| Tracked whitespace check | passed | `git diff --check` exit 0, no output |
+| Real-provider restart/grounding | not_run | Operator manual verification remains required |
+| Automatic crash recovery/failover | not_run | Controlled successful exit only; failures stop the experiment |
+
+The first sandbox focused attempt failed during local PostgreSQL connection
+setup (**1 error in 0.54s**). The existing service was confirmed healthy with
+`docker compose up -d --wait postgres`; focused/regression integration tests then
+ran with authorized local socket access. Gemini HTTP calls were always stubbed.
+
+Other exact verification commands:
+
+```bash
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache uv run --frozen pytest -q tests/integration/test_durable_accounting.py tests/integration/test_model_mcp_probe.py tests/integration/test_schema_bridge_probe.py tests/integration/test_structured_output_probe.py
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache uv run --frozen pytest -q -m offline
+git diff --check
+```
+
+No dependency changes: CPython 3.13.18, uv 0.13.8, google-genai 3.3.0, official
+mcp 1.30.0, LangGraph 1.2.21, checkpoint 4.3.1, checkpoint-postgres 3.2.0,
+psycopg 3.3.9, and Tenacity 9.1.4 remain as locked in `uv.lock`. The existing
+pinned local PostgreSQL 16 Compose image and data volume are reused.
+
+The parent initializes a fresh durable run with a hard two-attempt cap and
+one-attempt-per-request policy. Additive accounting DDL persists MCP and lab
+counters capped at one each. Those action reservations check the same saved
+deadline as the model attempts, commit before work, and are never reset between
+children. The two required input/output allowances and estimated USD reservations
+are checked before the experiment. Both children call the existing `generate_once`
+with that run's `PostgresAccounting`; neither uses `generate_with_durable_retry`.
+SDK retries, automatic tool execution, and automatic continuations are disabled.
+
+The shared PostgreSQL checkpoint graph now has a first-model node before its
+completed observation node. Its state holds only plain-data content envelopes,
+the discovered declaration/schema, and IDs/counters. The separate interrupt
+node remains free of HTTP side effects. A checkpoints the original candidate
+content and actual MCP function response, then exits. B receives no initial
+history and validates that the saved run ID matches before resuming that same
+thread. It restores the SDK content at the adapter boundary, validates tool-call
+correlation, and executes only the final model node. The first and final requests
+use the discovered declaration, with function-calling modes ANY and NONE.
+
+`CheckpointRestartSettings` requires a secret-aware loopback PostgreSQL URL only
+for this explicit selector. Plain preflight neither opens PostgreSQL nor imports
+LangGraph. Child settings and database connection details use stdin, not argv;
+strict msgpack is injected into the actual child environment before any LangGraph
+import, and child stderr/raw failures are not relayed to CLI output. The parent
+bounds the entire A/B interval by the stored deadline and kills/reaps an unfinished
+child on timeout. Checkpoints and conservative reservations remain available
+for inspection after failures. This selector adds a durable manual path; it does
+not retroactively change earlier operator runs recorded as process-local.
+
+## Checkpoint-restart failure investigation (2026-11-15)
+
+| Check | Status | Observed outcome |
+| --- | --- | --- |
+| Operator's manual checkpoint-restart run | failed | Configuration passed; exit 1 exposed only `probe_failed`. No original exception or process stage was retained in that report |
+| Existing metadata inspection | passed | Read-only inspection reached PostgreSQL 16. Both non-template databases on the available local instance had zero `app` tables; no retained checkpoint or attempt rows were available to inspect. This does not establish which database/environment the failed run used |
+| Existing focused stub integration, before changes | passed | Exit 0, **1 passed in 2.89s**; A and B each issued one stub GenerateContent request, with one real loopback MCP invocation and one lab GET total |
+| Focused integration after diagnostic changes | passed | Exit 0, **3 passed in 7.49s**; successful restart plus injected provider 403 in A and B. Failures preserve the exact model-request stage, omit the private provider-message canary, and retain failed reservations without retry |
+| Offline regression | passed | Exit 0, **127 passed, 20 deselected in 1.21s**; includes classification and CLI redaction tests |
+| Shared accounting/probe regression | passed | Exit 0, **15 passed in 4.89s** |
+| Real-provider diagnostic rerun | not_run | No ADC authentication or real model requests were performed during this investigation |
+
+The manual cause did not reproduce locally. The confirmed diagnostic defect was
+loss of error classification at both boundaries: the parent discarded child
+output on failure, and preflight replaced every exception with `probe_failed`.
+Checkpoint failures now expose only a closed vocabulary of process/stage/error
+codes, including PostgreSQL setup, model-client/credential initialization, MCP
+discovery, each model request, observation, checkpoint operations, and response
+validation. Raw stderr, exception messages, connection strings, provider bodies,
+and model history never enter this failure output. Unrecognized child diagnostics
+fall back to a fixed code rather than relaying arbitrary child data.
+
+For the failed manual run, configuration is the last confirmed stage; neither
+child nor any real outbound provider request can be confirmed from the available
+evidence. The local success confirms both child processes and two intercepted
+Gemini HTTP transport calls, plus one loopback lab GET. A durable reservation by
+itself is not proof of a physical provider send. One bounded operator rerun can
+now distinguish setup, A, and B failures without exposing private material.
+
+Exact commands (Python 3.13.18, frozen uv environment; Gemini transports stubbed):
+
+```bash
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache uv run --frozen pytest -q -s tests/integration/test_checkpoint_restart.py
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache uv run --frozen pytest -q -m offline
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache uv run --frozen pytest -q tests/integration/test_durable_accounting.py tests/integration/test_model_mcp_probe.py tests/integration/test_schema_bridge_probe.py tests/integration/test_structured_output_probe.py
+git diff --check
+```
+
+Local PostgreSQL inspection initially encountered the sandbox's socket restriction;
+authorized local socket access succeeded. Integration runs used authorized local
+socket access. Inspection made no writes; the integration fixture used fresh
+temporary databases and removed them afterward. No dependencies changed.

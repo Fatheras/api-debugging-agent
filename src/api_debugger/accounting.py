@@ -105,3 +105,22 @@ class PostgresAccounting:
                 WHERE attempt_id=%s AND run_id=%s AND outcome='unknown'
             """, (outcome, Jsonb(usage) if usage else None, attempt_id, self.run_id))
         # Conservative reservation remains charged, even for known outcomes.
+
+
+    async def reserve_action(self, kind):
+        if kind not in ("tool", "lab"):
+            raise ValueError("unsupported action")
+        column = "used_tool_calls" if kind == "tool" else "used_lab_requests"
+        async with await psycopg.AsyncConnection.connect(self.database_url, row_factory=dict_row) as conn:
+            row = await (await conn.execute(
+                "SELECT * FROM app.probe_model_runs WHERE run_id=%s FOR UPDATE", (self.run_id,))).fetchone()
+            if row is None:
+                raise AccountingRefusal("unknown_run")
+            now = (await (await conn.execute("SELECT clock_timestamp() AS now")).fetchone())["now"]
+            if row[column] >= 1:
+                raise BudgetExceeded("action_budget_exhausted")
+            if (row["deadline"] - now).total_seconds() < row["call_timeout"]:
+                raise DeadlineExceeded("deadline_exhausted")
+            from psycopg import sql
+            await conn.execute(sql.SQL("UPDATE app.probe_model_runs SET {}={}+1 WHERE run_id=%s").format(
+                sql.Identifier(column), sql.Identifier(column)), (self.run_id,))

@@ -3,7 +3,7 @@
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from pydantic import Field, ValidationError, model_validator
+from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Identifier = Annotated[str, Field(min_length=1, max_length=256)]
@@ -91,3 +91,16 @@ class LiveProbeSettings(LiveWorkerSettings):
     probe_input_usd_per_million: Annotated[Decimal, Field(gt=0, le=Decimal("1000"))]
     probe_output_usd_per_million: Annotated[Decimal, Field(gt=0, le=Decimal("1000"))]
     probe_pricing_revision: Identifier
+
+
+class CheckpointRestartSettings(LiveProbeSettings):
+    checkpoint_database_url: SecretStr
+
+    @field_validator("checkpoint_database_url")
+    @classmethod
+    def local_postgres(cls, value):
+        from urllib.parse import urlsplit
+        url = urlsplit(value.get_secret_value())
+        if url.scheme not in ("postgres", "postgresql") or url.hostname not in ("127.0.0.1", "localhost", "::1"):
+            raise ValueError("local PostgreSQL URL required")
+        return value

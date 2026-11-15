@@ -189,3 +189,76 @@ def test_default_live_probe_remains_round_trip(monkeypatch, capsys):
     monkeypatch.setattr(live_probe, "manual_structured_probe", unexpected)
     assert main(["preflight", "--component", "worker", "--mode", "live", "--live-probe"]) == 0
     assert json.loads(capsys.readouterr().out)["checks"][-1]["selected"] == "round-trip"
+
+
+@pytest.mark.parametrize("database_url", [None, "postgresql://user:CANARY@remote.invalid/db", "not-a-url-CANARY"])
+def test_checkpoint_selector_requires_local_database(monkeypatch, capsys, database_url):
+    live_env(monkeypatch)
+    for key, value in {
+        "PROBE_REQUEST_TIMEOUT_SECONDS": "5", "PROBE_INPUT_TOKEN_ALLOWANCE": "4000",
+        "PROBE_INPUT_USD_PER_MILLION": "1", "PROBE_OUTPUT_USD_PER_MILLION": "5",
+        "PROBE_PRICING_REVISION": "test-v1",
+    }.items():
+        monkeypatch.setenv(key, value)
+    if database_url is not None:
+        monkeypatch.setenv("CHECKPOINT_DATABASE_URL", database_url)
+    assert main(["preflight", "--component", "worker", "--mode", "live",
+                 "--live-probe", "--probe", "checkpoint-restart"]) == 1
+    output = capsys.readouterr().out
+    assert "CANARY" not in output
+    assert json.loads(output)["checks"][0]["errors"][0]["field"] == "checkpoint_database_url"
+
+
+def test_checkpoint_selector_routes_to_restart_runner(monkeypatch, capsys):
+    from api_debugger import restart_probe
+
+    live_env(monkeypatch)
+    for key, value in {
+        "PROBE_REQUEST_TIMEOUT_SECONDS": "5", "PROBE_INPUT_TOKEN_ALLOWANCE": "4000",
+        "PROBE_INPUT_USD_PER_MILLION": "1", "PROBE_OUTPUT_USD_PER_MILLION": "5",
+        "PROBE_PRICING_REVISION": "test-v1",
+        "CHECKPOINT_DATABASE_URL": "postgresql://user:CANARY@127.0.0.1/db",
+    }.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(restart_probe, "manual_checkpoint_restart", lambda settings: {
+        "restart": "passed", "grounding": "passed", "accounting": "durable",
+        "model_requests": 2, "tool_invocations": 1, "lab_requests": 1})
+    assert main(["preflight", "--component", "worker", "--mode", "live",
+                 "--live-probe", "--probe", "checkpoint-restart"]) == 0
+    output = capsys.readouterr().out
+    assert "CANARY" not in output
+    assert json.loads(output)["checks"][-1]["restart"] == "passed"
+
+
+@pytest.mark.parametrize("failure_kind", ["safe", "raw"])
+def test_checkpoint_failure_diagnostics_are_sanitized(monkeypatch, capsys, failure_kind):
+    from api_debugger import restart_probe
+    from api_debugger.probe_diagnostics import CheckpointFailure
+
+    live_env(monkeypatch)
+    for key, value in {
+        "PROBE_REQUEST_TIMEOUT_SECONDS": "5", "PROBE_INPUT_TOKEN_ALLOWANCE": "4000",
+        "PROBE_INPUT_USD_PER_MILLION": "1", "PROBE_OUTPUT_USD_PER_MILLION": "5",
+        "PROBE_PRICING_REVISION": "test-v1",
+        "CHECKPOINT_DATABASE_URL": "postgresql://user:CANARY@127.0.0.1/db",
+    }.items():
+        monkeypatch.setenv(key, value)
+
+    def fail(settings):
+        if failure_kind == "safe":
+            raise CheckpointFailure("second_model_request", "provider_http_403", "resume")
+        raise RuntimeError("CANARY raw response, DSN and history")
+
+    monkeypatch.setattr(restart_probe, "manual_checkpoint_restart", fail)
+    assert main(["preflight", "--component", "worker", "--mode", "live",
+                 "--live-probe", "--probe", "checkpoint-restart"]) == 1
+    output = capsys.readouterr()
+    assert output.err == ""
+    assert "CANARY" not in output.out
+    detail = json.loads(output.out)["checks"][-1]["errors"][0]
+    assert detail["type"] == "probe_failed"
+    if failure_kind == "safe":
+        assert detail == {"field": "$", "type": "probe_failed", "process": "resume",
+                          "stage": "second_model_request", "code": "provider_http_403"}
+    else:
+        assert detail == {"field": "$", "type": "probe_failed"}
