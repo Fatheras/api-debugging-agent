@@ -102,7 +102,8 @@ The `live` marker is registered for future explicitly authorized provider work.
 | 6. Local checkpoint restart | passed | Same-thread PostgreSQL restart, strict msgpack, blocked unregistered constructor; see the checkpoint record below |
 | 7. Tiny diagnostic slice (deterministic HTTP) | passed | Real loopback defect/repaired trials and independent fixture assertions; no model-generated candidate claimed |
 | 8. CPU embedding retrieval smoke | passed | Pinned artifacts, 384-dimensional vectors, real pgvector cosine ranking, fresh-process cached load/RSS; image size not_run, see record below |
-| 9. Retry/durable accounting | not_run | Durable reservations and failure/restart/cancellation boundaries remain pending; manual probe accounting is process-local |
+| 9. Durable Gemini accounting (focused stub probe) | passed | Atomic pre-send reservation, 503 retry, charged unknown outcome after restart, and duplicate-ID refusal; see durable accounting record below |
+| 9. Remaining retry/recovery boundaries | not_run | Retry-After, cancellation, broader failure/concurrency and worker-claim integration; manual live CLI still uses process-local accounting |
 | 10. Redaction/context beyond config errors | not_run | Interleaved runs, headers/URLs/tool errors/artifacts/span sinks |
 | Dependency probes and local artifact/manifest checks | not_run | Database/MCP/identity connectivity, artifact presence and embedding manifests |
 
@@ -636,3 +637,105 @@ without rejected inputs, raw validation exceptions, or tool error text. The
 optional boolean is omitted from the valid model call, proving no invented
 required field or client-side default is needed. Plain preflight remains offline;
 no new live CLI mode or real inference run was introduced by this probe.
+
+## Durable Gemini accounting probe (2026-11-14)
+
+All model requests in this task used the existing Gemini stub HTTP transport.
+No real provider request, ADC authentication, or billable model call was made.
+The existing local PostgreSQL 16 Compose service and isolated `app` database
+fixture were reused. The service was started with `docker compose up -d --wait
+postgres`; its pinned image and data volume are unchanged.
+
+Exact focused test command:
+
+```bash
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache uv run --frozen pytest -q -s tests/integration/test_durable_accounting.py
+```
+
+Observed result: exit 0, **2 passed in 1.97s**. The parameterized test's two
+cases assert these counts against actual stub HTTP sends and committed rows:
+
+| Case | HTTP requests before restart | HTTP requests after restart | Distinct reservations | Final outcomes |
+| --- | --- | --- | --- | --- |
+| Provider 503 then success | 2 | Not applicable | 2 | `failed`, `succeeded` |
+| Process exit with unresolved last allowance | 1 | 0 | 1 | `unknown`, unchanged after restart |
+
+| Check | Status | Observed outcome |
+| --- | --- | --- |
+| Reservation committed before send | passed | At each transport invocation, a separate PostgreSQL connection sees the unique attempt row and matching updated attempt/token/cost counters |
+| Fresh reservation per retry | passed | Exactly 2 physical sends and 2 distinct attempt IDs; hidden SDK retries would fail the transport assertions |
+| Unknown outcome remains charged | passed | Process A exits inside the stub transport after observing the committed reservation, before recording an outcome; parent reaps A before starting B |
+| Reused attempt ID never sends again | passed | B gets `AttemptAlreadyReserved` for the old ID; a fresh ID gets `BudgetExceeded`; both send zero requests. A completed attempt ID is also refused in the retry case |
+| Saved ceilings and deadline survive restart | passed | Original attempt, token and Decimal estimated-cost ceilings and deadline equal their post-restart values; B's new process settings cannot reset them |
+| Token/cost/deadline checks independently block sends | passed | Extra checks inside the retry case each refuse before HTTP with attempt slots still available; zero counters/reservations consumed on those refusals |
+| Known usage recorded | passed | Success row stores provider stub `total_token_count=15`; conservative full reservations remain charged |
+| Existing default dispatcher regressions | passed | **7 passed in 1.49s**, exit 0 |
+| Offline regressions | passed | **111 passed, 18 deselected in 1.10s**, exit 0 |
+| Tracked whitespace check | passed | `git diff --check` exit 0, no output |
+| Real-provider durable accounting | not_run | Stub only; existing manual CLI remains on its prior process-local path |
+| Full worker claims, cancellation, Retry-After and production role/grant integration | not_run | Outside this focused Phase 0 accounting probe |
+
+Exact regression commands:
+
+```bash
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache uv run --frozen pytest -q tests/integration/test_model_mcp_probe.py tests/integration/test_structured_output_probe.py
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache uv run --frozen pytest -q -m offline
+git diff --check
+```
+
+The initial focused test attempt inside the sandbox could not connect to local
+PostgreSQL (**2 setup errors in 0.45s**). It was rerun with authorized local
+socket access; the final focused result above includes the token/cost/deadline
+refusal checks. Those tests make no external model request.
+
+Tenacity is now an explicit project dependency (`tenacity>=9.1.4,<10`) and remains
+locked at **9.1.4**. The offline dependency-add attempt lacked registry metadata;
+authorized `uv add 'tenacity>=9.1.4,<10'` resolved it and updated `pyproject.toml`
+and `uv.lock` without upgrading package versions. Other exact versions remain
+CPython **3.13.18**, uv **0.13.8**, psycopg **3.3.9**, google-genai **3.3.0**,
+HTTPX **0.28.1**, pytest **9.2.0**.
+
+`src/api_debugger/accounting.sql` defines two narrow probe tables in `app`.
+The run stores its attempt/token/cost ceilings, absolute database-clock deadline,
+input/output allowances, estimated per-attempt cost with pricing revision,
+per-call timeout, and local transport-attempt ceiling. Run creation is INSERT-only;
+resume opens the existing run rather than overwriting its limits or deadline.
+For each attempt, `PostgresAccounting.reserve` locks the run, checks the saved
+allowances and deadline, inserts a globally unique attempt ID with initial
+`unknown` outcome, and increments all counters in one transaction. The connection
+context commits before returning to the dispatcher. Existing IDs are refused
+regardless of their outcome. A fresh ID still needs fresh allowance. Failed
+transactions roll back both the row and counters; no send follows refusal.
+
+The shared `generate_once` dispatcher now accepts the durable authority as an
+explicit alternative to its existing local limits. It checks input size and output
+allowance against saved values, reserves before sending, and bounds the awaited
+SDK call by the saved timeout/deadline. Known provider failures are recorded as
+failed; success records reported usage. Transport uncertainty, cancellation, or
+process exit leaves the initial unknown reservation charged. No outcome refunds
+the conservative input/output allowance in this probe. This is estimated-cost
+accounting using explicit operator pricing, not a provider-account billing cap.
+
+`generate_with_durable_retry` owns an explicit Tenacity `AsyncRetrying` loop.
+Only a provider `ServerError` with code 503 qualifies here. Each retry uses a fresh
+UUID and a new committed reservation. Capped exponential jitter backoff is checked
+against the persisted remaining allowance and deadline, including the saved
+request timeout, before sleeping; the next reservation rechecks them under the
+run lock. Database time is sampled again after acquiring that lock. SDK retries
+remain disabled by the existing shared Gemini adapter, and test configurations
+also disable automatic tool execution and response continuation.
+
+Each retry-case reservation consumes **17000 tokens** and estimated **USD 0.021**;
+its run ceilings are **2 attempts / 34000 tokens / USD 0.042**. The unresolved
+case has ceilings **1 attempt / 17000 tokens / USD 0.021**, all consumed by the
+unknown row. `accounting_child.py` deliberately uses `os._exit` during the first
+process's transport, bypassing outcome recording and cleanup. B is a fresh
+interpreter/connection and attempts both the old ID and a new ID. It observes the
+persisted accounting state and sends zero requests. The parent compares the saved
+ceilings/deadline before and after and verifies the unknown row remains unchanged.
+
+This demonstrates the two requested durable-accounting invariants. It does not
+claim full production orchestration, actual crash-time provider reconciliation,
+or durable tool/lab accounting. Earlier `process_local` manual-run records remain
+accurate; no live CLI behavior was silently migrated. Plain preflight stays
+offline and does not initialize this PostgreSQL authority.

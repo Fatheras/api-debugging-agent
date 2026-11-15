@@ -300,17 +300,39 @@ def manual_probe(settings: LiveProbeSettings) -> dict:
         return asyncio.run(run_probe(settings, lab_url))
 
 
-async def generate_once(client, settings, limits, contents, config):
+async def generate_once(client, settings, limits, contents, config, *, accounting=None, attempt_id=None):
     """Shared pre-send reservation, timeout and usage checks for one SDK request."""
-    limits.reserve_model(contents + [types.Content(parts=[
-        types.Part(text=config.model_dump_json())])])
-    async with asyncio.timeout(settings.probe_request_timeout_seconds):
-        response = await client.aio.models.generate_content(
-            model=settings.agent_model_id, contents=contents, config=config)
+    material = contents + [types.Content(parts=[types.Part(text=config.model_dump_json())])]
+    timeout = settings.probe_request_timeout_seconds
+    saved = None
+    if accounting is None:
+        limits.reserve_model(material)
+    else:
+        if config.automatic_continuation is not False or not config.automatic_function_calling.disable:
+            raise ProbeFailure("automatic_execution_must_be_disabled")
+        size = len(json.dumps([c.model_dump(mode="json") for c in material]).encode())
+        saved = await accounting.reserve(attempt_id, size, config.max_output_tokens)
+        from datetime import datetime, timezone
+        timeout = min(saved["call_timeout"], (saved["deadline"] - datetime.now(timezone.utc)).total_seconds())
+        if timeout <= 0:
+            raise ProbeFailure("deadline_exhausted")
+    try:
+        async with asyncio.timeout(timeout):
+            response = await client.aio.models.generate_content(
+                model=settings.agent_model_id, contents=contents, config=config)
+    except Exception as error:
+        from google.genai.errors import APIError
+        if accounting is not None and isinstance(error, APIError):
+            await accounting.complete(attempt_id, "failed")
+        # Timeouts/transport errors/cancellation retain their unknown outcome.
+        raise
+    if accounting is not None:
+        await accounting.complete(attempt_id, "succeeded", response.usage_metadata.model_dump(mode="json")
+                                  if response.usage_metadata else None)
     usage = response.usage_metadata
     if usage and (
-        (usage.prompt_token_count or 0) > settings.probe_input_token_allowance
-        or (usage.total_token_count or 0) > limits.per_request_tokens
+        (usage.prompt_token_count or 0) > (saved["input_allowance"] if saved else settings.probe_input_token_allowance)
+        or (usage.total_token_count or 0) > (saved["input_allowance"] + saved["output_allowance"] if saved else limits.per_request_tokens)
     ):
         raise ProbeFailure("reported_usage_exceeded_reservation")
     return response
@@ -416,3 +438,26 @@ async def run_schema_bridge_probe(settings, mcp_url, client):
                     return outcome | {"model_requests": limits.model_requests,
                                       "tool_dispatches": limits.tool_calls,
                                       "schema_fingerprint": schema_fingerprint(tool)}
+
+
+async def generate_with_durable_retry(client, settings, accounting, contents, config, *, first_attempt_id=None):
+    """Dispatcher owns physical attempts; every retry requires a new DB commit."""
+    from uuid import uuid4
+    from google.genai.errors import ServerError
+    from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_random_exponential
+
+    run = await accounting.get_run()
+
+    async def before_sleep(state):
+        await accounting.check_retry(state.next_action.sleep)
+
+    async for attempt in AsyncRetrying(
+        retry=retry_if_exception(lambda exc: isinstance(exc, ServerError) and exc.code == 503),
+        stop=stop_after_attempt(run["transport_attempt_ceiling"]),
+        wait=wait_random_exponential(multiplier=0.01, max=0.05),
+        before_sleep=before_sleep, reraise=True,
+    ):
+        with attempt:
+            attempt_id = first_attempt_id if attempt.retry_state.attempt_number == 1 and first_attempt_id else uuid4()
+            return await generate_once(client, settings, None, contents, config,
+                                       accounting=accounting, attempt_id=attempt_id)
