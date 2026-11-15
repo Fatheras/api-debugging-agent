@@ -97,7 +97,7 @@ The `live` marker is registered for future explicitly authorized provider work.
 | 3. Single-call native tool loop | passed | Operator live run: 2 model requests, 1 MCP invocation, 1 lab HTTP request; grounding and history round trip passed |
 | 3. Multiple tool calls | not_run | Ordered multiple-call responses and matching tool results |
 | 3/6. Real-provider continuation after PostgreSQL restart | not_run | Restart verification used a stub model transport only |
-| 4. Schema bridge | not_run | Installed provider/MCP SDK contracts and failure cases |
+| 4. Schema bridge (focused stub probe) | passed | Nested objects, required enum, omitted optional boolean, extra fields, unknown tool and MCP error cases; real-provider nested-schema access remains not_run |
 | 5. Structured output (real provider) | not_run | Strict report parsing and invalid-output stub cases passed; operator structured-output run remains pending |
 | 6. Local checkpoint restart | passed | Same-thread PostgreSQL restart, strict msgpack, blocked unregistered constructor; see the checkpoint record below |
 | 7. Tiny diagnostic slice (deterministic HTTP) | passed | Real loopback defect/repaired trials and independent fixture assertions; no model-generated candidate claimed |
@@ -563,3 +563,76 @@ Manual command (with the environment documented in `docs/live-probe.md`):
 ```bash
 uv run --frozen python -m api_debugger.cli preflight --component worker --mode live --live-probe --probe structured-output
 ```
+
+## MCP schema bridge probe (2026-11-14)
+
+| Check | Status | Observed outcome |
+| --- | --- | --- |
+| Six-case schema bridge plus existing round-trip regressions | passed | Exit 0; **11 passed in 2.84s** (6 new schema cases, 5 prior round-trip cases) |
+| Valid nested options, optional boolean omitted | passed | Exactly 1 GenerateContent request, 1 tools/call dispatch, 1 server invocation and 1 actual lab GET; server applies boolean default |
+| Missing required field | passed | Required nested `page` omitted: `INVALID_ARGUMENT`, zero tools/call dispatches and zero lab requests |
+| Invalid enum | passed | Unknown page value rejected as `INVALID_ARGUMENT`, zero dispatches |
+| Extra nested field | passed | `additionalProperties: false` rejects the field as `INVALID_ARGUMENT`, zero dispatches |
+| Unknown tool | passed | `UNKNOWN_TOOL`, zero dispatches |
+| MCP tool error | passed | Real SDK result has `isError=true` after a malformed synthetic lab page; exactly 1 dispatch and 1 lab GET; returned error is only `{"type":"MCP_TOOL_ERROR"}`, with no raw tool content |
+| Outbound schema constraints | passed | All cases inspect actual stub Gemini HTTP JSON: required options/page, page enum, optional boolean, and root/nested `additionalProperties: false` preserved |
+| Unsupported schema constructs | passed | Root composition/pattern/items keywords and nested pattern rejected explicitly as `UNSUPPORTED_SCHEMA`; no additional model request |
+| Offline regressions | passed | Exit 0; **111 passed, 16 deselected in 1.09s** |
+| Real-provider nested-schema probe | not_run | All Gemini calls for this probe use the existing stub HTTP transport |
+| Multiple tool calls | not_run | Outside this one-tool schema probe |
+
+Exact focused/regression invocation:
+
+```bash
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache uv run --frozen pytest -q tests/integration/test_schema_bridge_probe.py tests/integration/test_model_mcp_probe.py
+```
+
+This selects the single six-case parameterized schema test and the five existing
+round-trip cases, exercising their shared loopback server. It ran outside the
+sandbox with authorized local socket access; no real provider calls were made.
+The first sandbox-only focused invocation failed before HTTP with socket creation
+denied (6 failed in 0.45s). Initial outside-sandbox development assertions assumed
+`parametersJsonSchema` or `parameters`; inspecting the locked SDK's actual HTTP
+serialization showed `parameters_json_schema`. The final test asserts that exact
+wire field and its complete schema contents.
+
+Additional verification:
+
+```bash
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache uv run --frozen pytest -q -m offline
+git diff --check
+```
+
+No dependencies changed. Exact versions remain those in `uv.lock`: CPython
+3.13.18, uv 0.13.8, official mcp 1.30.0, google-genai 3.3.0, jsonschema 4.26.0,
+Pydantic 2.14.3, HTTPX 0.28.1, Uvicorn 0.54.0, pytest 9.2.0.
+
+The existing `diagnostic_server` optionally exposes the same read-only tool with
+strict nested pagination arguments for this probe. Its public SDK `Tool` metadata
+uses the same strict argument model to generate discovery data and revalidate at
+the server. The nested options require `page` (`first` or `next`) and accept an
+optional `include_continuation` boolean, default true. Both the argument root and
+nested object forbid additional properties. The host binds the lab destination;
+model arguments cannot choose arbitrary URLs or credentials. Existing no-argument
+round-trip and checkpoint callers retain their original server contract.
+
+`src/api_debugger/schema_bridge.py` builds declarations from the discovered
+`inputSchema`, with no handwritten provider schema. It supports primitive/object
+schemas, required fields, enums, defaults, annotations, closed objects, and
+acyclic local `$defs` references. Local definitions are inlined without dropping
+constraints; external/recursive references, composition, arrays, and unrecognized
+validation keywords are explicitly rejected. The original discovered schema is
+retained for `Draft202012Validator` argument validation before `tools/call`; its
+name/schema SHA-256 fingerprint is included in the probe outcome. Unsupported
+schemas fail before inference. No broad claim of support for arbitrary JSON
+Schema or real-provider acceptance of this nested declaration is made.
+
+`run_schema_bridge_probe` reuses the existing Gemini adapter, bounded single-send
+reservation/timeout helper, loopback Streamable HTTP transport, and synthetic lab.
+The test intercepts only Gemini's HTTP transport and observes both actual
+`ClientSession.call_tool` sends and server-side invocation/lab HTTP counters.
+Invalid arguments, unknown names, and MCP error results return fixed typed errors,
+without rejected inputs, raw validation exceptions, or tool error text. The
+optional boolean is omitted from the valid model call, proving no invented
+required field or client-side default is needed. Plain preflight remains offline;
+no new live CLI mode or real inference run was introduced by this probe.

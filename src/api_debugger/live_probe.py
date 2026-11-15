@@ -7,6 +7,7 @@ import socket
 import time
 from contextlib import asynccontextmanager
 from decimal import Decimal
+from typing import Literal
 
 import httpx
 import jsonschema
@@ -17,6 +18,8 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
+from mcp.server.fastmcp.tools import Tool
+from mcp.server.fastmcp.utilities.func_metadata import ArgModelBase
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from api_debugger.config import LiveProbeSettings
@@ -132,20 +135,15 @@ def model_client(settings: LiveProbeSettings, *, credentials=None, transport=Non
 
 
 @asynccontextmanager
-async def diagnostic_server(lab_url: str, limits: ProbeLimits):
-    mcp = FastMCP("synthetic-pagination", stateless_http=True, json_response=True,
-                  log_level="CRITICAL")
-
-    @mcp.tool(structured_output=True, annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))
-    async def inspect_customer_page() -> dict[str, object]:
-        """Observe the first page of the authorized synthetic customer API."""
+async def diagnostic_server(lab_url: str, limits: ProbeLimits, *, schema_probe: bool = False):
+    async def observe_page(include_continuation=True, page="first") -> dict[str, object]:
         limits.server_invocations += 1
         if limits.server_invocations > 1:
             raise ProbeFailure("tool_budget_exhausted")
         limits.reserve_lab()
         async with httpx.AsyncClient(trust_env=False, follow_redirects=False) as client:
             response = await client.get(
-                lab_url + "/v1/customers",
+                lab_url + "/v1/customers" + ("?cursor=page-2" if page == "next" else ""),
                 timeout=min(10, limits.settings.probe_request_timeout_seconds),
             )
             response.raise_for_status()
@@ -154,9 +152,31 @@ async def diagnostic_server(lab_url: str, limits: ProbeLimits):
             "http_status": response.status_code,
             "observed_record_count": len(page["customers"]),
             "first_customer_id": page["customers"][0]["id"],
-            "continuation_present": page.get("next_cursor") is not None,
+            "continuation_present": include_continuation and page.get("next_cursor") is not None,
         }, "evidence_refs": ["phase0-first-page"], "truncated": False,
             "next_cursor": None, "warnings": []}
+
+    annotations = ToolAnnotations(readOnlyHint=True, destructiveHint=False)
+    if schema_probe:
+        async def inspect_customer_page(options: PaginationOptions) -> dict[str, object]:
+            """Read one authorized synthetic pagination page with bounded options."""
+            return await observe_page(options.include_continuation, options.page)
+
+        registered = Tool.from_function(inspect_customer_page, annotations=annotations,
+                                        structured_output=True)
+        # Public SDK metadata supports an explicit strict argument model. This
+        # makes the discovered contract and server revalidation identical.
+        registered.fn_metadata.arg_model = PaginationArguments
+        registered.parameters = PaginationArguments.model_json_schema()
+    else:
+        async def inspect_customer_page() -> dict[str, object]:
+            """Observe the first page of the authorized synthetic customer API."""
+            return await observe_page()
+
+        registered = Tool.from_function(inspect_customer_page, annotations=annotations,
+                                        structured_output=True)
+    mcp = FastMCP("synthetic-pagination", tools=[registered], stateless_http=True,
+                  json_response=True, log_level="CRITICAL")
 
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -347,3 +367,52 @@ async def run_structured_probe(settings: LiveProbeSettings, client=None) -> dict
 
 def manual_structured_probe(settings: LiveProbeSettings) -> dict:
     return asyncio.run(run_structured_probe(settings))
+
+
+class PaginationOptions(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    page: Literal["first", "next"]
+    include_continuation: bool = True
+
+
+class PaginationArguments(ArgModelBase):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    options: PaginationOptions
+
+
+async def run_schema_bridge_probe(settings, mcp_url, client):
+    """Nonbillable harness when given the existing stub Gemini HTTP client."""
+    from api_debugger.schema_bridge import (
+        UnsupportedSchema, function_declaration, schema_fingerprint, validate_and_dispatch,
+    )
+
+    limits = ProbeLimits(settings, model_request_limit=1)
+    async with asyncio.timeout(limits.deadline - time.monotonic()):
+        async with httpx.AsyncClient(trust_env=False, timeout=settings.probe_request_timeout_seconds) as http_client:
+            async with streamable_http_client(mcp_url, http_client=http_client) as (read, write, _):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    tools = (await session.list_tools()).tools
+                    if len(tools) != 1:
+                        raise ProbeFailure("unexpected_tool_schema")
+                    tool = tools[0]
+                    try:
+                        declaration = function_declaration(tool)
+                    except UnsupportedSchema:
+                        return {"status": "failed", "error": {"type": "UNSUPPORTED_SCHEMA"}}
+                    config = types.GenerateContentConfig(
+                        tools=[types.Tool(function_declarations=[declaration])],
+                        tool_config=types.ToolConfig(function_calling_config=types.FunctionCallingConfig(mode="ANY")),
+                        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+                        automatic_continuation=False, max_output_tokens=settings.max_model_output_tokens,
+                    )
+                    response = await generate_once(client, settings, limits, [types.Content(
+                        role="user", parts=[types.Part(text="Inspect the first synthetic customer page.")])], config)
+                    content = response.candidates[0].content if response.candidates else None
+                    calls = [part.function_call for part in content.parts or [] if part.function_call] if content else []
+                    if len(calls) != 1:
+                        return {"status": "failed", "error": {"type": "INVALID_CALL_COUNT"}}
+                    outcome = await validate_and_dispatch(session, tool, calls[0], limits)
+                    return outcome | {"model_requests": limits.model_requests,
+                                      "tool_dispatches": limits.tool_calls,
+                                      "schema_fingerprint": schema_fingerprint(tool)}
