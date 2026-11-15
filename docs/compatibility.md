@@ -2,7 +2,10 @@
 
 Observed 2026-11-13 on Linux x86_64. This delivery covers offline bootstrap,
 configuration validation, the deterministic HTTP pagination slice, and a local
-confirmed-stop PostgreSQL checkpoint restart. The complete Phase 0 acceptance gate remains open.
+confirmed-stop PostgreSQL checkpoint restart. All agreed Phase 0 exit checks have
+passed, including the operator's verified live structured-output probe;
+see the current close-out inventory below. The following sections preserve
+chronological measurements and may describe earlier pending states.
 Automated verification performed no billable probes, provider calls, or cloud
 authentication. The operator-reported manual live run is recorded separately in
 the Gemini → MCP → Gemini probe section below.
@@ -88,26 +91,39 @@ provider SDKs, or operator credentials are consumed. The strict-msgpack process
 flag is validated, but actual serializer behavior remains untested. Configuration tests use `offline`; the pagination smoke uses `integration`.
 The `live` marker is registered for future explicitly authorized provider work.
 
-## Remaining section 19 probes
+## Current close-out inventory (2026-11-15)
 
-| Probe | Status | Verified scope and remaining work |
-| --- | --- | --- |
-| 1. Environment/settings: remaining compatibility | not_run | Other target CPU wheels, container build, PostgreSQL/vector query, Pyright with SQLAlchemy/provider SDK types |
-| 2. Google model access via live probe | passed | Operator verified ADC access to `gemini-3.8-flash`, location `global`, API `v1`; CLI did not report token usage |
-| 3. Single-call native tool loop | passed | Operator live run: 2 model requests, 1 MCP invocation, 1 lab HTTP request; grounding and history round trip passed |
-| 3. Multiple tool calls | not_run | Ordered multiple-call responses and matching tool results |
-| 3/6. Real-provider continuation after PostgreSQL restart | not_run | Explicit checkpoint-restart selector implemented and locally verified with two stub turns; operator run pending |
-| 4. Schema bridge (focused stub probe) | passed | Nested objects, required enum, omitted optional boolean, extra fields, unknown tool and MCP error cases; real-provider nested-schema access remains not_run |
-| 5. Structured output (real provider) | not_run | Strict report parsing and invalid-output stub cases passed; operator structured-output run remains pending |
-| 6. Local checkpoint restart | passed | Same-thread PostgreSQL restart, strict msgpack, blocked unregistered constructor; see the checkpoint record below |
-| 7. Tiny diagnostic slice (deterministic HTTP) | passed | Real loopback defect/repaired trials and independent fixture assertions; no model-generated candidate claimed |
-| 8. CPU embedding retrieval smoke | passed | Pinned artifacts, 384-dimensional vectors, real pgvector cosine ranking, fresh-process cached load/RSS; image size not_run, see record below |
-| 9. Durable Gemini accounting (focused stub probe) | passed | Atomic pre-send reservation, 503 retry, charged unknown outcome after restart, and duplicate-ID refusal; see durable accounting record below |
-| 9. Remaining retry/recovery boundaries | not_run | Retry-After, cancellation, broader failure/concurrency and worker-claim integration; manual live CLI still uses process-local accounting |
-| 10. Redaction/context beyond config errors | not_run | Interleaved runs, headers/URLs/tool errors/artifacts/span sinks |
-| Dependency probes and local artifact/manifest checks | not_run | Database/MCP/identity connectivity, artifact presence and embedding manifests |
+This matrix supersedes the pending statuses in the chronological records below.
+Recorded successes are reused; no live inference or model download was repeated
+for this close-out. Phase 0's agreed exit checks are complete, with the operator's
+successful live structured-output run recorded below.
 
-No complete Phase 0 probe is claimed passed merely because modules import.
+| Probe | Status | Evidence / remaining scope | Planned phase for unverified work |
+| --- | --- | --- | --- |
+| Python 3.13 / frozen dependencies / safe offline configuration | passed | Existing resolution and configuration records; current offline suite below | — |
+| Other CPU targets, deployment container build/size/cold start/RSS | not_run | Local cached CPU startup/RSS does not measure a deployment image | Phase 8 |
+| Representative Pyright checks across Pydantic/SQLAlchemy/SDK types | not_run | No checker or SQLAlchemy path was introduced in this focused close-out | Phase 1 for implemented interfaces; Phase 5 for SQLAlchemy persistence |
+| Google access and native Gemini/MCP tool round trip | passed | Existing operator-reported live success | — |
+| Live Gemini/MCP PostgreSQL checkpoint continuation | passed | Operator-reported success identified in the current close-out request; no new raw output, IDs, token usage, or timing supplied. Historical failure remains below | — |
+| Provider token-usage availability on real calls | not_run | Historical successful CLI output did not report usage | Phase 4 accounting/observability validation |
+| Ordered multiple tool calls / real-provider nested schemas | not_run | Current probe deliberately accepts one call; nested constraints passed with stub transport | Phase 2 |
+| Nested schema bridge and invalid/tool-error cases | passed | Existing six-case discovery/dispatch test | — |
+| Structured output validation with stub Gemini | passed | Current ten-case test covers strict types, required/extra fields, malformed JSON, grounding, empty summary, absent content, function calls, and excess usage | — |
+| Live structured output | passed | Operator run of `uv run --frozen python -m api_debugger.cli preflight --component worker --mode live --live-probe --probe structured-output` succeeded with exit code 0 (`structured_output=passed`, `grounding=passed`, `model_requests=1`, `tool_invocations=0`, `lab_requests=0`, `accounting=process_local`, Python 3.13.18; model, location, and API version were not confirmed in run settings). Accounting result is scoped strictly to this probe; checkpoint restart has its own recorded `accounting=durable` result | — |
+| Same-thread confirmed-stop checkpoint and strict serializer | passed | Existing real PostgreSQL/two-child tests, rerun in current integration suite | — |
+| Deterministic HTTP pagination defect/repaired trial | passed | Reused independent request/ID oracle; rerun in current integration suite | — |
+| Full agent-driven diagnosis and repair demonstration | not_run | Current candidate is test-selected; no claim of autonomous diagnosis | Phase 4 |
+| Cached CPU embedding / real pgvector retrieval / local startup and RSS | passed | Reused manifest hashes, 384-dimensional ranking and measured local metrics; rerun in current integration suite | — |
+| Uncached embedding bootstrap timing | not_run | Existing downloads were bootstrap, not a timed uncached run | Phase 8 |
+| Durable model reservation/retry/unknown restart | passed | Existing accounting test plus current pre-send/between-attempt refusal and in-flight timeout checks | — |
+| Retry-After, explicit cancellation during backoff/in-flight, overlapping claims and full recovery/grants policy | not_run | Timeout cancellation is tested; a general worker recovery platform is not implemented | Phase 5 |
+| Secret rejection at current configuration/CLI/child-output/error/log sinks | passed | Existing config and child tests plus provider/header/URL/body/tool canaries in current sink checks | — |
+| Interleaved/nested correlation context, artifact and trace-span sinks | not_run | These production sinks/context bindings are not part of the current probe | Phase 2 for tool error/artifact policy; Phase 4 for correlated logs/traces; Phase 5 for worker propagation |
+| General dependency/identity/grant preflight and artifact/manifest CLI checks | not_run | Tests connect to local DB/MCP and verify embedding manifest; generic CLI checks still report not_run | Phase 1 local startup, Phase 3 indexing artifacts, Phase 8 deployed identity/grants |
+
+No probe is marked passed merely because its modules import. Local/stub outcomes
+are distinct from real-provider verification. All agreed Phase 0 exit checks have
+passed; deferred items remain assigned to their planned phases. Deterministic Phase 1 work can proceed.
 
 
 ## Tiny pagination slice (2026-11-13)
@@ -504,9 +520,14 @@ connect to PostgreSQL. The complete Phase 0 gate remains open for other probes.
 
 ## Structured-output probe (2026-11-14)
 
-**Structured-output live result: not_run.** The operator has not yet run this
-selector. The earlier operator-reported Gemini/MCP round-trip success remains
-separate and does not prove structured-output support.
+**Structured-output live result: passed.** Operator-reported live verification
+of `uv run --frozen python -m api_debugger.cli preflight --component worker --mode live --live-probe --probe structured-output`
+succeeded with exit code 0. Reported outcomes: `structured_output=passed`,
+`grounding=passed`, `model_requests=1`, `tool_invocations=0`, `lab_requests=0`,
+and `accounting=process_local`. This process-local accounting result is scoped
+strictly to this probe; the checkpoint restart probe has its own recorded
+`accounting=durable` result. CPython 3.13.18 was used; model ID, location, and
+API version were not explicitly confirmed in the operator's run settings.
 
 The worker preflight now accepts `--live-probe --probe structured-output`.
 Without a selector, `--live-probe` still runs the existing two-turn round trip;
@@ -539,8 +560,8 @@ UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache uv run --frozen pytest -q t
 | Outbound schema | passed | Both cases assert JSON MIME type, required string/integer fields, no extra fields, and no tool declaration |
 | Offline regressions | passed | Exit 0; **111 passed, 10 deselected in 1.21s**; includes selector gating and unchanged default round-trip selection |
 | Default round-trip stub regressions | passed | Exit 0; **5 passed in 1.41s**; shared GenerateContent helper preserves the prior loop |
-| Real structured-output model run | not_run | Manual command added to `docs/live-probe.md` |
-| Durable accounting | not_run | Process-local reservations only, unchanged |
+| Real structured-output model run | passed | Operator manual run: exit code 0, `structured_output=passed`, `grounding=passed`, `model_requests=1`, `tool_invocations=0`, `lab_requests=0`, `accounting=process_local`; Python 3.13.18 (model, location, and API version unconfirmed in run settings) |
+| Durable accounting | not_run | Process-local reservations only, scoped to this probe (checkpoint restart has recorded `accounting=durable`) |
 
 No dependency changes were needed: CPython 3.13.18, uv 0.13.8, google-genai
 3.3.0, Pydantic 2.14.3, and pytest 9.2.0 remain locked as previously recorded.
@@ -873,3 +894,86 @@ Local PostgreSQL inspection initially encountered the sandbox's socket restricti
 authorized local socket access succeeded. Integration runs used authorized local
 socket access. Inspection made no writes; the integration fixture used fresh
 temporary databases and removed them afterward. No dependencies changed.
+
+## Focused Phase 0 close-out measurements (2026-11-15)
+
+No production code or dependencies changed. Tests reuse `probe_settings`,
+`stub_model_client`, the isolated PostgreSQL fixture, and the existing probe CLI.
+No cloud authentication, real provider request, billable call, or artifact download
+was performed. Python remains 3.13.18 with the frozen `uv.lock` environment.
+
+| Check | Status | Measured result |
+| --- | --- | --- |
+| Final focused validation/accounting/redaction tests | passed | Exit 0, **19 passed in 1.89s** |
+| Existing full offline suite, run once after edits | passed | Exit 0, **127 passed, 37 deselected in 1.22s** |
+| Existing full integration suite, run once after edits | passed | Exit 0, **37 passed, 127 deselected in 13.14s** |
+| Whitespace check | passed | `git diff --check`, exit 0, no output |
+| Live structured-output run | passed | Operator manual run: exit 0, `structured_output=passed`, `grounding=passed`, `model_requests=1`, `tool_invocations=0`, `lab_requests=0`, `accounting=process_local`; Python 3.13.18 |
+
+Focused coverage added:
+
+- Structured reports: valid report, string count, wrong integer count, missing
+  required field, extra field, empty summary, malformed JSON, no candidates,
+  unexpected function call, and reported token usage beyond the reservation.
+  Each makes exactly one stub HTTP request; all invalid cases exit 1 and omit
+  report canaries from CLI output. No output-repair request occurs.
+- Durable dispatch: exhausted token budget and expired deadline before the first
+  send produce zero sends/reservations. A one-request token budget or an injected
+  expired saved deadline after a 503 prevents the second send. Terminal 400 sends
+  once and records `failed`; an actual awaited transport timeout sends once,
+  cancels the transport coroutine, and leaves `unknown`. All consumed allowances
+  remain charged. Saved settings configure the short timeout and token ceiling;
+  SQL deadline fault injection avoids wall-clock sleeps for expiry tests.
+- Existing output sinks: provider response/header, transport URL/credentials,
+  and tool URL/header/body/error canaries do not reach CLI stdout, stderr, or
+  captured stdlib logs at INFO and above. The tool fault is injected at the lab
+  HTTP GET boundary; MCP discovery, dispatch, error conversion and CLI handling
+  still run. This does not prove arbitrary secret scrubbing in future artifact,
+  trace, or application logging sinks. Existing configuration and child failure
+  redaction tests are retained.
+
+The first focused development run was **4 failed, 15 passed in 2.40s** because
+new accounting tests supplied empty model contents; the real SDK rejected them
+before the stub transport. Supplying the existing synthetic observation fixed
+the harness. The accounting-only correction passed **6 tests in 1.09s** before
+the final focused run above. No runtime defect was reproduced.
+
+Commands used (integration runs required authorized local socket access):
+
+```bash
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache uv run --frozen pytest -q --tb=short tests/integration/test_structured_output_probe.py tests/integration/test_durable_accounting.py::test_durable_dispatch_boundaries tests/integration/test_probe_redaction.py
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache uv run --frozen pytest -q --tb=short -m offline
+UV_OFFLINE=1 UV_CACHE_DIR=/tmp/api-debugger-uv-cache uv run --frozen pytest -q --tb=short -m integration
+git diff --check
+```
+
+For one manual structured-output run, keep the verified target, ADC and explicit
+current pricing from [live-probe.md](live-probe.md). This command uses those
+exported target/pricing values, validates one complete allowance before sending,
+and caps execution at one model attempt, 17,024 reserved tokens, 60 seconds and
+USD 0.50 estimated allowance. Pricing is operator supplied, not a billing cap.
+No MCP or lab request is used and no automatic repair/retry is permitted.
+
+```bash
+(
+  : "${AGENT_MODEL_ID:?export the verified model ID}"
+  : "${AGENT_MODEL_API_VERSION:?export the verified API version}"
+  : "${GOOGLE_CLOUD_PROJECT:?export the verified project}"
+  : "${GOOGLE_CLOUD_LOCATION:?export the verified location}"
+  : "${PROBE_INPUT_USD_PER_MILLION:?export current input pricing}"
+  : "${PROBE_OUTPUT_USD_PER_MILLION:?export current output pricing}"
+  : "${PROBE_PRICING_REVISION:?export the pricing source/revision}"
+  export LANGGRAPH_STRICT_MSGPACK=true APP_EXPOSURE_MODE=private ARTIFACT_BACKEND=local
+  export MAX_MODEL_TURNS=1 MAX_ATTEMPTS_PER_REQUEST=1 MAX_TOOL_CALLS=1 MAX_TRIALS=1 MAX_LAB_HTTP_REQUESTS=1
+  export MAX_RUN_TOKENS=17024 MAX_MODEL_OUTPUT_TOKENS=1024 MAX_ACTIVE_SECONDS=60 MAX_ESTIMATED_RUN_COST=0.50
+  export PROBE_REQUEST_TIMEOUT_SECONDS=20 PROBE_INPUT_TOKEN_ALLOWANCE=16000
+  uv run --frozen python -m api_debugger.cli preflight --component worker --mode live --live-probe --probe structured-output
+)
+```
+
+Blockers to deterministic Phase 1: **none**. The agreed Phase 0 exit checks have
+passed with the operator's verified live structured-output run. Full agent-driven
+diagnosis/repair remains `not_run`, planned Phase 4; deployment image measurements
+remain `not_run`, planned Phase 8. Other deferred checks and their phases remain
+assigned to their planned phases in the inventory above; none is silently treated
+as verified.
