@@ -11,8 +11,12 @@ from probe_support import probe_settings, stub_model_client
 pytestmark = pytest.mark.integration
 
 
-@pytest.mark.parametrize("count,expected_status", [(2, "passed"), ("2", "failed")])
-def test_structured_output_single_request(count, expected_status, monkeypatch, capsys):
+@pytest.mark.parametrize("case", [
+    "valid", "string_count", "wrong_count", "missing", "extra", "empty_summary",
+    "malformed", "no_candidates", "function_call", "usage_exceeded",
+])
+def test_structured_output_single_request(case, monkeypatch, capsys):
+    expected_status = "passed" if case == "valid" else "failed"
     # A single request's budget must suffice; do not reserve two turns.
     settings = probe_settings(max_model_turns=1, max_run_tokens=17000)
     for key, value in settings.model_dump().items():
@@ -33,17 +37,32 @@ def test_structured_output_single_request(count, expected_status, monkeypatch, c
         assert schema["additionalProperties"] is False
         assert "tools" not in outbound[0]
         assert '"observed_record_count": 2' in outbound[0]["contents"][0]["parts"][0]["text"]
-        return httpx.Response(200, json={"candidates": [{"content": {
-            "role": "model", "parts": [{"text": json.dumps({
-                "summary": "CANARY_OUTPUT: two records, more pages available",
-                "observed_record_count": count,
-            })}]}, "finishReason": "STOP"}]})
+        report = {"summary": "CANARY_OUTPUT: two records, more pages available",
+                  "observed_record_count": 2}
+        if case == "string_count":
+            report["observed_record_count"] = "2"
+        elif case == "wrong_count":
+            report["observed_record_count"] = 3
+        elif case == "missing":
+            del report["observed_record_count"]
+        elif case == "extra":
+            report["CANARY_EXTRA"] = "CANARY_VALUE"
+        elif case == "empty_summary":
+            report["summary"] = ""
+        parts = [{"text": "CANARY_INVALID_JSON{" if case == "malformed" else json.dumps(report)}]
+        if case == "function_call":
+            parts = [{"functionCall": {"name": "CANARY_TOOL", "args": {}}}]
+        response = {"candidates": [] if case == "no_candidates" else [{"content": {
+            "role": "model", "parts": parts}, "finishReason": "STOP"}]}
+        if case == "usage_exceeded":
+            response["usageMetadata"] = {"promptTokenCount": 16001, "totalTokenCount": 17001}
+        return httpx.Response(200, json=response)
 
     monkeypatch.setattr(live_probe, "model_client", lambda settings: stub_model_client(transport))
     code = main(["preflight", "--component", "worker", "--mode", "live",
                  "--live-probe", "--probe", "structured-output"])
     captured = capsys.readouterr()
-    assert captured.err == "" and "CANARY_OUTPUT" not in captured.out
+    assert captured.err == "" and "CANARY" not in captured.out
     result = json.loads(captured.out)["checks"][-1]
     assert result["status"] == expected_status
     assert len(outbound) == 1

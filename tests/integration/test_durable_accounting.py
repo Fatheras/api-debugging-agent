@@ -116,3 +116,69 @@ def test_durable_model_accounting(checkpoint_database, case):
     print(json.dumps({"case": case, "http_requests": 2 if retry else 1,
                       "restart_http_requests": 0, "reservations": len(rows),
                       "committed_before_send": True}))
+
+
+@pytest.mark.parametrize("case", [
+    "budget_before_send", "deadline_before_send", "budget_between_attempts",
+    "deadline_between_attempts", "terminal", "in_flight_timeout",
+])
+def test_durable_dispatch_boundaries(checkpoint_database, case):
+    """Refusals prevent physical sends; failed/uncertain sends stay charged."""
+    from google.genai.errors import ClientError
+
+    store = PostgresAccounting(checkpoint_database, uuid4())
+    settings = probe_settings(max_attempts_per_request=2, max_active_seconds=120,
+        max_run_tokens=17000 if case == "budget_between_attempts" else 40000,
+        probe_request_timeout_seconds=0.05 if case == "in_flight_timeout" else 5)
+    sends = []
+    transport_exited = []
+
+    async def transport(request):
+        sends.append(request)
+        assert len(sends) == 1
+        with psycopg.connect(checkpoint_database) as conn:
+            assert conn.execute("SELECT count(*) FROM app.probe_model_attempts WHERE run_id=%s",
+                                (store.run_id,)).fetchone() == (1,)
+            if case == "deadline_between_attempts":
+                conn.execute("UPDATE app.probe_model_runs SET deadline=clock_timestamp() WHERE run_id=%s", (store.run_id,))
+        if case == "in_flight_timeout":
+            try:
+                await asyncio.sleep(10)
+            finally:
+                transport_exited.append(True)
+        status = 400 if case == "terminal" else 503
+        return httpx.Response(status, json={"error": {"code": status, "message": "CANARY_PROVIDER_BODY"}})
+
+    async def exercise():
+        await store.setup()
+        await store.create_run(settings)
+        with psycopg.connect(checkpoint_database) as conn:
+            if case == "budget_before_send":
+                conn.execute("UPDATE app.probe_model_runs SET token_ceiling=1 WHERE run_id=%s", (store.run_id,))
+            elif case == "deadline_before_send":
+                conn.execute("UPDATE app.probe_model_runs SET deadline=clock_timestamp() WHERE run_id=%s", (store.run_id,))
+        client = stub_model_client(transport)
+        config = types.GenerateContentConfig(max_output_tokens=1000, automatic_continuation=False,
+            automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True))
+        expected = (BudgetExceeded if case.startswith("budget") else
+                    DeadlineExceeded if case.startswith("deadline") else
+                    ClientError if case == "terminal" else TimeoutError)
+        try:
+            with pytest.raises(expected):
+                await generate_with_durable_retry(client, settings, store,
+                    [types.Content(role="user", parts=[types.Part(text="Synthetic observation")])], config)
+        finally:
+            await client.aio.aclose()
+            client.close()
+        saved = await store.get_run()
+        expected_sends = 0 if case.endswith("before_send") else 1
+        assert len(sends) == saved["used_attempts"] == expected_sends
+        assert saved["used_tokens"] == expected_sends * 17000
+        assert saved["used_cost"] == expected_sends * Decimal("0.021")
+        with psycopg.connect(checkpoint_database) as conn:
+            outcomes = conn.execute("SELECT outcome FROM app.probe_model_attempts WHERE run_id=%s", (store.run_id,)).fetchall()
+        assert outcomes == ([] if expected_sends == 0 else
+                            [("unknown",)] if case == "in_flight_timeout" else [("failed",)])
+        assert transport_exited == ([True] if case == "in_flight_timeout" else [])
+
+    asyncio.run(exercise())
