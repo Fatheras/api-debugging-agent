@@ -1,7 +1,7 @@
 # Project instructions
 
-- Read the relevant sections of `docs/implementation-plan.md` before editing.
-- Start with Phase 0. For the first task, read sections 16, 19, and 20.
+- Read `README.md` and the relevant public documentation before editing.
+- Consult `docs/compatibility.md` for verified Phase 0 scope and deferred checks.
 - Use Python 3.13 and uv. Commit `uv.lock` with dependency changes.
 - Offline preflight and offline tests must work without cloud credentials
   or network access.

@@ -1,7 +1,10 @@
 # API debugging agent
 
-Phase 0 currently implements offline bootstrap and configuration preflight.
-Use uv and the CPython 3.13.18 patch pinned in `.python-version`:
+Phase 0 implements offline configuration preflight and bounded probes for
+Gemini/MCP, structured output, PostgreSQL checkpoint restart, durable accounting
+and CPU embeddings. See the [compatibility record](docs/compatibility.md) for
+verified results and deferred checks. Use uv and CPython 3.13.18, pinned in
+`.python-version`:
 
 ```bash
 uv sync --frozen
@@ -48,9 +51,9 @@ comments in `.env.example` and are not consumed by this bootstrap. Add their
 component-specific contracts when implementing those consumers; owner settings
 must remain in a separate operator environment.
 
-Contributor instructions: read `AGENTS.md` and relevant implementation-plan
-sections, keep `uv.lock` with dependency changes, run focused offline tests, and
-record actual compatibility outcomes. See [compatibility](docs/compatibility.md).
+Contributor instructions: read [AGENTS.md](AGENTS.md) and the relevant public
+documentation, keep `uv.lock` with dependency changes, run focused offline
+tests, and record actual [compatibility outcomes](docs/compatibility.md).
 
 The tiny synthetic pagination scenario uses a real loopback HTTP server with
 three fixture pages. Run its integration smoke test separately:

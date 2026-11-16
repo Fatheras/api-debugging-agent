@@ -38,11 +38,6 @@ export PROBE_INPUT_USD_PER_MILLION PROBE_OUTPUT_USD_PER_MILLION PROBE_PRICING_RE
 uv run --frozen python -m api_debugger.cli preflight --component worker --mode live --live-probe
 ```
 
-If using the implementation session's temporary tool installation, first export
-`PATH=/tmp/api-debugger-tools:$PATH`, `UV_CACHE_DIR=/tmp/api-debugger-uv-cache`,
-and `UV_PYTHON_INSTALL_DIR=/tmp/api-debugger-python`. Ensure `UV_OFFLINE` is unset
-for initial installation; uv itself may run offline once dependencies are installed.
-
 The probe reserves two input/output allowances and their estimated USD cost before
 allowing an experiment, and reserves each attempt before dispatch. It refuses
 insufficient time, token, or cost allowances. Serialized UTF-8 history and config
@@ -67,16 +62,17 @@ model output, or tool arguments. Plain preflight remains offline, even in live m
 An unsuccessful manual run may consume reserved/provider resources; rerunning is
 a new manual experiment with fresh limits.
 
-Durable accounting is **pending**. Reservations are process-local and do not
-survive a crash or prevent a second process from spending. There is no database
-checkpoint/restart claim, price verification, or provider-account billing guarantee.
-The broader multiple-call/schema/structured-final-report Phase 0 probes remain open.
+This round-trip selector uses process-local reservations; they do not survive
+a crash or coordinate spending across processes. The checkpoint-restart selector
+below uses durable PostgreSQL accounting. Pricing is operator supplied, without
+a provider-account billing guarantee. Multiple-call and real-provider nested-schema
+checks remain deferred; see the [current results](compatibility.md).
 
 ## Structured-output probe
 
-Structured-output live result: **not_run** until the operator runs it. Automated
-verification uses the existing stub HTTP transport. The separately recorded
-round-trip live success does not establish structured-output support.
+Structured-output live result: **passed**, as reported by the operator in
+[compatibility.md](compatibility.md): one model request, no tool/lab requests,
+and `accounting=process_local`. Automated verification uses stub HTTP transport.
 
 Reuse the ADC, target, pricing, and timeout environment above. This selector
 sends exactly one GenerateContent request, with JSON MIME type and a response
@@ -95,7 +91,8 @@ uv run --frozen python -m api_debugger.cli preflight --component worker --mode l
 The probe reserves one request's token/cost allowance through the same process-local
 reservation path and checks time and input size before sending. The existing
 positive worker settings remain required; keep the other environment values
-above. There is no output-repair request. Durable accounting remains pending.
+above. There is no output-repair request. Accounting for this selector remains
+process-local.
 A selector requires `--live-probe`; plain preflight remains offline.
 
 With no `--probe` selector, `--live-probe` still selects the two-request MCP
@@ -104,10 +101,11 @@ round trip. `--probe round-trip` selects it explicitly; restore
 
 ## Checkpoint-restart probe
 
-Real-provider checkpoint-restart result: **not_run** until the operator runs it.
-The existing focused checkpoint integration test uses the same orchestration,
-graph, adapter, and durable accounting with stub HTTP transports in both children.
-The earlier manual round-trip success does not verify continuation after restart.
+Real-provider checkpoint-restart result: **passed**, as reported by the operator
+in [compatibility.md](compatibility.md), with `accounting=durable`. Raw output,
+run IDs, usage and timings were not supplied for that record. The focused
+integration test uses the same orchestration, graph, adapter and durable
+accounting with stub HTTP transports in both children.
 
 Reuse the verified Google target/ADC and explicit pricing variables from above.
 Start the existing local PostgreSQL 16 service, then run:
@@ -178,5 +176,4 @@ HTTP dispatch. Parent stages distinguish `postgres_connect`, `postgres_schema`,
 initialization, MCP discovery, checkpoint setup, observation, and validation.
 Unknown errors use a fixed fallback code. Child stderr and exception messages,
 URLs, credentials, raw response bodies, and provider history remain private.
-Failures still stop without retrying. Use the same bounded manual command above
-for one operator rerun; no real-provider rerun was performed during investigation.
+Failures stop without retrying.
