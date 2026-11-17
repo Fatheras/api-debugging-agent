@@ -2,9 +2,10 @@
 
 import json
 from dataclasses import dataclass
+from copy import deepcopy
 from typing import Literal
 from urllib.parse import urlencode
-from urllib.request import ProxyHandler, build_opener
+from urllib.request import ProxyHandler, Request, build_opener
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -23,9 +24,62 @@ class PaginationConfig(BaseModel):
     timeout_seconds: float = Field(default=2, gt=0, le=10)
 
 
+class EventSyncConfig(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    event_type: str = Field(min_length=1, max_length=128)
+    pagination: PaginationConfig = Field(default_factory=lambda: PaginationConfig(
+        continuation_token_field="next_cursor",
+    ))
+
+
+@dataclass(frozen=True)
+class EventSyncResult:
+    customers: list[dict]
+    received_events: list[dict]
+    delivery_receipts: list[dict]
+    consumed_event_ids: tuple[str, ...]
+
+
 @dataclass(frozen=True)
 class CustomerClient:
     base_url: str
+
+    def sync_customer_events(self, config: EventSyncConfig) -> EventSyncResult:
+        """Import a fresh snapshot and consume one batch in an isolated output.
+
+        The server validates the subscription. Delivery receipts indicate
+        transport delivery; consumed IDs are recorded only after applying data.
+        """
+        customers = {
+            customer["id"]: customer
+            for customer in self.import_customers(config.pagination)
+        }
+        opener = build_opener(ProxyHandler({}))
+
+        def post(path: str, payload: dict) -> dict:
+            request = Request(
+                self.base_url + path, data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"}, method="POST",
+            )
+            with opener.open(request, timeout=config.pagination.timeout_seconds) as response:
+                return json.load(response)
+
+        subscription = post("/v1/subscriptions", {"event_type": config.event_type})
+        delivery = post("/v1/event-deliveries", {"subscription_id": subscription["id"]})
+        consumed = []
+        for event in delivery["events"]:
+            if event["type"] not in ("customer.created", "customer.updated"):
+                raise ValueError("unsupported customer event")
+            record = event["data"]
+            if event["type"] == "customer.updated" and record["id"] not in customers:
+                raise ValueError("updated customer missing from snapshot")
+            customers[record["id"]] = deepcopy(record)
+            consumed.append(event["id"])
+        return EventSyncResult(
+            customers=list(customers.values()), received_events=delivery["events"],
+            delivery_receipts=delivery["receipts"], consumed_event_ids=tuple(consumed),
+        )
 
     def import_customers(self, config: PaginationConfig) -> list[dict]:
         """Import each response's records, following only the configured field.

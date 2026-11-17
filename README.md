@@ -76,6 +76,11 @@ version mismatch scenario requests v2 with the v1 records selector; changing
 only the selector restores a complete import. See the
 [versioned contract and focused reproduction](docs/pagination-scenario.md#versioned-http-contract).
 
+The event scenario demonstrates a valid subscription to the wrong topic: a
+creation event arrives, while the intended customer update is missed. Resetting
+and changing only the subscription delivers and consumes the update in isolated
+customer output. See the [event contract and local reproduction](docs/pagination-scenario.md#event-subscriptions-and-delivery).
+
 The checkpoint integration probe uses the pinned local PostgreSQL 16 Compose
 service and the same Gemini stub/MCP setup:
 

@@ -81,6 +81,27 @@ and broader deterministic cases (including empty results/pages) outstanding
 dependency/identity/grant preflight plus artifact/manifest CLI checks. Later
 persistence types, indexing and deployment portions retain their listed phases.
 
+### Phase 1 event subscription follow-up (2026-11-17)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| Valid subscription with wrong intent, corrected subscription and reset | passed | Seed 42 / `customer-events-v1`: `customer.created` receives and consumes exactly `evt-42-created`, with receipt `delivery-sub-1-evt-42-created`. The target `cust-412` keeps name `Dogwood`, failing the intended update invariant, while the unrelated new customer is inserted. Resetting and changing only the subscription to `customer.updated` receives and consumes exactly `evt-42-updated`, with receipt `delivery-sub-1-evt-42-updated`, and changes the target name to `Dogwood North`. The remaining 4 original records stay unchanged and the creation event is excluded. Outputs are isolated; the source snapshot and captured prior evidence remain unchanged. Reset restores mutated data, configuration, subscriptions, receipts and request observations and reproduces the wrong run. Expected records, event IDs and receipts remain in the test fixture. |
+| Catalog, subscription validation and delivery filtering | passed | Real loopback HTTP verifies both documented event types, rejection of unknown topics and malformed subscription bodies, unknown-subscription errors, exact filtered payloads, and empty repeat polls with no duplicate receipts. |
+| Focused scenarios, stubbed MCP and offline regression checks | passed | One quiet invocation: `uv run --offline --frozen pytest -q tests/integration/test_event_subscription.py tests/integration/test_pagination.py tests/integration/test_api_version.py tests/integration/test_model_mcp_probe.py tests/test_*.py` — **137 passed in 2.27s**, exit 0 (10 integration, 127 offline). No database, cloud credentials or billable inference required. |
+| Whitespace check | passed | `git diff --check`, exit 0. |
+| Live provider probes during this follow-up | not_run | Not requested; historical Phase 0 live results are unchanged. |
+
+See the [event HTTP contract and local command](pagination-scenario.md#event-subscriptions-and-delivery).
+This resolves the event-subscription slice listed as outstanding in the previous
+follow-up; all three initial fault families now have a deterministic case.
+The full Phase 1 gate is not declared complete. Remaining Phase 1 items are
+`not_run`: broader deterministic cases including empty customer results/pages;
+representative Pyright checks for implemented Pydantic/SDK interfaces; and
+general dependency/identity/grant preflight plus artifact/manifest CLI checks.
+Later-phase persistence, indexing and deployment checks retain their assignments
+under Deferred checks. Event delivery currently uses in-memory polling; durable
+recovery/acknowledgement is outside this slice.
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in

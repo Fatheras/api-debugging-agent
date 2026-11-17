@@ -1,9 +1,9 @@
-# Local synthetic pagination scenario
+# Local synthetic customer scenarios
 
 These are reusable slices of Phase 1, following sections 6 and 19 of the
-implementation plan. Event-subscription faults, persistence, and trial
-orchestration remain future work. They reuse `CustomerAPI` and `CustomerClient`; no model,
-database, cloud credentials, or downloaded embedding model is needed.
+implementation plan. Persistence and trial orchestration remain future work.
+They reuse `CustomerAPI` and `CustomerClient`; no model, database, cloud
+credentials, or downloaded embedding model is needed.
 
 From the repository root, install the pinned Python 3.13 environment once with
 `uv sync --frozen`. Then reproduce the scenario without external network access:
@@ -117,3 +117,98 @@ Reset between trials restores data, starting configuration and observations on
 the same API instance. Save request evidence first and keep the seed and fixture
 version fixed. Reset is a trusted Python operation with no requests in flight,
 never an HTTP endpoint or MCP tool. Unsupported fixture versions are rejected.
+
+## Event subscriptions and delivery
+
+The synthetic lab supports two event types. `GET /v1/event-types` returns
+`{"event_types": [{"name": "...", "description": "..."}, ...]}` with:
+
+| Event type | Meaning and consumer behavior |
+| --- | --- |
+| `customer.created` | A new customer. Insert its full `data` record into the local customer output. |
+| `customer.updated` | An existing customer changed. Replace its local record with the full `data` record; fail if its ID was absent from the imported snapshot. |
+
+`POST /v1/subscriptions` accepts exactly `{"event_type": "customer.updated"}`
+(or `customer.created`) and returns 201 with
+`{"id": "sub-1", "event_type": "customer.updated"}`. Each accepted request
+creates a distinct subscription. Unknown event types return 400 /
+`unknown_event_type`; validity does not establish that a topic matches the
+integration's intended behavior.
+
+`POST /v1/event-deliveries` accepts exactly `{"subscription_id": "sub-1"}`
+and returns 200 with a filtered batch:
+
+```json
+{
+  "events": [
+    {"id": "event-id", "type": "customer.updated",
+     "data": {"id": "customer-id", "name": "New name", "status": "active"}}
+  ],
+  "receipts": [
+    {"id": "delivery-sub-1-event-id", "subscription_id": "sub-1",
+     "event_id": "event-id", "status": "delivered"}
+  ]
+}
+```
+
+Only events matching the subscription are delivered, in seeded fixture order.
+Each event is delivered once per subscription; another poll returns empty arrays.
+Receipts are recorded by the server before sending the batch, and report delivery,
+not application acknowledgement. The client separately records consumed event
+IDs after applying their data. Unknown subscriptions return 404 /
+`unknown_subscription`. This is deterministic in-memory polling, not a webhook
+service; retries, lost-response recovery and durable acknowledgement remain
+future work.
+
+These POST routes require a JSON object, `Content-Type: application/json`, and
+a body of 1–4096 bytes. Missing, extra or incorrectly typed fields and malformed
+JSON return 400 / `invalid_body`. Event routes reject query parameters with 400 /
+`invalid_query`; unknown routes return 404 / `unknown_path`. GET catalog and POST
+subscription/delivery routes use v1 only. Existing customer GET routes and MCP
+observations retain their HTTP contract.
+
+## Event mismatch reproduction
+
+With the pinned Python 3.13 environment installed, run all three scenarios using
+real loopback HTTP without external network access or credentials:
+
+```bash
+uv run --offline --frozen pytest -q tests/integration/test_event_subscription.py tests/integration/test_pagination.py tests/integration/test_api_version.py
+```
+
+`EventScenario(seed=42, fixture_version="customer-events-v1")` in
+`api_debugger.lab.event_scenario` reuses the version scenario's seeded snapshot
+and pagination. It seeds one customer update and a creation event for a different
+customer. Event IDs are derived from the seed. The starting subscription is the
+valid `customer.created`; that event is delivered and consumed while the target
+customer keeps its original name. Changing only `event_type` to
+`customer.updated` delivers the update and changes the target name, with the
+unrelated event excluded. The test fixture independently owns the expected
+records, event IDs and delivery receipts and asserts exact filtering.
+
+For direct Python use:
+
+```python
+from api_debugger.lab.customer_client import CustomerClient
+from api_debugger.lab.event_scenario import EventScenario
+
+scenario = EventScenario(seed=42, fixture_version="customer-events-v1")
+with scenario.api.serve() as base_url:
+    client = CustomerClient(base_url)
+    wrong = client.sync_customer_events(scenario.config)
+    corrected = scenario.config.model_copy(update={"event_type": "customer.updated"})
+    scenario.reset()
+    correct = client.sync_customer_events(corrected)
+    print(wrong.consumed_event_ids, correct.consumed_event_ids)
+```
+
+Each sync imports a fresh customer snapshot through the existing HTTP pagination
+client, creates a subscription and polls one batch. `EventSyncResult` contains
+the isolated customer output, received events, delivery receipts and consumed
+event IDs. Applying events never mutates the server's starting snapshot or a
+prior run's output. Reset between runs with no requests in flight restores pages,
+events, starting subscription configuration, subscription numbering, receipts and
+request observations on the same API instance. Keep seed/fixture version fixed,
+copy evidence before reset, and do not expose this trusted Python operation as
+an agent tool. Unsupported fixture versions are rejected. No gold expected
+results, intent labels or grading metadata are added to runtime responses.
