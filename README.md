@@ -71,6 +71,11 @@ The test also resets the same running scenario and repeats both imports. See
 The runtime code lives in `src/api_debugger/lab/`; configuration preflight remains
 offline and does not run the HTTP experiment.
 
+The same lab also serves v2 records under `data.customers`. The seeded API
+version mismatch scenario requests v2 with the v1 records selector; changing
+only the selector restores a complete import. See the
+[versioned contract and focused reproduction](docs/pagination-scenario.md#versioned-http-contract).
+
 The checkpoint integration probe uses the pinned local PostgreSQL 16 Compose
 service and the same Gemini stub/MCP setup:
 

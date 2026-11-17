@@ -1,8 +1,8 @@
 # Local synthetic pagination scenario
 
-This is the first reusable slice of Phase 1, following sections 6 and 19 of the
-implementation plan. Other fault families, persistence, and trial orchestration
-remain future work. It reuses `CustomerAPI` and `CustomerClient`; no model,
+These are reusable slices of Phase 1, following sections 6 and 19 of the
+implementation plan. Event-subscription faults, persistence, and trial
+orchestration remain future work. They reuse `CustomerAPI` and `CustomerClient`; no model,
 database, cloud credentials, or downloaded embedding model is needed.
 
 From the repository root, install the pinned Python 3.13 environment once with
@@ -58,3 +58,62 @@ existing `GET /v1/customers`, `customers`/`next_cursor` JSON fields, cursor
 encoding, and error behavior remain unchanged for existing MCP probes. Neither
 expected ID sets nor grading metadata are added to HTTP responses or runtime
 scenario metadata.
+
+## Versioned HTTP contract
+
+The URL path selects the API version. Both versions read the same executable
+fixture pages and preserve customer record values; they differ only in the
+response envelope:
+
+| Request | Response shape | Client `records_path` |
+| --- | --- | --- |
+| `GET /v1/customers` | `{"customers": [{"id": "..."}], "next_cursor": "..."}` | `customers` |
+| `GET /v2/customers` | `{"data": {"customers": [{"id": "..."}]}, "next_cursor": "..."}` | `data.customers` |
+
+The version scenario's records also contain string `name` and `status` fields.
+No expected totals, grading labels, or expected-value sets are returned. The
+original pagination fixture retains its ID-only records and existing version.
+
+Both versions accept only the optional single `cursor` query parameter. Pass
+`next_cursor` unchanged, URL encoded; `null` ends pagination. Pagination settings
+stay `continuation_token_field="next_cursor"`, `cursor_parameter="cursor"`,
+and a three-request ceiling for the version scenario. Unknown cursors return
+400 / `unknown_cursor`; unknown or repeated query parameters return 400 /
+`invalid_query`; unsupported version paths return 404 / `unknown_path`. Responses
+use JSON, including errors. The v1 behavior consumed by MCP remains unchanged.
+
+`PaginationConfig` defaults to `api_version="v1"` and
+`records_path="customers"`. Versions are restricted to `v1` and `v2`. Record
+selectors are dot-separated object keys, bounded to 128 characters, with no
+array indexing or executable expressions. A missing selector raises
+`ValueError("customer records path missing")`; a selected value that is not an
+array of objects also raises `ValueError`. Neither case publishes a partial
+import. The existing missing-continuation-field behavior remains end-of-results.
+
+## API version mismatch reproduction
+
+Run the version scenario and pagination regression together using real loopback
+HTTP, without credentials or external network:
+
+```bash
+uv run --offline --frozen pytest -q tests/integration/test_api_version.py tests/integration/test_pagination.py
+```
+
+`VersionScenario(seed=42, fixture_version="customer-contract-v1")` reuses
+`pagination-v1`'s seeded ordering, three pages and cursor tokens, and materializes
+customer names/statuses. Its starting client requests v2 with the v1 selector
+`customers`. This fails on the first response, leaving its isolated output empty.
+Change only `records_path` to `data.customers`: the same requested version and
+pagination settings import all five records in three requests. The test owns
+independent expected IDs and values and checks uniqueness, a healthy v1 import,
+HTTP envelope/error behavior, and reset replay.
+
+For direct use, import `VersionScenario` from
+`api_debugger.lab.version_scenario` and use it like `PaginationScenario` above.
+Construct the repair with
+`scenario.config.model_copy(update={"records_path": "data.customers"})`.
+Each import has a fresh local result list; there is no shared destination table.
+Reset between trials restores data, starting configuration and observations on
+the same API instance. Save request evidence first and keep the seed and fixture
+version fixed. Reset is a trusted Python operation with no requests in flight,
+never an HTTP endpoint or MCP tool. Unsupported fixture versions are rejected.

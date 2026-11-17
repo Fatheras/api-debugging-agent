@@ -63,6 +63,24 @@ token-usage availability.
 
 See [local pagination setup/reset](pagination-scenario.md) for reproduction.
 
+### Phase 1 API version mismatch follow-up (2026-11-17)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| Version mismatch, selector repair, healthy v1 and reset | passed | Seed 42 / `customer-contract-v1`: v2 with the v1 selector raises `ValueError` after 1 HTTP request and publishes no records, failing completeness. Changing only `records_path` to `data.customers` imports all 5 expected IDs and name/status values without duplicates in 3 requests. Healthy v1 also imports all 5 in 3 requests. Outputs are separate lists; reset restores data/configuration/observations and reproduces the results. Independent expected records remain in the test fixture. |
+| Focused real HTTP, stubbed MCP and offline regression checks | passed | One invocation: `uv run --offline --frozen pytest -q tests/integration/test_api_version.py tests/integration/test_pagination.py tests/integration/test_model_mcp_probe.py tests/integration/test_schema_bridge_probe.py tests/test_*.py` — **141 passed in 3.70s**, exit 0 (14 integration, 127 offline). Checks both response envelopes, version/query/cursor errors, pagination/reset, existing MCP observations and offline preflight behavior. |
+| Whitespace check | passed | `git diff --check`, exit 0. |
+| Live provider probes during this follow-up | not_run | Not requested; no billable model calls. Historical Phase 0 live results above are unchanged. |
+
+The [versioned contract and local command](pagination-scenario.md#versioned-http-contract)
+describe the enforced HTTP behavior. This completes the version mismatch slice,
+not the full Phase 1 gate. Phase 1 still has the event-subscription fault family
+and broader deterministic cases (including empty results/pages) outstanding
+(`not_run`). The Phase 1 assignments under Deferred checks also remain
+`not_run`: representative Pyright checks for Pydantic/SDK interfaces, and general
+dependency/identity/grant preflight plus artifact/manifest CLI checks. Later
+persistence types, indexing and deployment portions retain their listed phases.
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in

@@ -1,4 +1,4 @@
-"""Tiny synthetic v1 customer API; fixture data contains no grading oracle."""
+"""Synthetic versioned customer API; fixture data contains no grading oracle."""
 
 import json
 from collections.abc import Iterator, Mapping
@@ -26,7 +26,7 @@ class CustomerAPI:
                 api.request_targets.append(self.path)
                 request = urlsplit(self.path)
                 query = parse_qs(request.query, keep_blank_values=True)
-                if request.path != "/v1/customers":
+                if request.path not in ("/v1/customers", "/v2/customers"):
                     self.send_json(404, {"error": "unknown_path"})
                     return
                 if set(query) - {"cursor"} or any(
@@ -38,7 +38,13 @@ class CustomerAPI:
                 if cursor not in api.pages:
                     self.send_json(400, {"error": "unknown_cursor"})
                     return
-                self.send_json(200, api.pages[cursor])
+                page = api.pages[cursor]
+                if request.path == "/v2/customers":
+                    page = {
+                        "data": {"customers": page["customers"]},
+                        "next_cursor": page["next_cursor"],
+                    }
+                self.send_json(200, page)
 
             def send_json(self, status: int, payload: dict) -> None:
                 body = json.dumps(payload).encode("utf-8")
