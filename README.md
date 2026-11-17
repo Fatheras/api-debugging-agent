@@ -55,8 +55,8 @@ Contributor instructions: read [AGENTS.md](AGENTS.md) and the relevant public
 documentation, keep `uv.lock` with dependency changes, run focused offline
 tests, and record actual [compatibility outcomes](docs/compatibility.md).
 
-The tiny synthetic pagination scenario uses a real loopback HTTP server with
-three fixture pages. Run its integration smoke test separately:
+The reusable synthetic pagination scenario uses the existing real loopback HTTP
+server and client with three fixture pages. Run its integration test separately:
 
 ```bash
 uv run --offline --frozen pytest -q -m integration tests/integration/test_pagination.py
@@ -66,6 +66,8 @@ This requires permission to bind a loopback socket, but needs no cloud access or
 credentials. The test checks the same client against the same fixture with an
 incorrect and a corrected continuation-field configuration, asserting both IDs
 and the server-observed request targets. Expected IDs remain in the test fixture.
+The test also resets the same running scenario and repeats both imports. See
+[local setup and reset](docs/pagination-scenario.md) to use it from Python.
 The runtime code lives in `src/api_debugger/lab/`; configuration preflight remains
 offline and does not run the HTTP experiment.
 

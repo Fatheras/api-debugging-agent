@@ -53,6 +53,18 @@ token-usage availability.
 
 ## Reproduction
 
+### Phase 1 pagination reuse follow-up (2026-11-17)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| Seeded pagination setup/reset and existing MCP HTTP contract | passed | `uv run --offline --frozen pytest -q -m integration tests/integration/test_pagination.py tests/integration/test_model_mcp_probe.py tests/integration/test_schema_bridge_probe.py`: **12 passed in 2.96s**, exit 0. Seed 42 / `pagination-v1`: 2 of 5 customers in 1 request, corrected import of 5 unique customers in 3 requests, then reset of data/configuration/observations and identical repeated imports. Existing stubbed MCP probes pass without changing the HTTP server or client. |
+| Offline regression suite | passed | `uv run --offline --frozen pytest -q -m offline`: **127 passed, 37 deselected in 1.22s**, exit 0. |
+| Live provider probes during this follow-up | not_run | Not requested; no billable model calls. Historical Phase 0 live results above are unchanged. |
+
+See [local pagination setup/reset](pagination-scenario.md) for reproduction.
+
+### Phase 0 environment and full-suite reproduction
+
 Run from the repository root using uv and the Python version in
 [`.python-version`](../.python-version). Initial Python/dependency installation
 may need network access:
