@@ -51,7 +51,7 @@ def run_preflight(
     for name, prerequisite in (
         ("model_access", "Explicit bounded --live-probe; dependency checks never run inference"),
         ("runtime_database_grants", "Phase 5 migrations, app/lab runtime roles and required object grant contract"),
-        ("corpus_manifest", "Phase 3 corpus manifest schema and document indexer"),
+        ("corpus_manifest", "Run docs-index --manifest knowledge/manifest.yaml to validate and publish the corpus"),
         ("cloud_identity", "Phase 8 workload identity and cloud connectivity configuration"),
         ("strict_msgpack_behavior", "Explicit checkpoint-restart probe with PostgreSQL"),
     ):

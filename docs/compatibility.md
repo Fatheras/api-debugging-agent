@@ -168,6 +168,17 @@ The local Phase 2 exit gate passed. The official Python client and Inspector
 both discovered and exercised the service. The automated tests rejected invalid
 inputs and denied cross-scope requests.
 
+### Phase 3 local corpus indexing (2026-11-18)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| Pinned CPU model and local PostgreSQL/pgvector publication | passed | The existing cache script verified all seven artifact hashes. After applying `deploy/postgres/002-corpus.sql`, the normal CLI published **3 documents and 8 chunks** at snapshot `0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d`. Embedding fingerprint `2356e648c6a02ed46a1320bfd90bb9f464dfc6610312fdf429b6988f92bec8d6`. |
+| Focused corpus, embedding, and preflight suite | passed | `uv run --offline --frozen pytest -q --tb=short tests/integration/test_corpus_index.py tests/integration/test_embedding_smoke.py tests/test_corpus_sources.py tests/test_preflight.py` returned **131 passed in 9.45s**. The CLI reused the same IDs and rows for identical input, published changed content under a new snapshot, and rolled back a database failure during chunk insertion. An oversized section exceeded 512 tokens before splitting, and every stored chunk used at most 300 tokens including special tokens. The tests verified vector dimensions and norms, the GIN full-text index, and the missing-cache diagnostic. |
+| Whitespace and type checks | passed | `git diff --check` exited 0. Pyright returned **0 errors, 0 warnings, 0 informations** for the indexer and shared embedding modules. |
+| Hybrid retrieval and labeled query evaluation | not_run | This slice builds and publishes the corpus. Retrieval and evaluation belong to the next slice. |
+
+See the [local indexing example](../README.md#index-the-local-documentation-corpus).
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in
@@ -233,8 +244,8 @@ These checks remain `not_run` and are not blockers for deterministic Phase 1:
   overlapping claims, broader crash recovery and production grants. The tested
   transport-timeout cancellation and controlled successful restart cover a
   narrower boundary.
-- **Phases 3 / 5 / 8:** Corpus manifest/indexing,
-  restricted runtime role/object grants, and cloud artifact/identity checks need
+- **Phases 5 / 8:** Restricted runtime role/object grants and cloud
+  artifact/identity checks need
   their component implementations as detailed above. Applicable Phase 1 local
   database/artifact/manifest CLI checks passed; they do not verify these later
   components.

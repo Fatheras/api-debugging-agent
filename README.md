@@ -129,3 +129,26 @@ in `knowledge/embedding-manifest.json` and checked before every smoke run.
 The test spawns a fresh CPU process, blocks Python network access, measures load
 time and RSS, and queries real pgvector cosine distance. Plain preflight remains
 offline and does not import FastEmbed or load/download models.
+
+## Index the local documentation corpus
+
+From the repository root, prepare the pinned model cache and start PostgreSQL.
+Apply the corpus migration as the local database owner, then publish the
+approved corpus with the corpus writer connection string. These commands use
+the Compose example credentials.
+
+```bash
+uv run --frozen python scripts/cache_embedding_model.py
+docker compose up -d --wait postgres
+docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U checkpoint -d checkpoint_probe \
+  < deploy/postgres/002-corpus.sql
+export CORPUS_DATABASE_URL=postgresql://checkpoint:checkpoint-local@127.0.0.1:55432/checkpoint_probe
+uv run --offline --frozen python -m api_debugger.cli docs-index --manifest knowledge/manifest.yaml
+```
+
+For an older database volume, enable `vector` using the command above before
+applying the corpus migration. The indexer uses the verified local cache and
+reports the active snapshot ID, embedding fingerprint, and document and chunk
+counts. Repeating the command with identical inputs reuses the snapshot.
+Content and vectors from earlier snapshots remain addressable by snapshot ID.
+The [corpus manifest](knowledge/manifest.yaml) lists the approved public sources.

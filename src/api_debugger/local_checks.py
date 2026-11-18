@@ -2,6 +2,7 @@
 
 import hashlib
 from tempfile import TemporaryFile
+from pathlib import Path
 from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -26,6 +27,18 @@ class EmbeddingManifest(BaseModel):
         if any(not name or name in (".", "..") or "/" in name or "\\" in name for name in files):
             raise ValueError("manifest requires plain filenames")
         return files
+
+
+def verify_embedding_artifacts(path: Path, manifest: EmbeddingManifest) -> Path:
+    root = path.resolve(strict=True)
+    for name, expected in manifest.files.items():
+        file = (root / name).resolve(strict=True)
+        if file.parent != root:
+            raise ValueError("embedding artifact resolves outside cache")
+        with file.open("rb") as source:
+            if hashlib.file_digest(source, "sha256").hexdigest() != expected:
+                raise ValueError("embedding artifact checksum mismatch")
+    return root
 
 
 def local_artifact_checks(settings: CommonSettings, dependencies: bool) -> list[Check]:
@@ -70,14 +83,7 @@ def local_artifact_checks(settings: CommonSettings, dependencies: bool) -> list[
         checks.append({"check": "embedding_artifacts", "status": "failed", "code": "valid_manifest_required"})
     else:
         try:
-            root = settings.embedding_model_path.resolve(strict=True)
-            for name, expected in manifest.files.items():
-                path = (root / name).resolve(strict=True)
-                if path.parent != root:
-                    raise ValueError
-                with path.open("rb") as source:
-                    if hashlib.file_digest(source, "sha256").hexdigest() != expected:
-                        raise ValueError
+            verify_embedding_artifacts(settings.embedding_model_path, manifest)
         except (OSError, ValueError):
             checks.append({"check": "embedding_artifacts", "status": "failed", "code": "embedding_artifact_mismatch"})
         else:

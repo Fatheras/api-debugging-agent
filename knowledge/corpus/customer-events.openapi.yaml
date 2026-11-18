@@ -1,0 +1,94 @@
+openapi: 3.1.0
+info:
+  title: Customer events API
+  version: v1
+paths:
+  /v1/event-types:
+    get:
+      operationId: listEventTypes
+      summary: List customer event types
+      description: Rejects query parameters with invalid_query.
+      responses:
+        '200':
+          description: Supported event types and their descriptions.
+          content:
+            application/json:
+              example:
+                event_types:
+                  - {name: customer.created, description: A new customer.}
+                  - {name: customer.updated, description: An existing customer changed.}
+        '400':
+          description: invalid_query
+  /v1/subscriptions:
+    post:
+      operationId: createSubscription
+      summary: Subscribe to one customer event type
+      description: >-
+        Accepts a JSON body of 1 through 4096 bytes with exactly one event_type.
+        Each accepted request creates a distinct subscription.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [event_type]
+              properties:
+                event_type:
+                  $ref: '#/components/schemas/CustomerEventType'
+            example: {event_type: customer.updated}
+      responses:
+        '201':
+          description: Created subscription.
+          content:
+            application/json:
+              example: {id: sub-example, event_type: customer.updated}
+        '400':
+          description: invalid_body, invalid_query, or unknown_event_type.
+  /v1/event-deliveries:
+    post:
+      operationId: pollEventDeliveries
+      summary: Poll a subscription for customer events
+      description: >-
+        Delivers events matching the subscription once per subscription. An empty
+        poll returns empty events and receipts arrays. A receipt records HTTP
+        delivery. The consuming application separately records application of the
+        event data.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [subscription_id]
+              properties:
+                subscription_id: {type: string}
+      responses:
+        '200':
+          description: Matching events and their delivery receipts.
+          content:
+            application/json:
+              example:
+                events:
+                  - id: event-example
+                    type: customer.updated
+                    data: {id: customer-123, name: Example, status: active}
+                receipts:
+                  - id: delivery-example
+                    subscription_id: sub-example
+                    event_id: event-example
+                    status: delivered
+        '400':
+          description: invalid_body or invalid_query.
+        '404':
+          description: unknown_subscription
+components:
+  schemas:
+    CustomerEventType:
+      type: string
+      enum: [customer.created, customer.updated]
+      description: >-
+        customer.created carries the full record for a new customer.
+        customer.updated carries the full replacement record of an existing customer.

@@ -95,6 +95,12 @@ class LocalDependencySettings(CommonSettings):
         return LocalMCPSettings.local_bearer_token(value)
 
 
+class CorpusIndexSettings(CommonSettings):
+    """Local corpus writer configuration loaded only by docs-index."""
+
+    corpus_database_url: SecretStr
+
+
 class LiveWorkerSettings(CommonSettings):
     """Explicit ceilings; no production budget defaults or provider fallback."""
 

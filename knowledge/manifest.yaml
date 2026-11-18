@@ -1,0 +1,20 @@
+schema_version: 1
+documents:
+  - path: customers-v1.md
+    format: markdown
+    title: Customers API v1
+    revision: customer-contract-v1
+    api_version: v1
+    access_scope: public
+  - path: customers-v2.md
+    format: markdown
+    title: Customers API v2
+    revision: customer-contract-v1
+    api_version: v2
+    access_scope: public
+  - path: customer-events.openapi.yaml
+    format: openapi
+    title: Customer events API v1
+    revision: customer-events-v1
+    api_version: v1
+    access_scope: public

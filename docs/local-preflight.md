@@ -22,8 +22,9 @@ variables for both lab/deterministic and worker/live preflight:
 
 Unset optional resources are `not_run`; configured missing/invalid resources are
 `failed`. Manifest structure and artifact integrity have separate statuses:
-valid JSON metadata never proves cached weights exist. The manifest format here
-is the existing `knowledge/embedding-manifest.json`, not a future corpus schema.
+valid JSON metadata never proves cached weights exist. The embedding manifest
+is `knowledge/embedding-manifest.json`. Corpus indexing uses a separate typed
+manifest and the same artifact integrity checks.
 
 With `--check-dependencies`, preflight additionally checks local directory
 read/write access using an automatically removed temporary file, and reads
@@ -74,16 +75,16 @@ Missing both settings yields `not_run`. Incomplete configuration, authorization
 failure, or an unreachable endpoint yields `failed` with sanitized diagnostics.
 Default preflight ignores the MCP settings.
 
-The present checkout has no embedding cache. To check actual cached weights,
-explicitly provision them using the README's cache command and set
+To check cached weights, explicitly provision them using the README's cache
+command and set
 `EMBEDDING_MODEL_PATH` before preflight; preflight never downloads files. The
 automated CLI tests cover matching, missing and corrupted fixture files plus
 malformed/unsafe manifests with networking forbidden.
 
 Later checks remain `not_run` with precise prerequisites in the CLI:
 
-- Phase 3 corpus manifest/index: the corpus schema and indexer. Local model
-  manifest validation is implemented separately above.
+- Corpus validation and publication run through the separate
+  [local indexing command](../README.md#index-the-local-documentation-corpus).
 - Phase 5 runtime identity/grants: migrations, restricted app/lab roles, and
   the required object grant contract. SQLAlchemy persistence types also need the
   persistence implementation before their type check applies.

@@ -39,6 +39,7 @@ dependencies = [
     { name = "pgvector" },
     { name = "psycopg", extra = ["binary", "pool"] },
     { name = "pydantic-settings" },
+    { name = "pyyaml" },
     { name = "tenacity" },
     { name = "uvicorn" },
 ]
@@ -61,6 +62,7 @@ requires-dist = [
     { name = "pgvector", specifier = ">=0.5.1" },
     { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.2,<4" },
     { name = "pydantic-settings", specifier = ">=2.12,<3" },
+    { name = "pyyaml", specifier = ">=6.0.3,<7" },
     { name = "tenacity", specifier = ">=9.1.4,<10" },
     { name = "uvicorn", specifier = ">=0.54.0" },
 ]
