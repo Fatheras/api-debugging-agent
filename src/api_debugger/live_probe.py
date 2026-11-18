@@ -10,12 +10,9 @@ from decimal import Decimal
 from typing import Literal
 
 import httpx
-import jsonschema
 import uvicorn
 from google import genai
 from google.genai import types
-from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from mcp.server.fastmcp.tools import Tool
@@ -202,87 +199,71 @@ async def diagnostic_server(lab_url: str, limits: ProbeLimits, *, schema_probe: 
 
 
 async def run_probe(settings: LiveProbeSettings, lab_url: str, client=None) -> dict:
+    from api_debugger.schema_bridge import discover_tools, open_mcp_session, validate_and_dispatch
+
     limits = ProbeLimits(settings)
     owned = client is None
     client = client or model_client(settings)
     try:
         async with asyncio.timeout(limits.deadline - time.monotonic()):
             async with diagnostic_server(lab_url, limits) as mcp_url:
-                async with httpx.AsyncClient(
-                    trust_env=False, timeout=settings.probe_request_timeout_seconds,
-                    follow_redirects=False,
-                ) as http_client, streamable_http_client(
-                    mcp_url, http_client=http_client,
-                ) as (read, write, _):
-                    async with ClientSession(read, write) as session:
-                        await session.initialize()
-                        discovered = (await session.list_tools()).tools
-                        if len(discovered) != 1 or discovered[0].name != "inspect_customer_page":
-                            raise ProbeFailure("unexpected_tool_schema")
-                        tool = discovered[0]
-                        # This bridge intentionally supports exactly the discovered
-                        # no-argument object schema, without dropping constraints.
-                        schema = tool.inputSchema
-                        if schema.get("type") != "object" or schema.get("properties") != {}:
-                            raise ProbeFailure("unsupported_tool_schema")
-                        declaration = types.FunctionDeclaration(
-                            name=tool.name, description=tool.description,
-                            parameters_json_schema=schema,
+                async with open_mcp_session(mcp_url, settings.probe_request_timeout_seconds) as session:
+                    catalog = await discover_tools(session, frozenset({"inspect_customer_page"}))
+                    tool = catalog.tools["inspect_customer_page"]
+                    if tool.inputSchema.get("properties") != {}:
+                        raise ProbeFailure("unsupported_tool_schema")
+                    contents = [types.Content(role="user", parts=[types.Part(text=(
+                        "Call inspect_customer_page once with no arguments. Then report "
+                        "the first_customer_id exactly as observed in the tool result."
+                    ))])]
+
+                    async def generate(mode):
+                        config = types.GenerateContentConfig(
+                            tools=[types.Tool(function_declarations=list(catalog.declarations))],
+                            tool_config=types.ToolConfig(function_calling_config=
+                                types.FunctionCallingConfig(mode=mode)),
+                            automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+                            automatic_continuation=False,
+                            max_output_tokens=settings.max_model_output_tokens,
+                            candidate_count=1,
                         )
-                        contents = [types.Content(role="user", parts=[types.Part(text=(
-                            "Call inspect_customer_page once with no arguments. Then report "
-                            "the first_customer_id exactly as observed in the tool result."
-                        ))])]
+                        return await generate_once(client, settings, limits, contents, config)
 
-                        async def generate(mode):
-                            config = types.GenerateContentConfig(
-                                tools=[types.Tool(function_declarations=[declaration])],
-                                tool_config=types.ToolConfig(function_calling_config=
-                                    types.FunctionCallingConfig(mode=mode)),
-                                automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
-                                automatic_continuation=False,
-                                max_output_tokens=settings.max_model_output_tokens,
-                                candidate_count=1,
-                            )
-                            return await generate_once(client, settings, limits, contents, config)
-
-                        first = await generate("ANY")
-                        if not first.candidates or first.candidates[0].content is None:
-                            raise ProbeFailure("missing_model_content")
-                        original = first.candidates[0].content
-                        restored = unpack_content(pack_content(original))
-                        if restored != original:
-                            raise ProbeFailure("history_roundtrip_failed")
-                        calls = [p.function_call for p in restored.parts or [] if p.function_call]
-                        if len(calls) != 1 or calls[0].name != tool.name:
-                            raise ProbeFailure("invalid_tool_name_or_count")
-                        call = calls[0]
-                        jsonschema.validate(call.args or {}, schema)
-                        if call.args not in ({}, None):
-                            raise ProbeFailure("invalid_tool_arguments")
-                        limits.reserve_tool()
-                        result = await session.call_tool(call.name, arguments=call.args or {})
-                        if result.isError or result.structuredContent is None:
-                            raise ProbeFailure("tool_failed")
-                        observation = result.structuredContent
-                        contents.extend([restored, types.Content(role="user", parts=[
-                            types.Part(function_response=types.FunctionResponse(
-                                name=call.name, id=call.id, response=observation))])])
-                        second = await generate("NONE")
-                        if not second.candidates or not second.candidates[0].content:
-                            raise ProbeFailure("missing_final_content")
-                        final_parts = second.candidates[0].content.parts or []
-                        if any(part.function_call for part in final_parts):
-                            raise ProbeFailure("unexpected_final_tool_call")
-                        answer = " ".join(p.text for p in final_parts if p.text and not p.thought)
-                        observed = observation["data"]["first_customer_id"]
-                        if observed not in answer:
-                            raise ProbeFailure("final_answer_not_grounded")
-                        return {"model_requests": limits.model_requests,
-                                "tool_invocations": limits.server_invocations,
-                                "lab_requests": limits.lab_requests,
-                                "history_roundtrip": "passed", "grounding": "passed",
-                                "accounting": "process_local"}
+                    first = await generate("ANY")
+                    if not first.candidates or first.candidates[0].content is None:
+                        raise ProbeFailure("missing_model_content")
+                    original = first.candidates[0].content
+                    restored = unpack_content(pack_content(original))
+                    if restored != original:
+                        raise ProbeFailure("history_roundtrip_failed")
+                    calls = [p.function_call for p in restored.parts or [] if p.function_call]
+                    if len(calls) != 1 or calls[0].name != tool.name:
+                        raise ProbeFailure("invalid_tool_name_or_count")
+                    call = calls[0]
+                    if call.args not in ({}, None):
+                        raise ProbeFailure("invalid_tool_arguments")
+                    result = await validate_and_dispatch(session, tool, call, limits)
+                    if result["status"] != "passed":
+                        raise ProbeFailure("tool_failed")
+                    observation = result["observation"]
+                    contents.extend([restored, types.Content(role="user", parts=[
+                        types.Part(function_response=types.FunctionResponse(
+                            name=call.name, id=call.id, response=observation))])])
+                    second = await generate("NONE")
+                    if not second.candidates or not second.candidates[0].content:
+                        raise ProbeFailure("missing_final_content")
+                    final_parts = second.candidates[0].content.parts or []
+                    if any(part.function_call for part in final_parts):
+                        raise ProbeFailure("unexpected_final_tool_call")
+                    answer = " ".join(p.text for p in final_parts if p.text and not p.thought)
+                    observed = observation["data"]["first_customer_id"]
+                    if observed not in answer:
+                        raise ProbeFailure("final_answer_not_grounded")
+                    return {"model_requests": limits.model_requests,
+                            "tool_invocations": limits.server_invocations,
+                            "lab_requests": limits.lab_requests,
+                            "history_roundtrip": "passed", "grounding": "passed",
+                            "accounting": "process_local"}
     finally:
         if owned:
             await client.aio.aclose()
@@ -407,39 +388,33 @@ class PaginationArguments(ArgModelBase):
 async def run_schema_bridge_probe(settings, mcp_url, client):
     """Nonbillable harness when given the existing stub Gemini HTTP client."""
     from api_debugger.schema_bridge import (
-        UnsupportedSchema, function_declaration, schema_fingerprint, validate_and_dispatch,
+        UnsupportedSchema, discover_tools, open_mcp_session, schema_fingerprint, validate_and_dispatch,
     )
 
     limits = ProbeLimits(settings, model_request_limit=1)
     async with asyncio.timeout(limits.deadline - time.monotonic()):
-        async with httpx.AsyncClient(trust_env=False, timeout=settings.probe_request_timeout_seconds) as http_client:
-            async with streamable_http_client(mcp_url, http_client=http_client) as (read, write, _):
-                async with ClientSession(read, write) as session:
-                    await session.initialize()
-                    tools = (await session.list_tools()).tools
-                    if len(tools) != 1:
-                        raise ProbeFailure("unexpected_tool_schema")
-                    tool = tools[0]
-                    try:
-                        declaration = function_declaration(tool)
-                    except UnsupportedSchema:
-                        return {"status": "failed", "error": {"type": "UNSUPPORTED_SCHEMA"}}
-                    config = types.GenerateContentConfig(
-                        tools=[types.Tool(function_declarations=[declaration])],
-                        tool_config=types.ToolConfig(function_calling_config=types.FunctionCallingConfig(mode="ANY")),
-                        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
-                        automatic_continuation=False, max_output_tokens=settings.max_model_output_tokens,
-                    )
-                    response = await generate_once(client, settings, limits, [types.Content(
-                        role="user", parts=[types.Part(text="Inspect the first synthetic customer page.")])], config)
-                    content = response.candidates[0].content if response.candidates else None
-                    calls = [part.function_call for part in content.parts or [] if part.function_call] if content else []
-                    if len(calls) != 1:
-                        return {"status": "failed", "error": {"type": "INVALID_CALL_COUNT"}}
-                    outcome = await validate_and_dispatch(session, tool, calls[0], limits)
-                    return outcome | {"model_requests": limits.model_requests,
-                                      "tool_dispatches": limits.tool_calls,
-                                      "schema_fingerprint": schema_fingerprint(tool)}
+        async with open_mcp_session(mcp_url, settings.probe_request_timeout_seconds) as session:
+            try:
+                catalog = await discover_tools(session, frozenset({"inspect_customer_page"}))
+            except UnsupportedSchema:
+                return {"status": "failed", "error": {"type": "UNSUPPORTED_SCHEMA"}}
+            tool = catalog.tools["inspect_customer_page"]
+            config = types.GenerateContentConfig(
+                tools=[types.Tool(function_declarations=list(catalog.declarations))],
+                tool_config=types.ToolConfig(function_calling_config=types.FunctionCallingConfig(mode="ANY")),
+                automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+                automatic_continuation=False, max_output_tokens=settings.max_model_output_tokens,
+            )
+            response = await generate_once(client, settings, limits, [types.Content(
+                role="user", parts=[types.Part(text="Inspect the first synthetic customer page.")])], config)
+            content = response.candidates[0].content if response.candidates else None
+            calls = [part.function_call for part in content.parts or [] if part.function_call] if content else []
+            if len(calls) != 1:
+                return {"status": "failed", "error": {"type": "INVALID_CALL_COUNT"}}
+            outcome = await validate_and_dispatch(session, tool, calls[0], limits)
+            return outcome | {"model_requests": limits.model_requests,
+                              "tool_dispatches": limits.tool_calls,
+                              "schema_fingerprint": schema_fingerprint(tool)}
 
 
 async def generate_with_durable_retry(client, settings, accounting, contents, config, *, first_attempt_id=None):

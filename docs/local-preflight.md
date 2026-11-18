@@ -57,6 +57,23 @@ loads owner/operator settings nor consumes future `DATABASE_URL` or
 a supplied URL that cannot connect/query, an identity mismatch or insufficient
 grants is `failed` and exits nonzero.
 
+The same flag can discover the seven local lab tools with the official MCP
+client. With `serve-mcp` running and `MCP_LOCAL_TOKEN` set to the server's
+credential, run:
+
+```bash
+export MCP_SERVER_URL="http://127.0.0.1:${MCP_PORT:-8765}/mcp"
+export MCP_SERVICE_CREDENTIAL="$MCP_LOCAL_TOKEN"
+uv run --offline --frozen python -m api_debugger.cli preflight --component lab --mode deterministic --check-dependencies
+```
+
+The check allows three seconds for authenticated discovery over loopback
+Streamable HTTP. It validates the allowlisted schemas and reports the tool count
+and a SHA-256 fingerprint of the original input schemas keyed by tool name.
+Missing both settings yields `not_run`. Incomplete configuration, authorization
+failure, or an unreachable endpoint yields `failed` with sanitized diagnostics.
+Default preflight ignores the MCP settings.
+
 The present checkout has no embedding cache. To check actual cached weights,
 explicitly provision them using the README's cache command and set
 `EMBEDDING_MODEL_PATH` before preflight; preflight never downloads files. The
@@ -65,8 +82,6 @@ malformed/unsafe manifests with networking forbidden.
 
 Later checks remain `not_run` with precise prerequisites in the CLI:
 
-- Phase 2 MCP: preflight discovery remains deferred. The local read-only service
-  has a separate [start and discovery example](pagination-scenario.md#read-only-mcp-observations).
 - Phase 3 corpus manifest/index: the corpus schema and indexer. Local model
   manifest validation is implemented separately above.
 - Phase 5 runtime identity/grants: migrations, restricted app/lab roles, and

@@ -282,6 +282,15 @@ def test_default_does_not_read_database_or_import_driver(monkeypatch, capsys):
     assert checks["mcp"]["prerequisite"].startswith("Phase 2")
 
 
+def test_default_preflight_ignores_mcp_settings(monkeypatch, capsys):
+    monkeypatch.setenv("MCP_SERVER_URL", "http://CANARY.invalid:8765/mcp")
+    monkeypatch.setenv("MCP_SERVICE_CREDENTIAL", "CANARY")
+    monkeypatch.setitem(sys.modules, "api_debugger.schema_bridge", None)
+    code, checks, output = lab_checks(capsys)
+    assert code == 0 and checks["mcp"]["status"] == "not_run"
+    assert "CANARY" not in output
+
+
 def test_dependency_flag_without_database_has_explicit_prerequisite(monkeypatch, capsys):
     monkeypatch.setitem(sys.modules, "psycopg", None)
     code, checks, _ = lab_checks(capsys, "--check-dependencies")

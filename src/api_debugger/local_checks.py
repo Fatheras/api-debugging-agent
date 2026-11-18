@@ -1,4 +1,4 @@
-"""Local preflight checks. Database imports/connections require explicit opt-in."""
+"""Local preflight checks. Network dependencies require explicit opt-in."""
 
 import hashlib
 from tempfile import TemporaryFile
@@ -130,3 +130,28 @@ def database_checks(settings: LocalDependencySettings | None, enabled: bool) -> 
         {"check": "database_grants", "status": "passed" if all(row[2:]) else "failed",
          "scope": "checkpoint_probe_connect_create_schema_createdb"},
     ]
+
+
+def mcp_discovery_check(settings: LocalDependencySettings | None) -> Check:
+    if settings is None or (settings.mcp_server_url is None and settings.mcp_service_credential is None):
+        return {"check": "mcp", "status": "not_run", "prerequisite":
+                "Phase 2 discovery uses --check-dependencies with MCP_SERVER_URL and MCP_SERVICE_CREDENTIAL"}
+    url, credential = settings.mcp_server_url, settings.mcp_service_credential
+    if url is None or credential is None:
+        return {"check": "mcp", "status": "failed", "code": "mcp_configuration_incomplete"}
+
+    import asyncio
+
+    from api_debugger.schema_bridge import LAB_TOOLS, discover_tools, open_mcp_session
+
+    async def discover() -> tuple[int, str]:
+        async with asyncio.timeout(3), open_mcp_session(url, 3, credential) as session:
+            catalog = await discover_tools(session, LAB_TOOLS)
+            return len(catalog.tools), catalog.schema_fingerprint
+
+    try:
+        tool_count, schema_fingerprint = asyncio.run(discover())
+    except Exception:
+        return {"check": "mcp", "status": "failed", "code": "mcp_discovery_failed"}
+    return {"check": "mcp", "status": "passed", "tool_count": tool_count,
+            "schema_fingerprint": schema_fingerprint}

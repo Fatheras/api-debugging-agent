@@ -300,3 +300,27 @@ and trials. It returns a sanitized JSON text excerpt with an `offset` and
 `offset` when `truncated` is true. Evidence is held in memory for the life
 of the server. Each scope can hold 256 evidence records. At that limit, new
 diagnostics return `RATE_LIMITED` and existing evidence remains readable.
+
+The Gemini bridge in `api_debugger.schema_bridge` uses an authenticated
+`open_mcp_session`. Call `discover_tools` once with `LAB_TOOLS`, then reuse
+the catalog's declarations and record its `schema_fingerprint`. For a model
+turn with tool calls, `dispatch_turn` returns the original provider content
+followed by a single content item containing the ordered function responses.
+
+### MCP Inspector
+
+With `serve-mcp` running, use the Inspector CLI to discover the catalog and call
+`get_integration_context`. Set the placeholder to the same local credential
+the server uses.
+
+```bash
+export MCP_LOCAL_TOKEN='<same-local-credential>'
+mcp_url="http://127.0.0.1:${MCP_PORT:-8765}/mcp"
+npm exec --yes --package=@modelcontextprotocol/inspector@2.16.0 -- \
+    mcp-inspector --cli "$mcp_url" --transport http --header "Authorization: Bearer $MCP_LOCAL_TOKEN" \
+    --quiet --format json --method tools/list
+npm exec --yes --package=@modelcontextprotocol/inspector@2.16.0 -- \
+    mcp-inspector --cli "$mcp_url" --transport http --header "Authorization: Bearer $MCP_LOCAL_TOKEN" \
+    --quiet --format json --method tools/call --tool-name get_integration_context \
+    --tool-arg integration_ref=lab-demo
+```

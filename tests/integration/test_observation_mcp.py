@@ -1,6 +1,8 @@
 """Exercise the public CLI and official MCP client with two real lab snapshots."""
 
 import asyncio
+import base64
+import hashlib
 import json
 import os
 import socket
@@ -9,11 +11,24 @@ import sys
 import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from email.message import Message
+from io import BytesIO
+from types import SimpleNamespace
+from urllib.request import HTTPHandler
+from urllib.response import addinfourl
 
 import httpx
 import pytest
+from google.genai import types
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from pydantic import SecretStr
+
+from api_debugger.cli import main
+from api_debugger.lab.customer_client import CustomerClient, PaginationConfig
+from api_debugger.live_probe import ProbeLimits, generate_once, pack_content, unpack_content
+from api_debugger.schema_bridge import LAB_TOOLS, discover_tools, dispatch_turn, open_mcp_session
+from probe_support import probe_settings, stub_model_client
 
 # This valid test credential also occurs in the actual primary lab receipt.
 PRIMARY = "delivery-sub-1-evt-42-created"
@@ -27,7 +42,7 @@ ENVELOPE = {"status", "data", "evidence_refs", "truncated", "next_cursor", "warn
 
 
 @pytest.fixture
-def observation_url():
+def observation_url(request):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
@@ -36,10 +51,25 @@ def observation_url():
         "MCP_SECONDARY_TOKEN": SECONDARY,
         "MCP_PORT": str(port),
     }
-    process = subprocess.Popen(
-        [sys.executable, "-m", "api_debugger.cli", "serve-mcp"],
-        env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-    )
+    command = [sys.executable, "-m", "api_debugger.cli", "serve-mcp"]
+    if getattr(request, "param", None) == "probe_timeout":
+        # Intercept only the single diagnostic GET. Startup and MCP use real HTTP.
+        command = [sys.executable, "-c", """
+from api_debugger.cli import main
+from urllib.error import URLError
+from urllib.parse import urlsplit
+from urllib.request import HTTPHandler
+
+open_http = HTTPHandler.http_open
+def fault(handler, request):
+    if urlsplit(request.full_url).query == "cursor=timeout":
+        assert request.timeout == 2
+        raise URLError(TimeoutError("rejected-input-secret-canary"))
+    return open_http(handler, request)
+HTTPHandler.http_open = fault
+raise SystemExit(main(["serve-mcp"]))
+"""]
+    process = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     url = f"http://127.0.0.1:{port}/mcp"
     try:
         with httpx.Client(trust_env=False, timeout=0.5) as client:
@@ -199,6 +229,169 @@ def test_observation_tools_over_real_http(observation_url):
                 "method": "tools/call", "params": {"name": [REJECTED]},
             }, headers=headers)
             assert "Invalid request parameters" in rejected.text and REJECTED not in rejected.text
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.integration
+def test_stubbed_gemini_ordered_tool_turn(observation_url, monkeypatch):
+    signature = b"\x00\xff\x80scoped-tool-turn\x00"
+    parts = [
+        {"text": "Inspect the integration.", "thought": True},
+        {"functionCall": {"id": "ctx", "name": "get_integration_context", "args": {"integration_ref": "lab-demo"}},
+         "thoughtSignature": base64.b64encode(signature).decode()},
+        {"functionCall": {"id": "denied", "name": "get_request_details",
+                          "args": {"request_ref": "lab-secondary:request:1"}}},
+        {"functionCall": {"id": "invalid", "name": "read_evidence",
+                          "args": {"evidence_ref": REJECTED, "max_bytes": 8193}}},
+        {"functionCall": {"id": "bad-time", "name": "query_requests",
+                          "args": {"start": "2026-11-18T00:00:00", "end": "2026-11-18T01:00:00Z"}}},
+        {"functionCall": {"id": "unknown", "name": "unlisted", "args": {}}},
+        {"functionCall": {"name": "probe_api", "args": {"operation": "list_customers"}}},
+    ]
+    tool_lists = []
+    dispatches = []
+    original_list = ClientSession.list_tools
+    original_call = ClientSession.call_tool
+
+    async def list_tools(session, **kwargs):
+        result = await original_list(session, **kwargs)
+        tool_lists.append(result.tools)
+        return result
+
+    async def call_tool(session, name, arguments=None, **kwargs):
+        dispatches.append(name)
+        return await original_call(session, name, arguments=arguments, **kwargs)
+
+    monkeypatch.setattr(ClientSession, "list_tools", list_tools)
+    monkeypatch.setattr(ClientSession, "call_tool", call_tool)
+    model_requests = []
+
+    def transport(request):
+        body = json.loads(request.content)
+        model_requests.append(body)
+        declarations = {item["name"]: item["parameters_json_schema"]
+                        for item in body["tools"][0]["functionDeclarations"]}
+        assert set(declarations) == TOOLS
+        assert PRIMARY not in json.dumps(declarations) and observation_url not in json.dumps(declarations)
+        originals = {tool.name: tool.inputSchema for tool in tool_lists[0]}
+        assert declarations["query_requests"] == originals["query_requests"]
+        assert declarations["read_evidence"] == originals["read_evidence"]
+        assert declarations["probe_api"]["properties"]["operation"]["enum"] == ["list_customers"]
+        assert declarations["run_client_trial"]["properties"]["mode"]["enum"] == ["baseline"]
+        if len(model_requests) == 1:
+            assert not dispatches
+            return httpx.Response(200, json={"candidates": [
+                {"content": {"role": "model", "parts": parts}, "finishReason": "STOP"},
+            ]})
+
+        wire_parts = [*parts]
+        wire_parts[1] = parts[1] | {"thoughtSignature": base64.urlsafe_b64encode(signature).decode()}
+        assert body["contents"][1] == {"role": "model", "parts": wire_parts}
+        responses = [item["functionResponse"] for item in body["contents"][2]["parts"]]
+        assert [item["name"] for item in responses] == [part["functionCall"]["name"] for part in parts[1:]]
+        assert [item.get("id") for item in responses] == ["ctx", "denied", "invalid", "bad-time", "unknown", None]
+        assert responses[0]["response"]["observation"]["data"]["integration_ref"] == "lab-demo"
+        assert responses[-1]["response"]["observation"]["data"]["observed_record_count"] == 2
+        for response, code in zip(responses[1:-1], (
+            "MCP_TOOL_ERROR", "INVALID_ARGUMENT", "INVALID_ARGUMENT", "UNKNOWN_TOOL",
+        ), strict=True):
+            assert response["response"] == {"status": "failed", "error": {"type": code}}
+        assert all(secret not in json.dumps(responses) for secret in (PRIMARY, SECONDARY, REJECTED, "lab-secondary"))
+        return httpx.Response(200, json={"candidates": [
+            {"content": {"role": "model", "parts": [{"text": "Observed the customer list."}]}, "finishReason": "STOP"},
+        ]})
+
+    async def exercise():
+        client = stub_model_client(transport)
+        settings = probe_settings()
+        limits = ProbeLimits(settings)
+        reservations = []
+        budget = SimpleNamespace(reserve_tool=lambda: reservations.append(None))
+        contents = [types.Content(role="user", parts=[types.Part(text="Inspect the local integration.")])]
+        try:
+            async with open_mcp_session(observation_url, 3, SecretStr(PRIMARY)) as session:
+                catalog = await discover_tools(session, LAB_TOOLS)
+                original_schemas = {tool.name: tool.inputSchema for tool in reversed(tool_lists[0])}
+                expected = hashlib.sha256(json.dumps(
+                    original_schemas, sort_keys=True, separators=(",", ":"),
+                ).encode()).hexdigest()
+                assert catalog.schema_fingerprint == expected
+
+                async def generate(mode):
+                    config = types.GenerateContentConfig(
+                        tools=[types.Tool(function_declarations=list(catalog.declarations))],
+                        tool_config=types.ToolConfig(function_calling_config=types.FunctionCallingConfig(mode=mode)),
+                        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+                        automatic_continuation=False, max_output_tokens=settings.max_model_output_tokens,
+                    )
+                    return await generate_once(client, settings, limits, contents, config)
+
+                first = await generate("ANY")
+                original = first.candidates[0].content
+                restored = unpack_content(pack_content(original))
+                assert restored == original
+                turn = await dispatch_turn(session, catalog, restored, budget)
+                assert turn[0] is restored
+                contents.extend(turn)
+                assert (await generate("NONE")).text == "Observed the customer list."
+            assert len(model_requests) == 2 and len(tool_lists) == 1
+            assert dispatches == ["get_integration_context", "get_request_details", "probe_api"]
+            assert len(reservations) == 3
+        finally:
+            await client.aio.aclose()
+            client.close()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.integration
+def test_opt_in_preflight_mcp_discovery(observation_url, monkeypatch, capsys, caplog):
+    monkeypatch.delenv("CHECKPOINT_DATABASE_URL", raising=False)
+    monkeypatch.setenv("MCP_SERVER_URL", observation_url)
+    command = ["preflight", "--component", "lab", "--mode", "deterministic", "--check-dependencies"]
+    with caplog.at_level("INFO"):
+        for token, expected in ((PRIMARY, "passed"), (REJECTED, "failed")):
+            monkeypatch.setenv("MCP_SERVICE_CREDENTIAL", token)
+            assert main(command) == int(expected == "failed")
+            output = capsys.readouterr()
+            assert not output.err
+            check = next(item for item in json.loads(output.out)["checks"] if item["check"] == "mcp")
+            assert check["status"] == expected
+            if expected == "passed":
+                assert check["tool_count"] == 7 and len(check["schema_fingerprint"]) == 64
+            else:
+                assert check == {"check": "mcp", "status": "failed", "code": "mcp_discovery_failed"}
+            for secret in (PRIMARY, REJECTED):
+                assert secret not in output.out and secret not in caplog.text
+
+
+@pytest.mark.offline
+def test_probe_does_not_follow_redirect(monkeypatch):
+    contacted = []
+
+    def redirect(_handler, request):
+        contacted.append(request.full_url)
+        headers = Message()
+        headers["Location"] = "http://127.0.0.1:8765/follow-up"
+        response = addinfourl(BytesIO(b""), headers, request.full_url, 302)
+        response.msg = "Found"
+        return response
+
+    # Leave urllib's real redirect handling enabled at the opener layer.
+    monkeypatch.setattr(HTTPHandler, "http_open", redirect)
+    client = CustomerClient("http://127.0.0.1:8765")
+    assert client.probe_customer_page(PaginationConfig(continuation_token_field="next_cursor"), None) == 302
+    assert contacted == ["http://127.0.0.1:8765/v1/customers"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("observation_url", ["probe_timeout"], indirect=True)
+def test_probe_timeout_is_sanitized(observation_url):
+    async def exercise():
+        async with client_session(observation_url, PRIMARY) as session:
+            await call(session, "probe_api", {"operation": "list_customers", "cursor": "timeout"}, "TIMEOUT")
+            await call(session, "get_integration_context", {"integration_ref": "lab-demo"})
 
     asyncio.run(exercise())
 

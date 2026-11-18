@@ -152,6 +152,22 @@ The local CLI serves an in-memory snapshot for each configured scope. See
 | Whitespace and type checks | passed | `git diff --check` exited 0. Pyright reported **0 errors, 0 warnings, 0 informations** for the changed Python modules. |
 | Redirect and timeout failure paths, MCP Inspector, and live provider probes | not_run | The real lab fixtures exercise successful HTTP operations and a returned HTTP 400. No billable inference was run. |
 
+### Phase 2 authenticated bridge and discovery (2026-11-18)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| Focused bridge, MCP and preflight suite | passed | `uv run --offline --frozen pytest -q --tb=short tests/integration/test_schema_bridge_probe.py tests/integration/test_model_mcp_probe.py tests/integration/test_observation_mcp.py tests/test_preflight.py` returned **140 passed in 6.26s**. |
+| Ordered Gemini tool turn | passed | The pinned Gemini SDK used an HTTP stub and the pinned official MCP client connected to the real authenticated loopback CLI. Discovery built all seven declarations in one catalog, fingerprinted the original schemas, and replayed the original content and binary signature. Six responses kept call order and IDs, including a sanitized MCP failure and three calls rejected before dispatch. The Phase 0 fixture verified nested and enum constraints. |
+| Opt-in MCP dependency discovery | passed | The real endpoint returned seven tools and a schema fingerprint. An unauthorized token produced only the fixed failure code in the report. The default preflight test forbade networking and ignored MCP settings. |
+| Probe redirect and timeout | passed | A deterministic redirect fixture recorded one outbound customer-list request. A timeout injected at the lab HTTP transport returned `TIMEOUT` over the normal CLI, with the canary absent from the response and server output. |
+| MCP Inspector | passed | Inspector **2.16.0** listed all seven tools and returned `status: ok` for an authenticated `get_integration_context` call over loopback Streamable HTTP. npm emitted an engine-version warning on local Node.js **24.20.0**, and both commands exited 0. See the [reproduction commands](pagination-scenario.md#mcp-inspector). |
+| Whitespace and type checks | passed | `git diff --check` exited 0. Pyright returned **0 errors, 0 warnings, 0 informations**. |
+| Real Gemini verification | not_run | The provider transport was stubbed. Live acceptance of the seven-tool declarations and ordered responses requires an explicit bounded probe. |
+
+The local Phase 2 exit gate passed. The official Python client and Inspector
+both discovered and exercised the service. The automated tests rejected invalid
+inputs and denied cross-scope requests.
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in
@@ -206,8 +222,8 @@ These checks remain `not_run` and are not blockers for deterministic Phase 1:
 
 - **Phase 5:** SQLAlchemy persistence type checks require its implementation.
   The Phase 1 representative Pydantic/SDK check passed in the follow-up above.
-- **Phase 2:** Ordered multiple tool calls and real-provider acceptance of
-  nested schemas. Current model probes accept one call at a time.
+- **Phase 2:** Live Gemini acceptance of the discovered schemas and ordered
+  multi-call responses. The pinned SDK and stubbed provider path passed above.
 - **Phase 4:** Provider token-usage reporting, full agent-driven diagnosis and
   repair, and evaluation against simpler baselines. The pagination repair
   candidate is currently selected by the test.
@@ -217,7 +233,7 @@ These checks remain `not_run` and are not blockers for deterministic Phase 1:
   overlapping claims, broader crash recovery and production grants. The tested
   transport-timeout cancellation and controlled successful restart cover a
   narrower boundary.
-- **Phases 2 / 3 / 5 / 8:** MCP discovery through dependency preflight, corpus manifest/indexing,
+- **Phases 3 / 5 / 8:** Corpus manifest/indexing,
   restricted runtime role/object grants, and cloud artifact/identity checks need
   their component implementations as detailed above. Applicable Phase 1 local
   database/artifact/manifest CLI checks passed; they do not verify these later

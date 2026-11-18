@@ -69,10 +69,30 @@ class LocalMCPSettings(CommonSettings):
 
 
 class LocalDependencySettings(CommonSettings):
-    """Explicit local checkpoint probe dependency; never an owner credential."""
+    """Credentials and endpoints loaded only for opt-in local dependency checks."""
 
     checkpoint_database_url: SecretStr | None = None
     checkpoint_database_role: Identifier | None = None
+    mcp_server_url: Identifier | None = None
+    mcp_service_credential: SecretStr | None = None
+
+    @field_validator("mcp_server_url")
+    @classmethod
+    def loopback_mcp_url(cls, value: str | None) -> str | None:
+        from urllib.parse import urlsplit
+
+        if value is not None:
+            url = urlsplit(value)
+            if (url.scheme != "http" or url.hostname not in ("127.0.0.1", "localhost", "::1")
+                    or not url.port or url.path != "/mcp" or url.username is not None
+                    or url.query or url.fragment):
+                raise ValueError("loopback MCP endpoint required")
+        return value
+
+    @field_validator("mcp_service_credential")
+    @classmethod
+    def local_mcp_bearer(cls, value: SecretStr | None) -> SecretStr | None:
+        return LocalMCPSettings.local_bearer_token(value)
 
 
 class LiveWorkerSettings(CommonSettings):

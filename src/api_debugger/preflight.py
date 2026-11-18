@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from pydantic_settings import SettingsError
 
 from api_debugger.config import CheckpointRestartSettings, LiveProbeSettings, LocalDependencySettings, load_settings, safe_validation_errors
-from api_debugger.local_checks import Check, database_checks, local_artifact_checks
+from api_debugger.local_checks import Check, database_checks, local_artifact_checks, mcp_discovery_check
 
 
 def run_preflight(
@@ -44,12 +44,12 @@ def run_preflight(
     if config is not None and not any(check["status"] == "failed" for check in checks):
         checks.extend(local_artifact_checks(config, check_dependencies))
         checks.extend(database_checks(dependencies, check_dependencies))
+        checks.append(mcp_discovery_check(dependencies))
     else:
-        for name in ("database", "database_identity", "database_grants", "artifact_presence", "embedding_manifest", "embedding_artifacts"):
+        for name in ("database", "database_identity", "database_grants", "artifact_presence", "embedding_manifest", "embedding_artifacts", "mcp"):
             checks.append({"check": name, "status": "not_run", "prerequisite": "Valid configuration"})
     for name, prerequisite in (
         ("model_access", "Explicit bounded --live-probe; dependency checks never run inference"),
-        ("mcp", "Phase 2 configured persistent MCP service and discovery contract; current probes create ephemeral services"),
         ("runtime_database_grants", "Phase 5 migrations, app/lab runtime roles and required object grant contract"),
         ("corpus_manifest", "Phase 3 corpus manifest schema and document indexer"),
         ("cloud_identity", "Phase 8 workload identity and cloud connectivity configuration"),

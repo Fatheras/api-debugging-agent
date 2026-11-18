@@ -23,8 +23,9 @@ does not prove authentication, model access, or strict-msgpack serializer behavi
 The JSON report marks those probes `not_run`. Plain preflight does not import
 the provider adapter or read credentials. Explicit `--live-probe` enables the
 bounded Gemini/MCP experiment; see [manual settings and command](docs/live-probe.md).
-Explicit `--check-dependencies` now checks the configured local checkpoint
-database connection, identity and probe grants without inference. Configured
+Explicit `--check-dependencies` checks the configured local checkpoint
+database connection, identity and probe grants, and discovers the configured
+local MCP tools without inference. Configured
 local artifact directories and embedding manifests are checked offline; the
 dependency flag also exercises artifact directory read/write access. See
 [local preflight checks](docs/local-preflight.md) for settings, scope and deferred
