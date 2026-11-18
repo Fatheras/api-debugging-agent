@@ -219,8 +219,9 @@ results, intent labels or grading metadata are added to runtime responses.
 
 ## Read-only MCP observations
 
-From Bash, start the service using the frozen environment and discover its tools
-with the official Python client. The bearer token stays in the environment.
+From Bash, start the service using the frozen environment. The official Python
+client discovers the tools, runs a customer-list probe and a baseline trial,
+and reads the evidence for each. The bearer token stays in the environment.
 
 ```bash
 export MCP_LOCAL_TOKEN="$(uv run --offline --frozen python -c 'import secrets; print(secrets.token_urlsafe(32))')"
@@ -238,7 +239,7 @@ import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
-async def discover():
+async def diagnose():
     url = f"http://127.0.0.1:{os.getenv('MCP_PORT', '8765')}/mcp"
     headers = {"Authorization": "Bearer " + os.environ["MCP_LOCAL_TOKEN"]}
     async with httpx.AsyncClient(headers=headers, trust_env=False) as http:
@@ -248,8 +249,19 @@ async def discover():
                 print([tool.name for tool in (await session.list_tools()).tools])
                 result = await session.call_tool("get_integration_context", {"integration_ref": "lab-demo"})
                 print(result.structuredContent)
+                for tool, arguments in (
+                    ("probe_api", {"operation": "list_customers"}),
+                    ("run_client_trial", {"mode": "baseline"}),
+                ):
+                    result = await session.call_tool(tool, arguments)
+                    if result.isError:
+                        raise RuntimeError(result.structuredContent["data"]["code"])
+                    evidence = await session.call_tool(
+                        "read_evidence", {"evidence_ref": result.structuredContent["evidence_refs"][0]},
+                    )
+                    print(evidence.structuredContent["data"]["excerpt"])
 
-asyncio.run(discover())
+asyncio.run(diagnose())
 PY
 kill "$mcp_pid"
 ```
@@ -270,3 +282,21 @@ with the same filters, range and limit to continue within that scope and
 server process. An empty page returns `status: ok` with an empty
 `data.requests` array. Unknown and out-of-scope evidence references both
 return the tool error `NOT_FOUND`.
+
+`probe_api` sends one customer-list GET to the saved API version. An optional
+`cursor` selects a page and is limited to 128 characters. The response contains
+HTTP status and page metadata. The tool records a returned HTTP 4xx as evidence
+and uses the saved request timeout.
+
+`run_client_trial` accepts `{"mode": "baseline"}`. Each call runs the saved
+configuration in a fresh fixture with the existing pagination cap and request
+timeout. The result reports observed request and customer counts, delivery,
+and consumption. The seeded event run completes and consumes the creation
+event, reproducing the subscription behavior described above.
+
+`read_evidence` accepts references from the startup observations, probes,
+and trials. It returns a sanitized JSON text excerpt with an `offset` and
+`total_bytes`. Set `max_bytes` to 1–8192 and pass back `next_offset` as
+`offset` when `truncated` is true. Evidence is held in memory for the life
+of the server. Each scope can hold 256 evidence records. At that limit, new
+diagnostics return `RATE_LIMITED` and existing evidence remains readable.

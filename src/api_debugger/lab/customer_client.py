@@ -5,9 +5,19 @@ from dataclasses import dataclass
 from copy import deepcopy
 from typing import Literal
 from urllib.parse import urlencode
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from pydantic import BaseModel, ConfigDict, Field
+
+
+class NoRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def local_opener():
+    return build_opener(ProxyHandler({}), NoRedirects())
 
 
 class PaginationConfig(BaseModel):
@@ -45,6 +55,22 @@ class EventSyncResult:
 class CustomerClient:
     base_url: str
 
+    def customer_page_url(self, config: PaginationConfig, cursor: str | None, cursor_parameter: str) -> str:
+        url = f"{self.base_url}/{config.api_version}/customers"
+        if cursor is not None:
+            url += "?" + urlencode({cursor_parameter: cursor})
+        return url
+
+    def probe_customer_page(self, config: PaginationConfig, cursor: str | None) -> int:
+        """Send one documented list request and observe the status without reading a body."""
+        url = self.customer_page_url(config, cursor, "cursor")
+        try:
+            with local_opener().open(url, timeout=config.timeout_seconds) as response:
+                return response.status
+        except HTTPError as exc:
+            exc.close()
+            return exc.code
+
     def sync_customer_events(self, config: EventSyncConfig) -> EventSyncResult:
         """Import a fresh snapshot and consume one batch in an isolated output.
 
@@ -55,7 +81,7 @@ class CustomerClient:
             customer["id"]: customer
             for customer in self.import_customers(config.pagination)
         }
-        opener = build_opener(ProxyHandler({}))
+        opener = local_opener()
 
         def post(path: str, payload: dict) -> dict:
             request = Request(
@@ -88,13 +114,11 @@ class CustomerClient:
         one-page defect. A request cap bounds malformed/cyclic pagination.
         """
         # Local lab traffic must not depend on host proxy configuration.
-        opener = build_opener(ProxyHandler({}))
+        opener = local_opener()
         customers = []
         cursor = None
         for _ in range(config.max_requests):
-            url = f"{self.base_url}/{config.api_version}/customers"
-            if cursor is not None:
-                url += "?" + urlencode({config.cursor_parameter: cursor})
+            url = self.customer_page_url(config, cursor, config.cursor_parameter)
             with opener.open(url, timeout=config.timeout_seconds) as response:
                 page = json.load(response)
             records = page

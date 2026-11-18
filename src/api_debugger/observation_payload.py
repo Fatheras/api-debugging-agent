@@ -15,6 +15,12 @@ def envelope(
     }
 
 
+def scrub_text(value: str, secrets: tuple[str, ...]) -> str:
+    for secret in secrets:
+        value = value.replace(secret, "[redacted]")
+    return value
+
+
 def scrub_payload(payload: dict[str, object], secrets: tuple[str, ...]) -> dict[str, object]:
     """Scrub configured secrets from the values of an already allowlisted payload."""
     def scrub(value: object) -> object:
@@ -23,8 +29,7 @@ def scrub_payload(payload: dict[str, object], secrets: tuple[str, ...]) -> dict[
         if isinstance(value, list):
             return [scrub(item) for item in value]
         if isinstance(value, str):
-            for secret in secrets:
-                value = value.replace(secret, "[redacted]")
+            return scrub_text(value, secrets)
         return value
 
     return {key: scrub(value) for key, value in payload.items()}

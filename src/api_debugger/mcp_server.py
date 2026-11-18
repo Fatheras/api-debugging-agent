@@ -1,11 +1,15 @@
-"""Scope-bound read-only tools over the pinned MCP Streamable HTTP transport."""
+"""Scope-bound lab diagnostics over the pinned MCP Streamable HTTP transport."""
 
 import json
+from asyncio import Lock
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from hmac import compare_digest, digest
 from secrets import token_bytes
 from typing import Annotated, Literal
+from urllib.error import HTTPError, URLError
+from uuid import uuid4
 
 import uvicorn
 from mcp import types
@@ -13,6 +17,7 @@ from mcp.server.lowlevel import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -22,13 +27,19 @@ from starlette.types import Message, Receive, Scope, Send
 
 from api_debugger.config import LocalMCPSettings
 from api_debugger.lab.customer_api import ObservedRoute, RequestObservation
-from api_debugger.lab.observations import IntegrationObservation, run_local_sync
+from api_debugger.lab.observations import DeliveryObservation, IntegrationObservation, run_local_probe, run_local_sync
 from api_debugger.lab.version_scenario import VERSION_FIXTURE_VERSION
 from api_debugger.mcp_transport import loopback_config
-from api_debugger.observation_payload import envelope, scrub_payload
+from api_debugger.observation_payload import envelope, scrub_payload, scrub_text
 
 MAX_PAGE = 50
+MAX_EXCERPT_BYTES = 8192
+MAX_EVIDENCE = 256
 Reference = Annotated[str, Field(strict=True, min_length=1, max_length=96)]
+
+
+class ToolFailure(Exception):
+    """A fixed public tool error code."""
 
 
 class ToolArguments(BaseModel):
@@ -45,6 +56,28 @@ class DetailsArguments(ToolArguments):
 
 class DeliveryArguments(ToolArguments):
     delivery_ref: Reference
+
+
+class ProbeArguments(ToolArguments):
+    operation: Literal["list_customers"]
+    cursor: Annotated[str, Field(strict=True, min_length=1, max_length=128)] | None = None
+
+    @field_validator("operation", mode="before")
+    @classmethod
+    def supported_operation(cls, value: object) -> object:
+        if isinstance(value, str) and value != "list_customers":
+            raise ToolFailure("UNSUPPORTED_OPERATION")
+        return value
+
+
+class TrialArguments(ToolArguments):
+    mode: Literal["baseline"]
+
+
+class EvidenceArguments(ToolArguments):
+    evidence_ref: Reference
+    offset: Annotated[int, Field(strict=True, ge=0)] = 0
+    max_bytes: Annotated[int, Field(strict=True, ge=1, le=MAX_EXCERPT_BYTES)] = MAX_EXCERPT_BYTES
 
 
 class QueryArguments(ToolArguments):
@@ -74,18 +107,99 @@ TOOLS: dict[str, tuple[type[ToolArguments], str]] = {
     "query_requests": (QueryArguments, "Read one page of observed requests in a time range of up to 31 days."),
     "get_request_details": (DetailsArguments, "Read bounded request and response metadata for one observed request."),
     "inspect_event_delivery": (DeliveryArguments, "Read the observed subscription, delivery receipt and consumption."),
+    "probe_api": (ProbeArguments, "Send one read-only customer list request with an optional documented cursor."),
+    "run_client_trial": (TrialArguments, "Run the saved configuration in a fresh isolated baseline fixture."),
+    "read_evidence": (EvidenceArguments, "Read a bounded excerpt of authorized diagnostic evidence."),
 }
 
 
-class ToolFailure(Exception):
-    """A fixed public tool error code."""
+@dataclass
+class IntegrationScope:
+    snapshot: IntegrationObservation
+    seed: int
+    evidence: dict[str, str] = field(default_factory=dict)
+    diagnostic_lock: Lock = field(default_factory=Lock)
 
 
-def request_summary(ref: str, row: RequestObservation) -> dict[str, object]:
+def request_metadata(row: RequestObservation) -> dict[str, object]:
     return {
-        "request_ref": ref, "observed_at": row.observed_at.isoformat(),
+        "observed_at": row.observed_at.isoformat(),
         "method": row.method, "route": row.route, "http_status": row.status,
     }
+
+
+def request_details(row: RequestObservation) -> dict[str, object]:
+    return request_metadata(row) | {
+        "cursor_present": row.cursor_present, "observed_record_count": row.record_count,
+        "continuation_present": row.continuation_present,
+    }
+
+
+def delivery_details(delivery: DeliveryObservation) -> dict[str, object]:
+    return {
+        "subscription": {"id": delivery.subscription_id, "event_type": delivery.event_type},
+        "receipt": {
+            "id": delivery.receipt_id, "event_id": delivery.event_id,
+            "status": "delivered" if delivery.delivered else "unknown",
+        },
+        "consumption": {"event_id": delivery.event_id, "consumed": delivery.consumed},
+    }
+
+
+def evidence_text(data: dict[str, object], credentials: tuple[str, ...]) -> str:
+    # ASCII encoding makes byte offsets safe even for excerpts inside escaped text.
+    serialized = json.dumps(scrub_payload(data, credentials), ensure_ascii=True)
+    return scrub_text(serialized, credentials)
+
+
+def read_evidence(scope: IntegrationScope, args: EvidenceArguments) -> dict[str, object]:
+    text = scope.evidence.get(args.evidence_ref)
+    if text is None:
+        raise ToolFailure("NOT_FOUND")
+    if args.offset > len(text):
+        raise ToolFailure("INVALID_ARGUMENT")
+    end = min(args.offset + args.max_bytes, len(text))
+    has_more = end < len(text)
+    return envelope({
+        "excerpt": text[args.offset:end], "offset": args.offset, "total_bytes": len(text),
+        "next_offset": end if has_more else None,
+    }, evidence_refs=[args.evidence_ref], truncated=has_more)
+
+
+def diagnostic_data(scope: IntegrationScope, args: ProbeArguments | TrialArguments) -> dict[str, object]:
+    snapshot = scope.snapshot
+    try:
+        if isinstance(args, ProbeArguments):
+            request = run_local_probe(scope.seed, snapshot.config.pagination, args.cursor)
+            return {"operation": args.operation} | request_details(request)
+
+        trial, result = run_local_sync(snapshot.integration_ref, scope.seed, snapshot.config)
+        return {
+            "mode": args.mode, "outcome": "completed", "request_count": len(trial.requests),
+            "customer_count": len(result.customers), "delivery_count": len(trial.deliveries),
+            "deliveries": [delivery_details(row) for row in trial.deliveries],
+        }
+    except TimeoutError:
+        raise ToolFailure("TIMEOUT") from None
+    except HTTPError:
+        raise ToolFailure("TRIAL_FAILED") from None
+    except URLError as exc:
+        code = "TIMEOUT" if isinstance(exc.reason, TimeoutError) else "LAB_UNAVAILABLE"
+        raise ToolFailure(code) from None
+    except (RuntimeError, ValueError):
+        raise ToolFailure("TRIAL_FAILED" if isinstance(args, TrialArguments) else "PROBE_FAILED") from None
+
+
+async def run_diagnostic(
+    scope: IntegrationScope, args: ProbeArguments | TrialArguments, credentials: tuple[str, ...],
+) -> dict[str, object]:
+    async with scope.diagnostic_lock:
+        if len(scope.evidence) >= MAX_EVIDENCE:
+            raise ToolFailure("RATE_LIMITED")
+        data = await run_in_threadpool(diagnostic_data, scope, args)
+        ref = f"ev-{uuid4().hex}"
+        scope.evidence[ref] = evidence_text(data, credentials)
+    return envelope(data, evidence_refs=[ref])
 
 
 def read_observation(
@@ -123,24 +237,14 @@ def read_observation(
     if isinstance(args, DetailsArguments):
         for index, request in enumerate(observation.requests):
             if args.request_ref == observation.request_ref(index):
-                return envelope(request_summary(args.request_ref, request) | {
-                    "cursor_present": request.cursor_present,
-                    "observed_record_count": request.record_count,
-                    "continuation_present": request.continuation_present,
-                }, evidence_refs=[args.request_ref])
+                return envelope({"request_ref": args.request_ref} | request_details(request),
+                                evidence_refs=[args.request_ref])
 
     if isinstance(args, DeliveryArguments):
         for index, delivery in enumerate(observation.deliveries):
             if args.delivery_ref == observation.delivery_ref(index):
-                return envelope({
-                    "delivery_ref": args.delivery_ref,
-                    "subscription": {"id": delivery.subscription_id, "event_type": delivery.event_type},
-                    "receipt": {
-                        "id": delivery.receipt_id, "event_id": delivery.event_id,
-                        "status": "delivered" if delivery.delivered else "unknown",
-                    },
-                    "consumption": {"event_id": delivery.event_id, "consumed": delivery.consumed},
-                }, evidence_refs=[args.delivery_ref])
+                return envelope({"delivery_ref": args.delivery_ref} | delivery_details(delivery),
+                                evidence_refs=[args.delivery_ref])
 
     raise ToolFailure("NOT_FOUND")
 
@@ -185,17 +289,25 @@ def query_requests(
             has_more = True
             break
         ref = observation.request_ref(index)
-        page.append(request_summary(ref, request))
+        page.append({"request_ref": ref} | request_metadata(request))
         refs.append(ref)
 
     next_cursor = cursor_at(offset + len(page)) if has_more else None
     return envelope({"requests": page}, evidence_refs=refs, next_cursor=next_cursor, truncated=has_more)
 
 
-def observation_app(scopes: Mapping[str, IntegrationObservation]) -> Starlette:
+def observation_app(scopes: Mapping[str, IntegrationScope]) -> Starlette:
     server: Server = Server("local-lab-observations")
     cursor_key = token_bytes(32)
     credentials = tuple(scopes)
+    for scope in scopes.values():
+        snapshot = scope.snapshot
+        for index, row in enumerate(snapshot.requests):
+            ref = snapshot.request_ref(index)
+            scope.evidence[ref] = evidence_text({"request_ref": ref} | request_details(row), credentials)
+        for index, row in enumerate(snapshot.deliveries):
+            ref = snapshot.delivery_ref(index)
+            scope.evidence[ref] = evidence_text({"delivery_ref": ref} | delivery_details(row), credentials)
     # Hash before comparing so an untrusted header has a fixed comparison length.
     token_key = token_bytes(32)
     authorized = [(digest(token_key, token.encode(), "sha256"), scope) for token, scope in scopes.items()]
@@ -204,7 +316,9 @@ def observation_app(scopes: Mapping[str, IntegrationObservation]) -> Starlette:
     async def list_tools() -> list[types.Tool]:
         return [
             types.Tool(name=name, description=description, inputSchema=model.model_json_schema(),
-                       annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False))
+                       annotations=types.ToolAnnotations(
+                           readOnlyHint=name != "run_client_trial", destructiveHint=False,
+                       ))
             for name, (model, description) in TOOLS.items()
         ]
 
@@ -216,11 +330,17 @@ def observation_app(scopes: Mapping[str, IntegrationObservation]) -> Starlette:
             request = server.request_context.request
             if not isinstance(request, Request):
                 raise ToolFailure("NOT_AUTHORIZED")
-            observation = request.state.observation
+            scope: IntegrationScope = request.state.integration_scope
             if name not in TOOLS:
                 raise ToolFailure("UNSUPPORTED_OPERATION")
             args = TOOLS[name][0].model_validate(arguments)
-            payload = scrub_payload(read_observation(observation, args, cursor_key), credentials)
+            if isinstance(args, (ProbeArguments, TrialArguments)):
+                payload = await run_diagnostic(scope, args, credentials)
+            elif isinstance(args, EvidenceArguments):
+                payload = read_evidence(scope, args)
+            else:
+                payload = read_observation(scope.snapshot, args, cursor_key)
+            payload = scrub_payload(payload, credentials)
         except (ValidationError, OverflowError):
             payload = envelope({"code": "INVALID_ARGUMENT"}, status="error")
         except ToolFailure as exc:
@@ -244,16 +364,16 @@ def observation_app(scopes: Mapping[str, IntegrationObservation]) -> Starlette:
         headers = Headers(scope=scope).getlist("authorization")
         scheme, _, token = headers[0].partition(" ") if len(headers) == 1 else ("", "", "")
         supplied = digest(token_key, token.encode(), "sha256")
-        observation = None
+        integration_scope = None
         if scheme.lower() == "bearer":
             for fingerprint, candidate in authorized:
                 if compare_digest(supplied, fingerprint):
-                    observation = candidate
-        if observation is None:
+                    integration_scope = candidate
+        if integration_scope is None:
             await JSONResponse({"code": "NOT_AUTHORIZED"}, status_code=401,
                                headers={"WWW-Authenticate": "Bearer"})(scope, receive, send)
             return
-        scope.setdefault("state", {})["observation"] = observation
+        scope.setdefault("state", {})["integration_scope"] = integration_scope
 
         rejected = False
 
@@ -288,9 +408,11 @@ def serve_local_mcp() -> int:
         print("mcp_invalid_configuration")
         return 1
     try:
-        scopes = {settings.mcp_local_token.get_secret_value(): run_local_sync("lab-demo", 42)}
+        primary, _ = run_local_sync("lab-demo", 42)
+        scopes = {settings.mcp_local_token.get_secret_value(): IntegrationScope(primary, 42)}
         if settings.mcp_secondary_token is not None:
-            scopes[settings.mcp_secondary_token.get_secret_value()] = run_local_sync("lab-secondary", 43)
+            secondary, _ = run_local_sync("lab-secondary", 43)
+            scopes[settings.mcp_secondary_token.get_secret_value()] = IntegrationScope(secondary, 43)
         config = loopback_config(observation_app(scopes), settings.mcp_port, standalone=True)
         uvicorn.Server(config).run()
     except (Exception, SystemExit):

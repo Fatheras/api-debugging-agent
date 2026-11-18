@@ -144,6 +144,14 @@ current checkpoint setup role's grants do not verify production runtime grants.
 The local CLI serves an in-memory snapshot for each configured scope. See
 [startup and discovery](pagination-scenario.md#read-only-mcp-observations).
 
+### Phase 2 local MCP diagnostics and evidence (2026-11-18)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| Official client diagnostics and scoped evidence | passed | `uv run --offline --frozen pytest -q --tb=short tests/integration/test_observation_mcp.py tests/integration/test_event_subscription.py tests/integration/test_pagination.py tests/integration/test_api_version.py`: **11 passed in 1.44s**. The real CLI served customer-list probes, two isolated baseline trials reproducing the saved subscription, and bounded, redacted evidence for startup and diagnostic references. The same invocation rejected unsupported operations, configuration overrides and cross-scope evidence reads, and passed the existing read-only MCP and Phase 1 regressions. |
+| Whitespace and type checks | passed | `git diff --check` exited 0. Pyright reported **0 errors, 0 warnings, 0 informations** for the changed Python modules. |
+| Redirect and timeout failure paths, MCP Inspector, and live provider probes | not_run | The real lab fixtures exercise successful HTTP operations and a returned HTTP 400. No billable inference was run. |
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in

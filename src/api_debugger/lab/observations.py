@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from api_debugger.lab.customer_api import CustomerAPI, RequestObservation
-from api_debugger.lab.customer_client import CustomerClient, EventSyncConfig, EventSyncResult
+from api_debugger.lab.customer_client import CustomerClient, EventSyncConfig, EventSyncResult, PaginationConfig
 from api_debugger.lab.event_scenario import EventScenario
 
 
@@ -52,8 +52,21 @@ def capture_sync(
     )
 
 
-def run_local_sync(integration_ref: str, seed: int) -> IntegrationObservation:
+def run_local_sync(
+    integration_ref: str, seed: int, config: EventSyncConfig | None = None,
+) -> tuple[IntegrationObservation, EventSyncResult]:
+    scenario = EventScenario(seed=seed)
+    saved_config = scenario.config if config is None else config
+    with scenario.api.serve() as base_url:
+        result = CustomerClient(base_url).sync_customer_events(saved_config)
+    return capture_sync(integration_ref, scenario.api, saved_config, result), result
+
+
+def run_local_probe(seed: int, config: PaginationConfig, cursor: str | None) -> RequestObservation:
     scenario = EventScenario(seed=seed)
     with scenario.api.serve() as base_url:
-        result = CustomerClient(base_url).sync_customer_events(scenario.config)
-    return capture_sync(integration_ref, scenario.api, scenario.config, result)
+        status = CustomerClient(base_url).probe_customer_page(config, cursor)
+    observation, = scenario.api.request_observations
+    if observation.status != status:
+        raise RuntimeError("probe observation mismatch")
+    return observation
