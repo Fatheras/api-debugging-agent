@@ -4,14 +4,32 @@ import json
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
+from typing import Literal, get_args
 from urllib.parse import parse_qs, urlsplit
 
 EVENT_CATALOG = {
     "customer.created": "A new customer; data contains the full customer record.",
     "customer.updated": "An existing customer changed; data contains the full customer record.",
 }
+ObservedRoute = Literal[
+    "/v1/customers", "/v2/customers", "/v1/event-types",
+    "/v1/subscriptions", "/v1/event-deliveries", "other",
+]
+OBSERVED_ROUTES = get_args(ObservedRoute)
+
+
+@dataclass(frozen=True)
+class RequestObservation:
+    observed_at: datetime
+    method: str
+    route: str
+    status: int
+    cursor_present: bool
+    record_count: int | None
+    continuation_present: bool | None
 
 
 @dataclass
@@ -23,6 +41,11 @@ class CustomerAPI:
     subscriptions: dict[str, str] = field(default_factory=dict, init=False)
     delivery_receipts: list[dict] = field(default_factory=list, init=False)
     request_targets: list[str] = field(default_factory=list, init=False)
+    request_observations: list[RequestObservation] = field(default_factory=list, init=False)
+
+    def clear_request_observations(self) -> None:
+        self.request_targets.clear()
+        self.request_observations.clear()
 
     @contextmanager
     def serve(self) -> Iterator[str]:
@@ -121,6 +144,16 @@ class CustomerAPI:
                 self.send_json(200, {"events": events, "receipts": receipts})
 
             def send_json(self, status: int, payload: dict) -> None:
+                request = urlsplit(self.path)
+                container = payload.get("data") if request.path == "/v2/customers" else payload
+                records = container.get("customers") if isinstance(container, dict) else None
+                api.request_observations.append(RequestObservation(
+                    observed_at=datetime.now(UTC), method=self.command,
+                    route=request.path if request.path in OBSERVED_ROUTES else "other",
+                    status=status, cursor_present="cursor" in parse_qs(request.query, keep_blank_values=True),
+                    record_count=len(records) if isinstance(records, list) else None,
+                    continuation_present=(payload["next_cursor"] is not None) if "next_cursor" in payload else None,
+                ))
                 body = json.dumps(payload).encode("utf-8")
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")

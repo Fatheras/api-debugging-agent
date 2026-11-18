@@ -84,6 +84,11 @@ creation event arrives, while the intended customer update is missed. Resetting
 and changing only the subscription delivers and consumes the update in isolated
 customer output. See the [event contract and local reproduction](docs/pagination-scenario.md#event-subscriptions-and-delivery).
 
+`serve-mcp` runs the deterministic event flow at startup and serves its
+read-only observations over loopback Streamable HTTP. Start the service and
+discover the four tools with the official Python client using the
+[local MCP example](docs/pagination-scenario.md#read-only-mcp-observations).
+
 The checkpoint integration probe uses the pinned local PostgreSQL 16 Compose
 service and the same Gemini stub/MCP setup:
 

@@ -65,8 +65,8 @@ malformed/unsafe manifests with networking forbidden.
 
 Later checks remain `not_run` with precise prerequisites in the CLI:
 
-- Phase 2 MCP: a configured persistent service and discovery contract; current
-  compatibility probes construct ephemeral servers.
+- Phase 2 MCP: preflight discovery remains deferred. The local read-only service
+  has a separate [start and discovery example](pagination-scenario.md#read-only-mcp-observations).
 - Phase 3 corpus manifest/index: the corpus schema and indexer. Local model
   manifest validation is implemented separately above.
 - Phase 5 runtime identity/grants: migrations, restricted app/lab roles, and

@@ -46,6 +46,28 @@ class LabSettings(CommonSettings):
     """The deterministic bootstrap does not consume Google settings."""
 
 
+class LocalMCPSettings(CommonSettings):
+    mcp_local_token: SecretStr
+    mcp_secondary_token: SecretStr | None = None
+    mcp_port: Annotated[int, Field(ge=1, le=65535)] = 8765
+
+    @field_validator("mcp_local_token", "mcp_secondary_token")
+    @classmethod
+    def local_bearer_token(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None:
+            import re
+
+            if not re.fullmatch(r"[A-Za-z0-9_-]{24,256}", value.get_secret_value()):
+                raise ValueError("invalid local MCP credential")
+        return value
+
+    @model_validator(mode="after")
+    def distinct_tokens(self) -> Self:
+        if self.mcp_local_token == self.mcp_secondary_token:
+            raise ValueError("duplicate local MCP credential")
+        return self
+
+
 class LocalDependencySettings(CommonSettings):
     """Explicit local checkpoint probe dependency; never an owner credential."""
 

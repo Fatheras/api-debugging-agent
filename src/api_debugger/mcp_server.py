@@ -1,0 +1,299 @@
+"""Scope-bound read-only tools over the pinned MCP Streamable HTTP transport."""
+
+import json
+from collections.abc import Mapping
+from datetime import UTC, datetime, timedelta
+from hmac import compare_digest, digest
+from secrets import token_bytes
+from typing import Annotated, Literal
+
+import uvicorn
+from mcp import types
+from mcp.server.lowlevel import Server
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from mcp.server.transport_security import TransportSecuritySettings
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from starlette.datastructures import Headers
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+from starlette.applications import Starlette
+from starlette.types import Message, Receive, Scope, Send
+
+from api_debugger.config import LocalMCPSettings
+from api_debugger.lab.customer_api import ObservedRoute, RequestObservation
+from api_debugger.lab.observations import IntegrationObservation, run_local_sync
+from api_debugger.lab.version_scenario import VERSION_FIXTURE_VERSION
+from api_debugger.mcp_transport import loopback_config
+from api_debugger.observation_payload import envelope, scrub_payload
+
+MAX_PAGE = 50
+Reference = Annotated[str, Field(strict=True, min_length=1, max_length=96)]
+
+
+class ToolArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+
+class ContextArguments(ToolArguments):
+    integration_ref: Reference
+
+
+class DetailsArguments(ToolArguments):
+    request_ref: Reference
+
+
+class DeliveryArguments(ToolArguments):
+    delivery_ref: Reference
+
+
+class QueryArguments(ToolArguments):
+    start: AwareDatetime = Field(description="Inclusive ISO 8601 start with timezone")
+    end: AwareDatetime = Field(description="Exclusive ISO 8601 end with timezone")
+    route: ObservedRoute | None = None
+    status_family: Literal["2xx", "3xx", "4xx", "5xx"] | None = None
+    limit: Annotated[int, Field(strict=True, ge=1, le=MAX_PAGE)] = 20
+    cursor: Annotated[str, Field(strict=True, max_length=96)] | None = None
+
+    @field_validator("start", "end", mode="before")
+    @classmethod
+    def parse_timestamp(cls, value: object) -> datetime:
+        if not isinstance(value, str) or len(value) > 40:
+            raise ValueError("ISO 8601 timestamp required")
+        return datetime.fromisoformat(value)
+
+    @model_validator(mode="after")
+    def bounded_range(self):
+        if not timedelta(0) < self.end - self.start <= timedelta(days=31):
+            raise ValueError("invalid time range")
+        return self
+
+
+TOOLS: dict[str, tuple[type[ToolArguments], str]] = {
+    "get_integration_context": (ContextArguments, "Read the saved integration configuration and evidence references."),
+    "query_requests": (QueryArguments, "Read one page of observed requests in a time range of up to 31 days."),
+    "get_request_details": (DetailsArguments, "Read bounded request and response metadata for one observed request."),
+    "inspect_event_delivery": (DeliveryArguments, "Read the observed subscription, delivery receipt and consumption."),
+}
+
+
+class ToolFailure(Exception):
+    """A fixed public tool error code."""
+
+
+def request_summary(ref: str, row: RequestObservation) -> dict[str, object]:
+    return {
+        "request_ref": ref, "observed_at": row.observed_at.isoformat(),
+        "method": row.method, "route": row.route, "http_status": row.status,
+    }
+
+
+def read_observation(
+    observation: IntegrationObservation, args: ToolArguments, cursor_key: bytes,
+) -> dict[str, object]:
+    if isinstance(args, ContextArguments):
+        if args.integration_ref != observation.integration_ref:
+            raise ToolFailure("NOT_FOUND")
+        config = observation.config
+        pagination = config.pagination
+        refs = [observation.request_ref(i) for i in range(min(MAX_PAGE, len(observation.requests)))]
+        refs.extend(observation.delivery_ref(i) for i in range(
+            min(MAX_PAGE - len(refs), len(observation.deliveries))
+        ))
+        return envelope({
+            "integration_ref": observation.integration_ref,
+            "contract_version": VERSION_FIXTURE_VERSION,
+            "configuration": {
+                "event_type": config.event_type,
+                "pagination": {
+                    "api_version": pagination.api_version,
+                    "records_path": pagination.records_path,
+                    "continuation_token_field": pagination.continuation_token_field,
+                    "cursor_parameter": pagination.cursor_parameter,
+                    "max_requests": pagination.max_requests,
+                    "timeout_seconds": pagination.timeout_seconds,
+                },
+            },
+            "allowed_operations": list(TOOLS),
+        }, evidence_refs=refs, truncated=len(observation.requests) + len(observation.deliveries) > len(refs))
+
+    if isinstance(args, QueryArguments):
+        return query_requests(observation, args, cursor_key)
+
+    if isinstance(args, DetailsArguments):
+        for index, request in enumerate(observation.requests):
+            if args.request_ref == observation.request_ref(index):
+                return envelope(request_summary(args.request_ref, request) | {
+                    "cursor_present": request.cursor_present,
+                    "observed_record_count": request.record_count,
+                    "continuation_present": request.continuation_present,
+                }, evidence_refs=[args.request_ref])
+
+    if isinstance(args, DeliveryArguments):
+        for index, delivery in enumerate(observation.deliveries):
+            if args.delivery_ref == observation.delivery_ref(index):
+                return envelope({
+                    "delivery_ref": args.delivery_ref,
+                    "subscription": {"id": delivery.subscription_id, "event_type": delivery.event_type},
+                    "receipt": {
+                        "id": delivery.receipt_id, "event_id": delivery.event_id,
+                        "status": "delivered" if delivery.delivered else "unknown",
+                    },
+                    "consumption": {"event_id": delivery.event_id, "consumed": delivery.consumed},
+                }, evidence_refs=[args.delivery_ref])
+
+    raise ToolFailure("NOT_FOUND")
+
+
+def query_requests(
+    observation: IntegrationObservation, args: QueryArguments, cursor_key: bytes,
+) -> dict[str, object]:
+    start, end = args.start.astimezone(UTC), args.end.astimezone(UTC)
+    query = json.dumps([
+        observation.integration_ref, start.isoformat(), end.isoformat(),
+        args.route, args.status_family, args.limit,
+    ])
+
+    def cursor_at(offset: int) -> str:
+        signature = digest(cursor_key, f"{query}:{offset}".encode(), "sha256").hex()
+        return f"{offset}.{signature}"
+
+    offset = 0
+    if args.cursor is not None:
+        offset_text, _, _ = args.cursor.partition(".")
+        if not offset_text.isascii() or not offset_text.isdecimal():
+            raise ToolFailure("INVALID_ARGUMENT")
+        offset = int(offset_text)
+        if not args.cursor.isascii() or not compare_digest(args.cursor, cursor_at(offset)):
+            raise ToolFailure("INVALID_ARGUMENT")
+
+    page = []
+    refs = []
+    matches = 0
+    has_more = False
+    for index, request in enumerate(observation.requests):
+        if (
+            not start <= request.observed_at < end
+            or (args.route is not None and args.route != request.route)
+            or (args.status_family is not None and args.status_family != f"{request.status // 100}xx")
+        ):
+            continue
+        matches += 1
+        if matches <= offset:
+            continue
+        if len(page) == args.limit:
+            has_more = True
+            break
+        ref = observation.request_ref(index)
+        page.append(request_summary(ref, request))
+        refs.append(ref)
+
+    next_cursor = cursor_at(offset + len(page)) if has_more else None
+    return envelope({"requests": page}, evidence_refs=refs, next_cursor=next_cursor, truncated=has_more)
+
+
+def observation_app(scopes: Mapping[str, IntegrationObservation]) -> Starlette:
+    server: Server = Server("local-lab-observations")
+    cursor_key = token_bytes(32)
+    credentials = tuple(scopes)
+    # Hash before comparing so an untrusted header has a fixed comparison length.
+    token_key = token_bytes(32)
+    authorized = [(digest(token_key, token.encode(), "sha256"), scope) for token, scope in scopes.items()]
+
+    @server.list_tools()
+    async def list_tools() -> list[types.Tool]:
+        return [
+            types.Tool(name=name, description=description, inputSchema=model.model_json_schema(),
+                       annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False))
+            for name, (model, description) in TOOLS.items()
+        ]
+
+    # SDK validation messages may echo rejected arguments. Validate against the
+    # same Pydantic model used for discovery and construct a fixed error result.
+    @server.call_tool(validate_input=False)
+    async def call_tool(name: str, arguments: dict) -> types.CallToolResult:
+        try:
+            request = server.request_context.request
+            if not isinstance(request, Request):
+                raise ToolFailure("NOT_AUTHORIZED")
+            observation = request.state.observation
+            if name not in TOOLS:
+                raise ToolFailure("UNSUPPORTED_OPERATION")
+            args = TOOLS[name][0].model_validate(arguments)
+            payload = scrub_payload(read_observation(observation, args, cursor_key), credentials)
+        except (ValidationError, OverflowError):
+            payload = envelope({"code": "INVALID_ARGUMENT"}, status="error")
+        except ToolFailure as exc:
+            payload = envelope({"code": exc.args[0]}, status="error")
+        except Exception:
+            payload = envelope({"code": "INTERNAL_ERROR"}, status="error")
+        return types.CallToolResult(
+            structuredContent=payload, isError=payload["status"] == "error",
+            content=[types.TextContent(type="text", text=json.dumps(payload))],
+        )
+
+    manager = StreamableHTTPSessionManager(
+        app=server, stateless=True, json_response=True, max_request_body_size=8192,
+        security_settings=TransportSecuritySettings(
+            allowed_hosts=["127.0.0.1", "127.0.0.1:*", "localhost", "localhost:*"],
+            allowed_origins=["http://127.0.0.1:*", "http://localhost:*"],
+        ),
+    )
+
+    async def endpoint(scope: Scope, receive: Receive, send: Send) -> None:
+        headers = Headers(scope=scope).getlist("authorization")
+        scheme, _, token = headers[0].partition(" ") if len(headers) == 1 else ("", "", "")
+        supplied = digest(token_key, token.encode(), "sha256")
+        observation = None
+        if scheme.lower() == "bearer":
+            for fingerprint, candidate in authorized:
+                if compare_digest(supplied, fingerprint):
+                    observation = candidate
+        if observation is None:
+            await JSONResponse({"code": "NOT_AUTHORIZED"}, status_code=401,
+                               headers={"WWW-Authenticate": "Bearer"})(scope, receive, send)
+            return
+        scope.setdefault("state", {})["observation"] = observation
+
+        rejected = False
+
+        async def send_safe(message: Message) -> None:
+            nonlocal rejected
+            if message["type"] == "http.response.start" and message["status"] == 400:
+                # The SDK may include raw protocol version or validation inputs.
+                rejected = True
+                error = types.JSONRPCError(
+                    jsonrpc="2.0", id="server-error",
+                    error=types.ErrorData(code=types.INVALID_REQUEST, message="INVALID_REQUEST"),
+                )
+                await JSONResponse(error.model_dump(mode="json"), status_code=400)(scope, receive, send)
+            if not rejected:
+                await send(message)
+
+        await manager.handle_request(scope, receive, send_safe)
+
+    class MCPEndpoint:
+        async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+            await endpoint(scope, receive, send)
+
+    app = Starlette(routes=[Route("/mcp", MCPEndpoint())], lifespan=lambda _: manager.run())
+    app.router.redirect_slashes = False
+    return app
+
+
+def serve_local_mcp() -> int:
+    try:
+        settings = LocalMCPSettings.from_environment()
+    except (ValueError, TypeError):
+        print("mcp_invalid_configuration")
+        return 1
+    try:
+        scopes = {settings.mcp_local_token.get_secret_value(): run_local_sync("lab-demo", 42)}
+        if settings.mcp_secondary_token is not None:
+            scopes[settings.mcp_secondary_token.get_secret_value()] = run_local_sync("lab-secondary", 43)
+        config = loopback_config(observation_app(scopes), settings.mcp_port, standalone=True)
+        uvicorn.Server(config).run()
+    except (Exception, SystemExit):
+        print("mcp_start_failed")
+        return 1
+    return 0

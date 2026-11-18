@@ -216,3 +216,57 @@ request observations on the same API instance. Keep seed/fixture version fixed,
 copy evidence before reset, and do not expose this trusted Python operation as
 an agent tool. Unsupported fixture versions are rejected. No gold expected
 results, intent labels or grading metadata are added to runtime responses.
+
+## Read-only MCP observations
+
+From Bash, start the service using the frozen environment and discover its tools
+with the official Python client. The bearer token stays in the environment.
+
+```bash
+export MCP_LOCAL_TOKEN="$(uv run --offline --frozen python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+uv run --offline --frozen python -m api_debugger.cli serve-mcp &
+mcp_pid=$!
+for attempt in {1..50}; do
+    curl -s --max-time 1 "http://127.0.0.1:${MCP_PORT:-8765}/mcp" >/dev/null && break
+    sleep 0.1
+done
+uv run --offline --frozen python - <<'PY'
+import asyncio
+import os
+
+import httpx
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+
+async def discover():
+    url = f"http://127.0.0.1:{os.getenv('MCP_PORT', '8765')}/mcp"
+    headers = {"Authorization": "Bearer " + os.environ["MCP_LOCAL_TOKEN"]}
+    async with httpx.AsyncClient(headers=headers, trust_env=False) as http:
+        async with streamable_http_client(url, http_client=http) as (read, write, _):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                print([tool.name for tool in (await session.list_tools()).tools])
+                result = await session.call_tool("get_integration_context", {"integration_ref": "lab-demo"})
+                print(result.structuredContent)
+
+asyncio.run(discover())
+PY
+kill "$mcp_pid"
+```
+
+`MCP_PORT` defaults to 8765 on IPv4 loopback. The required
+`MCP_LOCAL_TOKEN` grants access to `lab-demo` (seed 42). A distinct optional
+`MCP_SECONDARY_TOKEN` starts a second run and grants access to `lab-secondary`
+(seed 43). Tokens use 24 to 256 letters, digits, underscores or hyphens.
+Each restart captures fresh observations from real lab HTTP and client event
+consumption. Integration context lists the available request and delivery
+references.
+
+`query_requests` accepts an inclusive `start` and exclusive `end` as
+timezone-aware ISO 8601 timestamps, with a maximum range of 31 days. Optional
+filters select a route category and an HTTP status family (`2xx`–`5xx`).
+The default page size is 20 and the maximum is 50. Pass `next_cursor` back
+with the same filters, range and limit to continue within that scope and
+server process. An empty page returns `status: ok` with an empty
+`data.requests` array. Unknown and out-of-scope evidence references both
+return the tool error `NOT_FOUND`.

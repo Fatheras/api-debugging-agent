@@ -47,4 +47,4 @@ class VersionScenario:
             api_version="v2", records_path="customers",
             continuation_token_field="next_cursor",
         )
-        self.api.request_targets.clear()
+        self.api.clear_request_observations()

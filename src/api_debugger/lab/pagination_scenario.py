@@ -47,4 +47,4 @@ class PaginationScenario:
             "batch/3 ?&": {"customers": customers[4:], "next_cursor": None},
         }
         self.config = PaginationConfig(continuation_token_field="continuation_token")
-        self.api.request_targets.clear()
+        self.api.clear_request_observations()

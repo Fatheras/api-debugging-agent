@@ -131,6 +131,19 @@ restricted runtime roles/object grants and SQLAlchemy persistence types; Phase 8
 needs GCS/workload identity and explicit cloud connectivity configuration. The
 current checkpoint setup role's grants do not verify production runtime grants.
 
+### Phase 2 local read-only MCP slice (2026-11-18)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| Official MCP client against the CLI over Streamable HTTP | passed | `uv run --offline --frozen pytest -q --tb=short tests/integration/test_observation_mcp.py`: **1 passed in 0.75s** after correcting CLI startup. The test starts real lab runs for seeds 42 and 43, discovers and calls all four tools, and verifies bounded pagination, empty results, strict inputs, denied cross-scope references and cursors, and absence of credential and input canaries from replies and CLI output. |
+| Affected Phase 1 and stubbed Phase 0 regressions | passed | **23 passed** on loopback across the event, pagination, API-version, model/MCP, schema bridge and probe-redaction integration modules. |
+| Offline regressions | passed | **137 passed** from `tests/test_*.py` in the initial targeted invocation. The sandbox denied loopback sockets in that invocation, so only the affected integration tests were rerun with loopback access. |
+| Whitespace and type checks | passed | `git diff --check` exited 0. Pyright reported **0 errors, 0 warnings, 0 informations** for the new MCP modules. |
+| MCP Inspector, dependency-preflight discovery and live provider probes | not_run | The official Python client verified local discovery independently. No billable inference was run. |
+
+The local CLI serves an in-memory snapshot for each configured scope. See
+[startup and discovery](pagination-scenario.md#read-only-mcp-observations).
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in
@@ -196,7 +209,7 @@ These checks remain `not_run` and are not blockers for deterministic Phase 1:
   overlapping claims, broader crash recovery and production grants. The tested
   transport-timeout cancellation and controlled successful restart cover a
   narrower boundary.
-- **Phases 2 / 3 / 5 / 8:** Persistent MCP discovery, corpus manifest/indexing,
+- **Phases 2 / 3 / 5 / 8:** MCP discovery through dependency preflight, corpus manifest/indexing,
   restricted runtime role/object grants, and cloud artifact/identity checks need
   their component implementations as detailed above. Applicable Phase 1 local
   database/artifact/manifest CLI checks passed; they do not verify these later

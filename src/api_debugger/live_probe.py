@@ -24,6 +24,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from api_debugger.config import LiveProbeSettings
 from api_debugger.lab.customer_api import CustomerAPI
+from api_debugger.mcp_transport import loopback_config
+from api_debugger.observation_payload import envelope
 
 
 class ProbeFailure(Exception):
@@ -152,13 +154,12 @@ async def diagnostic_server(lab_url: str, limits: ProbeLimits, *, schema_probe: 
             )
             response.raise_for_status()
             page = response.json()
-        return {"status": "ok", "data": {
+        return envelope({
             "http_status": response.status_code,
             "observed_record_count": len(page["customers"]),
             "first_customer_id": page["customers"][0]["id"],
             "continuation_present": include_continuation and page.get("next_cursor") is not None,
-        }, "evidence_refs": ["phase0-first-page"], "truncated": False,
-            "next_cursor": None, "warnings": []}
+        }, evidence_refs=["phase0-first-page"])
 
     annotations = ToolAnnotations(readOnlyHint=True, destructiveHint=False)
     if schema_probe:
@@ -186,10 +187,7 @@ async def diagnostic_server(lab_url: str, limits: ProbeLimits, *, schema_probe: 
         sock.bind(("127.0.0.1", 0))
         sock.listen()
         port = sock.getsockname()[1]
-        server = uvicorn.Server(uvicorn.Config(
-            mcp.streamable_http_app(), log_level="critical", access_log=False,
-            timeout_graceful_shutdown=1,
-        ))
+        server = uvicorn.Server(loopback_config(mcp.streamable_http_app()))
         task = asyncio.create_task(server.serve(sockets=[sock]))
         try:
             while not server.started:

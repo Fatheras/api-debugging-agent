@@ -39,4 +39,4 @@ class EventScenario:
         self.config = EventSyncConfig(event_type="customer.created")
         self.api.subscriptions.clear()
         self.api.delivery_receipts.clear()
-        self.api.request_targets.clear()
+        self.api.clear_request_observations()
