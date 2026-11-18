@@ -1,0 +1,14 @@
+{
+  "include": [
+    "src/api_debugger/config.py",
+    "src/api_debugger/local_checks.py",
+    "src/api_debugger/preflight.py",
+    "src/api_debugger/cli.py",
+    "src/api_debugger/lab",
+    "src/api_debugger/schema_bridge.py"
+  ],
+  "pythonVersion": "3.13",
+  "venvPath": ".",
+  "venv": ".venv",
+  "typeCheckingMode": "basic"
+}

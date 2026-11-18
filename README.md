@@ -23,7 +23,12 @@ does not prove authentication, model access, or strict-msgpack serializer behavi
 The JSON report marks those probes `not_run`. Plain preflight does not import
 the provider adapter or read credentials. Explicit `--live-probe` enables the
 bounded Gemini/MCP experiment; see [manual settings and command](docs/live-probe.md).
-Dependency checks remain future work.
+Explicit `--check-dependencies` now checks the configured local checkpoint
+database connection, identity and probe grants without inference. Configured
+local artifact directories and embedding manifests are checked offline; the
+dependency flag also exercises artifact directory read/write access. See
+[local preflight checks](docs/local-preflight.md) for settings, scope and deferred
+component prerequisites.
 Only lab/deterministic and worker/live are currently supported.
 
 `config.py` owns reusable Pydantic settings validation for startup and preflight.
@@ -45,11 +50,9 @@ Costs use `Decimal` in USD. Example ceilings are explicit local examples, not
 production defaults or a provider-account billing cap.
 
 Exposure currently permits only `private`; artifact backend permits `local` or
-`gcs` (the latter requires a nonempty bucket). Artifact availability is not yet
-probed. Future database, MCP, embedding, and operator settings are documented as
-comments in `.env.example` and are not consumed by this bootstrap. Add their
-component-specific contracts when implementing those consumers; owner settings
-must remain in a separate operator environment.
+`gcs` (the latter requires a nonempty bucket). GCS checks remain deferred.
+The current local preflight settings and future component settings are documented
+in `.env.example`. Owner settings must remain in a separate operator environment.
 
 Contributor instructions: read [AGENTS.md](AGENTS.md) and the relevant public
 documentation, keep `uv.lock` with dependency changes, run focused offline

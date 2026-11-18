@@ -5,6 +5,8 @@ from dataclasses import dataclass
 import pytest
 
 from api_debugger.lab.customer_client import CustomerClient
+from api_debugger.lab.customer_api import CustomerAPI
+from api_debugger.lab.customer_client import PaginationConfig
 from api_debugger.lab.pagination_scenario import PaginationScenario
 
 pytestmark = pytest.mark.integration
@@ -76,3 +78,27 @@ def test_wrong_then_correct_continuation_field(pagination_fixture):
         repeated_correct = client.import_customers(repaired)
         assert repeated_correct == correct_import
         assert tuple(api.request_targets) == original_evidence
+
+
+@pytest.mark.parametrize("version,records_path", [("v1", "customers"), ("v2", "data.customers")])
+@pytest.mark.parametrize("continue_after_empty", [False, True])
+def test_empty_customer_page(version, records_path, continue_after_empty):
+    # Expected values stay independent of the executable HTTP fixture.
+    expected = [{"id": "later-1", "name": "Later customer", "status": "active"}]
+    api = CustomerAPI({
+        None: {"customers": [], "next_cursor": "later/page +" if continue_after_empty else None},
+        "later/page +": {
+            "customers": [{"id": "later-1", "name": "Later customer", "status": "active"}],
+            "next_cursor": None,
+        },
+    })
+    config = PaginationConfig(
+        api_version=version, records_path=records_path, continuation_token_field="next_cursor",
+    )
+    with api.serve() as base_url:
+        result = CustomerClient(base_url).import_customers(config)
+    assert result == (expected if continue_after_empty else [])
+    assert len(api.request_targets) == (2 if continue_after_empty else 1)
+    assert api.request_targets == [f"/{version}/customers"] + (
+        [f"/{version}/customers?cursor=later%2Fpage+%2B"] if continue_after_empty else []
+    )

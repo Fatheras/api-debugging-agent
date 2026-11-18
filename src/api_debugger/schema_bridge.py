@@ -3,16 +3,18 @@
 from copy import deepcopy
 import hashlib
 import json
+from typing import Any, Protocol
 
 from google.genai import types
 import jsonschema
+from mcp import ClientSession, Tool
 
 
 class UnsupportedSchema(ValueError):
     pass
 
 
-def function_declaration(tool):
+def function_declaration(tool: Tool) -> types.FunctionDeclaration:
     """Inline acyclic local definitions; retain every supported constraint.
 
     This intentionally excludes composition, arrays, nullable unions, external
@@ -27,7 +29,7 @@ def function_declaration(tool):
     allowed = {"type", "properties", "required", "additionalProperties", "enum",
                "title", "description", "default", "$ref", "$defs"}
 
-    def expand(schema, active=()):
+    def expand(schema: Any, active: tuple[str, ...] = ()) -> dict[str, Any]:
         if not isinstance(schema, dict) or set(schema) - allowed:
             raise UnsupportedSchema("UNSUPPORTED_SCHEMA")
         if "$defs" in schema and schema is not original:
@@ -60,16 +62,22 @@ def function_declaration(tool):
                                      parameters_json_schema=schema)
 
 
-def schema_fingerprint(tool):
+def schema_fingerprint(tool: Tool) -> str:
     return hashlib.sha256(json.dumps(
         {"name": tool.name, "schema": tool.inputSchema}, sort_keys=True,
         separators=(",", ":"),
     ).encode()).hexdigest()
 
 
-async def validate_and_dispatch(session, tool, call, limits):
+class ToolBudget(Protocol):
+    def reserve_tool(self) -> None: ...
+
+
+async def validate_and_dispatch(
+    session: ClientSession, tool: Tool, call: types.FunctionCall, limits: ToolBudget,
+) -> dict[str, Any]:
     """Validate against original discovery data before any tools/call send."""
-    if call.name != tool.name:
+    if call.name is None or call.name != tool.name:
         return {"status": "failed", "error": {"type": "UNKNOWN_TOOL"}}
     try:
         jsonschema.Draft202012Validator(tool.inputSchema).validate(call.args)

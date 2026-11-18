@@ -17,7 +17,8 @@ def test_probe_failure_sinks(source, monkeypatch, capsys, caplog):
     caplog.set_level(logging.INFO)
     settings = probe_settings()
     for key, value in settings.model_dump().items():
-        monkeypatch.setenv(key.upper(), str(value))
+        if value is not None:
+            monkeypatch.setenv(key.upper(), str(value))
     sends = []
 
     def transport(request):

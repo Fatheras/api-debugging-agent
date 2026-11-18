@@ -75,7 +75,11 @@ No expected totals, grading labels, or expected-value sets are returned. The
 original pagination fixture retains its ID-only records and existing version.
 
 Both versions accept only the optional single `cursor` query parameter. Pass
-`next_cursor` unchanged, URL encoded; `null` ends pagination. Pagination settings
+`next_cursor` unchanged, URL encoded; `null` ends pagination. An empty `customers`
+array is valid, including with a non-null continuation: the client follows that
+cursor even though the page contains no records. A final empty result takes one
+request; the tested empty page followed by records takes two requests in either
+API version. Pagination settings
 stay `continuation_token_field="next_cursor"`, `cursor_parameter="cursor"`,
 and a three-request ceiling for the version scenario. Unknown cursors return
 400 / `unknown_cursor`; unknown or repeated query parameters return 400 /

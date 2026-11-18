@@ -1,7 +1,8 @@
 """Shared startup/preflight settings. No implicit dotenv or network access."""
 
 from decimal import Decimal
-from typing import Annotated, Literal
+from pathlib import Path
+from typing import Annotated, Literal, Self
 
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -22,9 +23,17 @@ class CommonSettings(BaseSettings):
     app_exposure_mode: Literal["private"] = "private"
     artifact_backend: Literal["local", "gcs"] = "local"
     artifact_bucket: Identifier | None = None
+    artifact_directory: Path | None = None
+    embedding_artifact_manifest: Path | None = None
+    embedding_model_path: Path | None = None
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     log_format: Literal["json", "text"] = "json"
     otel_service_name: Identifier = "api-debugger"
+
+    @classmethod
+    def from_environment(cls) -> Self:
+        """Load required values from environment rather than constructor args."""
+        return cls()
 
     @model_validator(mode="after")
     def check_artifact_backend(self) -> "CommonSettings":
@@ -35,6 +44,13 @@ class CommonSettings(BaseSettings):
 
 class LabSettings(CommonSettings):
     """The deterministic bootstrap does not consume Google settings."""
+
+
+class LocalDependencySettings(CommonSettings):
+    """Explicit local checkpoint probe dependency; never an owner credential."""
+
+    checkpoint_database_url: SecretStr | None = None
+    checkpoint_database_role: Identifier | None = None
 
 
 class LiveWorkerSettings(CommonSettings):
@@ -69,9 +85,9 @@ def load_settings(
 ) -> CommonSettings:
     """Instantiate the same classes future component startup will use."""
     if component == "lab" and mode == "deterministic":
-        return LabSettings()
+        return LabSettings.from_environment()
     if component == "worker" and mode == "live":
-        return LiveWorkerSettings()
+        return LiveWorkerSettings.from_environment()
     raise ValueError("unsupported component/mode")
 
 
@@ -98,7 +114,7 @@ class CheckpointRestartSettings(LiveProbeSettings):
 
     @field_validator("checkpoint_database_url")
     @classmethod
-    def local_postgres(cls, value):
+    def local_postgres(cls, value: SecretStr) -> SecretStr:
         from urllib.parse import urlsplit
         url = urlsplit(value.get_secret_value())
         if url.scheme not in ("postgres", "postgresql") or url.hostname not in ("127.0.0.1", "localhost", "::1"):

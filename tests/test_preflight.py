@@ -262,3 +262,88 @@ def test_checkpoint_failure_diagnostics_are_sanitized(monkeypatch, capsys, failu
                           "stage": "second_model_request", "code": "provider_http_403"}
     else:
         assert detail == {"field": "$", "type": "probe_failed"}
+
+
+def lab_checks(capsys, *flags):
+    code = main(["preflight", "--component", "lab", "--mode", "deterministic", *flags])
+    output = capsys.readouterr()
+    assert output.err == ""
+    return code, {check["check"]: check for check in json.loads(output.out)["checks"]}, output.out
+
+
+def test_default_does_not_read_database_or_import_driver(monkeypatch, capsys):
+    monkeypatch.setenv("CHECKPOINT_DATABASE_URL", "CANARY_invalid_DSN")
+    monkeypatch.setitem(sys.modules, "psycopg", None)
+    code, checks, output = lab_checks(capsys)
+    assert code == 0
+    assert checks["database"]["status"] == "not_run"
+    assert "CANARY" not in output
+    assert checks["runtime_database_grants"]["prerequisite"].startswith("Phase 5")
+    assert checks["mcp"]["prerequisite"].startswith("Phase 2")
+
+
+def test_dependency_flag_without_database_has_explicit_prerequisite(monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "psycopg", None)
+    code, checks, _ = lab_checks(capsys, "--check-dependencies")
+    assert code == 0
+    assert checks["database"]["status"] == "not_run"
+    assert "CHECKPOINT_DATABASE_URL" in checks["database"]["prerequisite"]
+
+
+@pytest.mark.parametrize("failure", [None, "missing_directory", "bad_manifest", "bad_hash", "missing_file", "unsafe_filename"])
+def test_local_artifacts_and_manifest_via_cli(tmp_path, monkeypatch, capsys, failure):
+    import hashlib
+
+    root = tmp_path / "CANARY_PRIVATE"
+    root.mkdir()
+    model = root / "model.onnx"
+    model.write_bytes(b"deterministic fixture, not an actual ONNX model")
+    manifest = root / "manifest.json"
+    manifest.write_text(json.dumps({
+        "model": "fixture-model", "repository": "fixture/repo", "revision": "a" * 40,
+        "files": {"../secret" if failure == "unsafe_filename" else "model.onnx": hashlib.sha256(model.read_bytes()).hexdigest()},
+    }))
+    if failure == "bad_manifest":
+        manifest.write_text('{"secret": "CANARY"}')
+    if failure == "bad_hash":
+        model.write_bytes(b"changed")
+    if failure == "missing_file":
+        model.unlink()
+    monkeypatch.setenv("ARTIFACT_DIRECTORY", str(root / "missing" if failure == "missing_directory" else root))
+    monkeypatch.setenv("EMBEDDING_ARTIFACT_MANIFEST", str(manifest))
+    monkeypatch.setenv("EMBEDDING_MODEL_PATH", str(root))
+    for flags in ((), ("--check-dependencies",)):
+        code, checks, output = lab_checks(capsys, *flags)
+        assert code == (0 if failure is None else 1)
+        assert "CANARY" not in output
+        if failure is None:
+            assert checks["artifact_presence"]["status"] == "passed"
+            assert checks["embedding_manifest"]["status"] == "passed"
+            assert checks["embedding_artifacts"]["status"] == "passed"
+            assert checks["artifact_presence"]["scope"] == ("read_write" if flags else "directory_presence")
+        assert sorted(path.name for path in root.iterdir()) == (
+            ["manifest.json"] if failure == "missing_file" else ["manifest.json", "model.onnx"]
+        )  # No write-probe artifacts remain.
+
+
+def test_database_error_is_sanitized_and_failed(monkeypatch, capsys):
+    import psycopg
+
+    monkeypatch.setenv("CHECKPOINT_DATABASE_URL", "postgresql://user:CANARY@127.0.0.1/db")
+    def fail(*args, **kwargs):
+        raise RuntimeError("CANARY DSN server error")
+    monkeypatch.setattr(psycopg, "connect", fail)
+    code, checks, output = lab_checks(capsys, "--check-dependencies")
+    assert code == 1
+    assert "CANARY" not in output
+    assert checks["database"]["status"] == "failed"
+    assert checks["database_identity"]["status"] == "not_run"
+
+
+def test_missing_local_artifact_cache_is_not_a_manifest_pass(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("EMBEDDING_ARTIFACT_MANIFEST", str(tmp_path / "missing-CANARY.json"))
+    code, checks, output = lab_checks(capsys)
+    assert code == 1
+    assert checks["embedding_manifest"]["status"] == "failed"
+    assert checks["embedding_artifacts"]["status"] == "not_run"
+    assert "CANARY" not in output

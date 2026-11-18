@@ -102,6 +102,35 @@ Later-phase persistence, indexing and deployment checks retain their assignments
 under Deferred checks. Event delivery currently uses in-memory polling; durable
 recovery/acknowledgement is outside this slice.
 
+### Phase 1 remaining local checks (2026-11-17)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| Empty result and continued empty page over real HTTP | passed | Four new cases cover v1/v2. A final empty array imports `[]` in exactly 1 request. An empty page with a valid encoded continuation imports the expected later record and values in exactly 2 requests. Existing client behavior needed no repair. |
+| Representative Pydantic/MCP/Google SDK types | passed | `uv run --offline --frozen pyright --project pyrightconfig.json`: **0 errors, 0 warnings, 0 informations**, exit 0, Pyright **1.1.414**. Scope: config, local checks, CLI/preflight, lab and schema bridge. SDK boundaries now type the discovered MCP tool/session, Google function declaration/call and tool-budget protocol. An initial run found 3 environment-loaded settings constructor diagnostics; the typed shared environment factory resolves them without weakening runtime validation or suppressing diagnostics. |
+| Offline and opt-in local preflight CLI | passed | One quiet invocation below verifies offline networking is forbidden, default preflight does not load DB credentials/driver, and manifest/hash/directory checks produce sanitized failures. Real PostgreSQL verifies the configured login identity, rejects an expected-role mismatch, and rejects a login lacking probe grants. |
+| Current local resources through CLI | passed | `ARTIFACT_DIRECTORY=.cache/preflight-artifacts EMBEDDING_ARTIFACT_MANIFEST=knowledge/embedding-manifest.json CHECKPOINT_DATABASE_URL=<local Compose probe URL> uv run --offline --frozen python -m api_debugger.cli preflight --component lab --mode deterministic --check-dependencies`: exit 0. Database connectivity, configured checkpoint identity, probe CONNECT/CREATE/CREATEDB grants, directory read/write and actual pinned manifest structure all `passed`. The CLI performs no DB mutations or inference. |
+| Cached embedding files in this checkout | not_run | No cache is present/configured. Exact prerequisite: explicitly provision the manifest-pinned files and set `EMBEDDING_MODEL_PATH`. CLI hash verification is covered with matching/missing/corrupt offline fixtures. The deterministic Phase 1 lab does not load embeddings; staging model weights is needed for later retrieval, not this local lab gate. |
+| Affected tests and regressions | passed | One invocation: `uv run --offline --frozen pytest -q tests/integration/test_pagination.py tests/integration/test_api_version.py tests/integration/test_event_subscription.py tests/integration/test_preflight_dependencies.py tests/integration/test_model_mcp_probe.py tests/integration/test_schema_bridge_probe.py tests/test_*.py` — **158 passed in 4.00s**, exit 0 (21 integration, 137 offline). Includes all three fault families and stubbed MCP regressions; no billable inference. |
+| Whitespace check | passed | `git diff --check`, exit 0. |
+| Live provider probes during this follow-up | not_run | Not requested. Historical Phase 0 results remain unchanged. |
+
+**Phase 1 is ready to close for the current local deterministic lab scope.**
+All three initial defects fail their independent invariants under the wrong
+configuration and pass with the known correct configuration; seeded resets,
+healthy-version regression, empty cases, representative types and applicable
+local preflight checks are verified. No remaining local Phase 1 blocker is known.
+This supersedes the outstanding local items in earlier follow-ups, without
+claiming the later application/persistence/cloud checks passed.
+
+Exact prerequisites for remaining `not_run` component checks are implemented in
+the CLI and documented in [local preflight](local-preflight.md): Phase 2 needs
+a persistent configured MCP service/discovery contract; Phase 3 needs the corpus
+manifest/indexer (and a staged model cache for retrieval); Phase 5 needs migrations,
+restricted runtime roles/object grants and SQLAlchemy persistence types; Phase 8
+needs GCS/workload identity and explicit cloud connectivity configuration. The
+current checkpoint setup role's grants do not verify production runtime grants.
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in
@@ -154,8 +183,8 @@ without `--live-probe`.
 
 These checks remain `not_run` and are not blockers for deterministic Phase 1:
 
-- **Phase 1 / Phase 5:** Representative Pyright checks for implemented
-  Pydantic/SDK interfaces, then SQLAlchemy persistence types.
+- **Phase 5:** SQLAlchemy persistence type checks require its implementation.
+  The Phase 1 representative Pydantic/SDK check passed in the follow-up above.
 - **Phase 2:** Ordered multiple tool calls and real-provider acceptance of
   nested schemas. Current model probes accept one call at a time.
 - **Phase 4:** Provider token-usage reporting, full agent-driven diagnosis and
@@ -167,7 +196,10 @@ These checks remain `not_run` and are not blockers for deterministic Phase 1:
   overlapping claims, broader crash recovery and production grants. The tested
   transport-timeout cancellation and controlled successful restart cover a
   narrower boundary.
-- **Phases 1 / 3 / 8:** General dependency/identity/grant preflight and
-  artifact/manifest CLI checks for local startup, indexing and deployment.
+- **Phases 2 / 3 / 5 / 8:** Persistent MCP discovery, corpus manifest/indexing,
+  restricted runtime role/object grants, and cloud artifact/identity checks need
+  their component implementations as detailed above. Applicable Phase 1 local
+  database/artifact/manifest CLI checks passed; they do not verify these later
+  components.
 - **Phase 8:** Other CPU targets, deployment container build/size/cold start/RSS,
   uncached embedding bootstrap timing, and cloud identity/connectivity checks.
