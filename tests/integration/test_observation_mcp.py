@@ -9,7 +9,7 @@ import socket
 import subprocess
 import sys
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime, timedelta
 from email.message import Message
 from io import BytesIO
@@ -43,6 +43,12 @@ ENVELOPE = {"status", "data", "evidence_refs", "truncated", "next_cursor", "warn
 
 @pytest.fixture
 def observation_url(request):
+    with observation_server(fault=getattr(request, "param", None)) as url:
+        yield url
+
+
+@contextmanager
+def observation_server(*, settings=None, fault=None):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
@@ -51,8 +57,12 @@ def observation_url(request):
         "MCP_SECONDARY_TOKEN": SECONDARY,
         "MCP_PORT": str(port),
     }
+    for field in ("CORPUS_READ_DATABASE_URL", "CORPUS_SNAPSHOT_ID", "MCP_PRIMARY_CORPUS_SCOPES",
+                  "MCP_SECONDARY_CORPUS_SCOPES"):
+        env.pop(field, None)
+    env.update(settings or {})
     command = [sys.executable, "-m", "api_debugger.cli", "serve-mcp"]
-    if getattr(request, "param", None) == "probe_timeout":
+    if fault == "probe_timeout":
         # Intercept only the single diagnostic GET. Startup and MCP use real HTTP.
         command = [sys.executable, "-c", """
 from api_debugger.cli import main

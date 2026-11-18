@@ -3,20 +3,19 @@
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass
-from importlib.metadata import version
 from pathlib import Path
 
 import psycopg
 from pgvector.psycopg import register_vector
-from psycopg.conninfo import conninfo_to_dict
 
-from api_debugger.cached_embedding import DEFAULT_MODEL_PATH, cached_artifact, load_cpu_model, valid_vector
+from api_debugger.cached_embedding import DEFAULT_MODEL_PATH, load_cpu_model, valid_vector
 from api_debugger.config import CorpusIndexSettings
+from api_debugger.corpus_database import corpus_connection
+from api_debugger.corpus_embedding import corpus_embedding
 from api_debugger.corpus_sources import CorpusError, Document, Section, digest, load_corpus
 
 TARGET_TOKENS = 300
 OVERLAP_TOKENS = 32
-PREPROCESSING = "fastembed-passage-embed:no-added-prefix:cpu:float32:v1"
 
 
 @dataclass(frozen=True)
@@ -121,63 +120,29 @@ def insert_snapshot(
 
 def index_corpus(manifest_path: Path, settings: CorpusIndexSettings) -> dict[str, object]:
     documents = load_corpus(manifest_path)
-    try:
-        root, manifest = cached_artifact(settings.embedding_model_path or DEFAULT_MODEL_PATH)
-    except (OSError, ValueError, RuntimeError):
-        raise CorpusError("embedding_cache_unavailable") from None
-
-    from fastembed.common.preprocessor_utils import load_tokenizer
-
-    try:
-        tokenizer, _ = load_tokenizer(root)
-        truncation = tokenizer.truncation
-        if truncation is None:
-            raise ValueError("tokenizer has no configured model limit")
-        model_limit = truncation["max_length"]
-        tokenizer.no_truncation()
-        tokenizer.no_padding()
-    except (ValueError, RuntimeError, KeyError, TypeError, OSError):
-        raise CorpusError("embedding_tokenizer_unavailable") from None
-
-    chunks = build_chunks(documents, tokenizer, model_limit)
-    embedding_fingerprint = digest({
-        "artifact": manifest.model_dump(),
-        "preprocessing": PREPROCESSING,
-        "token_limit": model_limit,
-        "versions": {name: version(name) for name in ("fastembed", "tokenizers", "onnxruntime")},
-    })
+    embedding = corpus_embedding(settings.embedding_model_path or DEFAULT_MODEL_PATH)
+    chunks = build_chunks(documents, embedding.tokenizer, embedding.token_limit)
+    embedding_fingerprint = embedding.fingerprint
     snapshot_id = digest({
         "embedding_fingerprint": embedding_fingerprint, "documents": [doc.id for doc in documents],
         "chunks": [chunk.id for chunk in chunks],
     })
 
-    dsn = settings.corpus_database_url.get_secret_value()
-    try:
-        options = conninfo_to_dict(dsn)
-    except psycopg.Error:
-        raise CorpusError("invalid_corpus_database_url") from None
-    host = options.get("host")
-    if (host not in ("127.0.0.1", "localhost", "::1") or "hostaddr" in options or "service" in options
-            or not options.get("user") or not options.get("dbname")):
-        raise CorpusError("invalid_corpus_database_url")
-
-    with psycopg.connect(
-        dsn, hostaddr="::1" if host == "::1" else "127.0.0.1", autocommit=True, connect_timeout=3,
-    ) as conn:
-        conn.execute("SET search_path TO pg_catalog, app, public")
+    with corpus_connection(settings.corpus_database_url) as conn:
         exists = conn.execute(
             "SELECT 1 FROM app.corpus_snapshots WHERE snapshot_id = %s", (snapshot_id,),
         ).fetchone()
         vectors = None
         if exists is None:
             try:
-                model = load_cpu_model(root, manifest)
+                model = load_cpu_model(embedding.root, embedding.manifest)
                 vectors = list(model.passage_embed((chunk.content for chunk in chunks), batch_size=32))
                 if len(vectors) != len(chunks) or not all(valid_vector(vector) for vector in vectors):
                     raise ValueError("invalid embedding")
             except Exception:
                 raise CorpusError("embedding_generation_failed") from None
-        reused = insert_snapshot(conn, snapshot_id, embedding_fingerprint, model_limit, documents, chunks, vectors)
+        reused = insert_snapshot(conn, snapshot_id, embedding_fingerprint, embedding.token_limit,
+                                 documents, chunks, vectors)
 
     return {
         "status": "passed", "snapshot_id": snapshot_id, "embedding_fingerprint": embedding_fingerprint,

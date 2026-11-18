@@ -152,3 +152,21 @@ reports the active snapshot ID, embedding fingerprint, and document and chunk
 counts. Repeating the command with identical inputs reuses the snapshot.
 Content and vectors from earlier snapshots remain addressable by snapshot ID.
 The [corpus manifest](knowledge/manifest.yaml) lists the approved public sources.
+
+### Search and evaluate the corpus
+
+After indexing, configure a local corpus reader to enable `search_docs` in
+`serve-mcp`. The same setting lets the local evaluation run both retrieval
+methods against one pinned snapshot. Use a database role with read access to
+the corpus tables. The Compose example uses the local owner.
+
+```bash
+export CORPUS_READ_DATABASE_URL=postgresql://checkpoint:checkpoint-local@127.0.0.1:55432/checkpoint_probe
+# Optional: export CORPUS_SNAPSHOT_ID=<snapshot ID printed by docs-index>
+uv run --offline --frozen python scripts/eval_retrieval.py
+```
+
+The MCP server and evaluator resolve the active snapshot once at startup
+unless `CORPUS_SNAPSHOT_ID` selects a prior snapshot. See the
+[MCP search and citation example](docs/pagination-scenario.md#search-the-corpus)
+and the [measured retrieval results](docs/compatibility.md#phase-3-local-hybrid-retrieval-2026-11-18).

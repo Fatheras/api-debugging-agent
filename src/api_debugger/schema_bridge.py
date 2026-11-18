@@ -23,6 +23,7 @@ LAB_TOOLS = frozenset({
     "get_integration_context", "query_requests", "get_request_details", "inspect_event_delivery",
     "probe_api", "run_client_trial", "read_evidence",
 })
+OPTIONAL_LAB_TOOLS = frozenset({"search_docs"})
 FORMATS = jsonschema.FormatChecker(formats=[])
 
 
@@ -149,7 +150,10 @@ async def open_mcp_session(
         yield session
 
 
-async def discover_tools(session: ClientSession, allowed: frozenset[str]) -> ToolCatalog:
+async def discover_tools(
+    session: ClientSession, required: frozenset[str], *, optional: frozenset[str] = frozenset(),
+) -> ToolCatalog:
+    allowed = required | optional
     tools: dict[str, Tool] = {}
     params = None
     for _ in range(8):
@@ -164,7 +168,7 @@ async def discover_tools(session: ClientSession, allowed: frozenset[str]) -> Too
         params = PaginatedRequestParams(cursor=page.nextCursor)
     else:
         raise DiscoveryError("UNEXPECTED_TOOL_CATALOG")
-    if tools.keys() != allowed:
+    if not required <= tools.keys():
         raise DiscoveryError("UNEXPECTED_TOOL_CATALOG")
     ordered = {name: tools[name] for name in sorted(tools)}
     return ToolCatalog(

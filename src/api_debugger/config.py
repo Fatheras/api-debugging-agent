@@ -46,10 +46,23 @@ class LabSettings(CommonSettings):
     """The deterministic bootstrap does not consume Google settings."""
 
 
-class LocalMCPSettings(CommonSettings):
+CorpusScope = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
+SnapshotID = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+
+
+class CorpusReadSettings(CommonSettings):
+    """Trusted read-side options shared by the local server and evaluator."""
+
+    corpus_read_database_url: SecretStr | None = None
+    corpus_snapshot_id: SnapshotID | None = None
+
+
+class LocalMCPSettings(CorpusReadSettings):
     mcp_local_token: SecretStr
     mcp_secondary_token: SecretStr | None = None
     mcp_port: Annotated[int, Field(ge=1, le=65535)] = 8765
+    mcp_primary_corpus_scopes: tuple[CorpusScope, ...] = ("public",)
+    mcp_secondary_corpus_scopes: tuple[CorpusScope, ...] = ("public",)
 
     @field_validator("mcp_local_token", "mcp_secondary_token")
     @classmethod
@@ -65,6 +78,8 @@ class LocalMCPSettings(CommonSettings):
     def distinct_tokens(self) -> Self:
         if self.mcp_local_token == self.mcp_secondary_token:
             raise ValueError("duplicate local MCP credential")
+        if self.corpus_snapshot_id is not None and self.corpus_read_database_url is None:
+            raise ValueError("corpus snapshot requires a read database")
         return self
 
 

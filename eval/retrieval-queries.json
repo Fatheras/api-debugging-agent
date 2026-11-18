@@ -1,0 +1,418 @@
+[
+  {
+    "id": "ex-01",
+    "category": "exact",
+    "query": "GET /v1/customers response example: customers and next_cursor",
+    "api_version": "v1",
+    "expected": [
+      {
+        "source_path": "corpus/customers-v1.md",
+        "section_anchor": "#list-customers",
+        "api_version": "v1"
+      }
+    ]
+  },
+  {
+    "id": "ex-02",
+    "category": "exact",
+    "query": "Where is data.customers in GET /v2/customers?",
+    "api_version": null,
+    "expected": [
+      {
+        "source_path": "corpus/customers-v2.md",
+        "section_anchor": "#list-customers",
+        "api_version": "v2"
+      }
+    ]
+  },
+  {
+    "id": "ex-03",
+    "category": "exact",
+    "query": "next_cursor null",
+    "api_version": "v1",
+    "expected": [
+      {
+        "source_path": "corpus/customers-v1.md",
+        "section_anchor": "#pagination",
+        "api_version": "v1"
+      }
+    ]
+  },
+  {
+    "id": "ex-04",
+    "category": "exact",
+    "query": "unknown_cursor in customer listings",
+    "api_version": "v2",
+    "expected": [
+      {
+        "source_path": "corpus/customers-v2.md",
+        "section_anchor": "#pagination",
+        "api_version": "v2"
+      }
+    ]
+  },
+  {
+    "id": "ex-05",
+    "category": "exact",
+    "query": "invalid_query for a repeated cursor",
+    "api_version": "v1",
+    "expected": [
+      {
+        "source_path": "corpus/customers-v1.md",
+        "section_anchor": "#pagination",
+        "api_version": "v1"
+      }
+    ]
+  },
+  {
+    "id": "ex-06",
+    "category": "exact",
+    "query": "GET /v1/event-types and event_types",
+    "api_version": null,
+    "expected": [
+      {
+        "source_path": "corpus/customer-events.openapi.yaml",
+        "section_anchor": "#/paths/~1v1~1event-types/get",
+        "api_version": "v1"
+      }
+    ]
+  },
+  {
+    "id": "ex-07",
+    "category": "exact",
+    "query": "createSubscription event_type additionalProperties",
+    "api_version": "v1",
+    "expected": [
+      {
+        "source_path": "corpus/customer-events.openapi.yaml",
+        "section_anchor": "#/paths/~1v1~1subscriptions/post",
+        "api_version": "v1"
+      }
+    ]
+  },
+  {
+    "id": "ex-08",
+    "category": "exact",
+    "query": "subscription_id unknown_subscription",
+    "api_version": "v1",
+    "expected": [
+      {
+        "source_path": "corpus/customer-events.openapi.yaml",
+        "section_anchor": "#/paths/~1v1~1event-deliveries/post",
+        "api_version": "v1"
+      }
+    ]
+  },
+  {
+    "id": "ex-09",
+    "category": "exact",
+    "query": "CustomerEventType enum customer.created customer.updated",
+    "api_version": "v1",
+    "expected": [
+      {
+        "source_path": "corpus/customer-events.openapi.yaml",
+        "section_anchor": "#/components/schemas/CustomerEventType",
+        "api_version": "v1"
+      }
+    ]
+  },
+  {
+    "id": "ex-10",
+    "category": "exact",
+    "query": "event_id and delivery receipts",
+    "api_version": "v1",
+    "expected": [
+      {
+        "source_path": "corpus/customer-events.openapi.yaml",
+        "section_anchor": "#/paths/~1v1~1event-deliveries/post",
+        "api_version": "v1"
+      }
+    ]
+  },
+  {
+    "id": "pa-01",
+    "category": "paraphrase",
+    "query": "How do I resume fetching the rest of the customer list after the first batch?",
+    "api_version": "v1",
+    "expected": [
+      {
+        "source_path": "corpus/customers-v1.md",
+        "section_anchor": "#pagination",
+        "api_version": "v1"
+      }
+    ]
+  },
+  {
+    "id": "pa-02",
+    "category": "paraphrase",
+    "query": "Can an empty batch still lead to another page of records?",
+    "api_version": "v2",
+    "expected": [
+      {
+        "source_path": "corpus/customers-v2.md",
+        "section_anchor": "#pagination",
+        "api_version": "v2"
+      }
+    ]
+  },
+  {
+    "id": "pa-03",
+    "category": "paraphrase",
+    "query": "Which part of the returned object holds the actual customer records?",
+    "api_version": "v2",
+    "expected": [
+      {
+        "source_path": "corpus/customers-v2.md",
+        "section_anchor": "#list-customers",
+        "api_version": "v2"
+      }
+    ]
+  },
+  {
+    "id": "pa-04",
+    "category": "paraphrase",
+    "query": "Which fields can I expect to see on a customer record?",
+    "api_version": "v1",
+    "expected": [
+      {
+        "source_path": "corpus/customers-v1.md",
+        "section_anchor": "#list-customers",
+        "api_version": "v1"
+      }
+    ]
+  },
+  {
+    "id": "pa-05",
+    "category": "paraphrase",
+    "query": "How can a client discover the available notification topics?",
+    "api_version": null,
+    "expected": [
+      {
+        "source_path": "corpus/customer-events.openapi.yaml",
+        "section_anchor": "#/paths/~1v1~1event-types/get",
+        "api_version": "v1"
+      }
+    ]
+  },
+  {
+    "id": "pa-06",
+    "category": "paraphrase",
+    "query": "How do I opt in to a single kind of customer notification?",
+    "api_version": null,
+    "expected": [
+      {
+        "source_path": "corpus/customer-events.openapi.yaml",
+        "section_anchor": "#/paths/~1v1~1subscriptions/post",
+        "api_version": "v1"
+      }
+    ]
+  },
+  {
+    "id": "pa-07",
+    "category": "paraphrase",
+    "query": "Does the server repeat notifications when I check the same subscription again?",
+    "api_version": "v1",
+    "expected": [
+      {
+        "source_path": "corpus/customer-events.openapi.yaml",
+        "section_anchor": "#/paths/~1v1~1event-deliveries/post",
+        "api_version": "v1"
+      }
+    ]
+  },
+  {
+    "id": "pa-08",
+    "category": "paraphrase",
+    "query": "Does the receipt tell me that the consumer applied the event data?",
+    "api_version": "v1",
+    "expected": [
+      {
+        "source_path": "corpus/customer-events.openapi.yaml",
+        "section_anchor": "#/paths/~1v1~1event-deliveries/post",
+        "api_version": "v1"
+      }
+    ]
+  },
+  {
+    "id": "pa-09",
+    "category": "paraphrase",
+    "query": "Is a change notification a full replacement record?",
+    "api_version": null,
+    "expected": [
+      {
+        "source_path": "corpus/customer-events.openapi.yaml",
+        "section_anchor": "#/components/schemas/CustomerEventType",
+        "api_version": "v1"
+      }
+    ]
+  },
+  {
+    "id": "pa-10",
+    "category": "paraphrase",
+    "query": "What happens if I try to check for messages using a nonexistent subscription?",
+    "api_version": null,
+    "expected": [
+      {
+        "source_path": "corpus/customer-events.openapi.yaml",
+        "section_anchor": "#/paths/~1v1~1event-deliveries/post",
+        "api_version": "v1"
+      }
+    ]
+  },
+  {
+    "id": "ve-01",
+    "category": "version_conflict",
+    "query": "At what nesting level is the customer record array?",
+    "api_version": "v1",
+    "expected": [
+      {
+        "source_path": "corpus/customers-v1.md",
+        "section_anchor": "#list-customers",
+        "api_version": "v1"
+      }
+    ]
+  },
+  {
+    "id": "ve-02",
+    "category": "version_conflict",
+    "query": "At what nesting level is the customer record array?",
+    "api_version": "v2",
+    "expected": [
+      {
+        "source_path": "corpus/customers-v2.md",
+        "section_anchor": "#list-customers",
+        "api_version": "v2"
+      }
+    ]
+  },
+  {
+    "id": "ve-03",
+    "category": "version_conflict",
+    "query": "How is the continuation passed back to the customer listing endpoint?",
+    "api_version": "v1",
+    "expected": [
+      {
+        "source_path": "corpus/customers-v1.md",
+        "section_anchor": "#pagination",
+        "api_version": "v1"
+      }
+    ]
+  },
+  {
+    "id": "ve-04",
+    "category": "version_conflict",
+    "query": "How is the continuation passed back to the customer listing endpoint?",
+    "api_version": "v2",
+    "expected": [
+      {
+        "source_path": "corpus/customers-v2.md",
+        "section_anchor": "#pagination",
+        "api_version": "v2"
+      }
+    ]
+  },
+  {
+    "id": "ve-05",
+    "category": "version_conflict",
+    "query": "Compare customers vs data.customers for the two list endpoints.",
+    "api_version": null,
+    "expected": [
+      {
+        "source_path": "corpus/customers-v1.md",
+        "section_anchor": "#list-customers",
+        "api_version": "v1"
+      },
+      {
+        "source_path": "corpus/customers-v2.md",
+        "section_anchor": "#list-customers",
+        "api_version": "v2"
+      }
+    ]
+  },
+  {
+    "id": "ve-06",
+    "category": "version_conflict",
+    "query": "The v1 response uses customers. Where do v2 records actually live?",
+    "api_version": null,
+    "expected": [
+      {
+        "source_path": "corpus/customers-v2.md",
+        "section_anchor": "#list-customers",
+        "api_version": "v2"
+      }
+    ]
+  },
+  {
+    "id": "ve-07",
+    "category": "version_conflict",
+    "query": "Show the two versions' rules for next_cursor and a final empty page.",
+    "api_version": null,
+    "expected": [
+      {
+        "source_path": "corpus/customers-v1.md",
+        "section_anchor": "#pagination",
+        "api_version": "v1"
+      },
+      {
+        "source_path": "corpus/customers-v2.md",
+        "section_anchor": "#pagination",
+        "api_version": "v2"
+      }
+    ]
+  },
+  {
+    "id": "ve-08",
+    "category": "version_conflict",
+    "query": "Someone suggested data.customers, but the request is GET /v1/customers.",
+    "api_version": "v1",
+    "expected": [
+      {
+        "source_path": "corpus/customers-v1.md",
+        "section_anchor": "#list-customers",
+        "api_version": "v1"
+      }
+    ]
+  },
+  {
+    "id": "un-01",
+    "category": "unanswerable",
+    "query": "What OAuth scope lets me permanently delete customers?",
+    "api_version": null,
+    "expected": []
+  },
+  {
+    "id": "un-02",
+    "category": "unanswerable",
+    "query": "Which header contains the HMAC for webhook signature verification?",
+    "api_version": null,
+    "expected": []
+  },
+  {
+    "id": "un-03",
+    "category": "unanswerable",
+    "query": "How many API requests per minute does an enterprise customer receive?",
+    "api_version": null,
+    "expected": []
+  },
+  {
+    "id": "un-04",
+    "category": "unanswerable",
+    "query": "How does v2 rotate account credentials?",
+    "api_version": "v2",
+    "expected": []
+  },
+  {
+    "id": "un-05",
+    "category": "unanswerable",
+    "query": "What is the guaranteed retention period of an audit log?",
+    "api_version": null,
+    "expected": []
+  },
+  {
+    "id": "un-06",
+    "category": "unanswerable",
+    "query": "Piñata chronometer interstellar magnetosphere.",
+    "api_version": null,
+    "expected": []
+  }
+]

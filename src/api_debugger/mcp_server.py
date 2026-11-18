@@ -1,13 +1,14 @@
 """Scope-bound lab diagnostics over the pinned MCP Streamable HTTP transport."""
 
 import json
+import re
 from asyncio import Lock
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from hmac import compare_digest, digest
 from secrets import token_bytes
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 from urllib.error import HTTPError, URLError
 from uuid import uuid4
 
@@ -26,11 +27,15 @@ from starlette.applications import Starlette
 from starlette.types import Message, Receive, Scope, Send
 
 from api_debugger.config import LocalMCPSettings
+from api_debugger.corpus_sources import CorpusError
 from api_debugger.lab.customer_api import ObservedRoute, RequestObservation
 from api_debugger.lab.observations import DeliveryObservation, IntegrationObservation, run_local_probe, run_local_sync
 from api_debugger.lab.version_scenario import VERSION_FIXTURE_VERSION
 from api_debugger.mcp_transport import loopback_config
 from api_debugger.observation_payload import envelope, scrub_payload, scrub_text
+
+if TYPE_CHECKING:
+    from api_debugger.corpus_retrieval import CorpusRetriever
 
 MAX_PAGE = 50
 MAX_EXCERPT_BYTES = 8192
@@ -80,6 +85,18 @@ class EvidenceArguments(ToolArguments):
     max_bytes: Annotated[int, Field(strict=True, ge=1, le=MAX_EXCERPT_BYTES)] = MAX_EXCERPT_BYTES
 
 
+class SearchArguments(ToolArguments):
+    query: Annotated[str, Field(strict=True, min_length=1, max_length=512)]
+    api_version: Literal["v1", "v2"] | None = None
+
+    @field_validator("query")
+    @classmethod
+    def normalize_query(cls, value: str) -> str:
+        if not value.strip() or "\x00" in value:
+            raise ValueError("invalid search query")
+        return value.strip()
+
+
 class QueryArguments(ToolArguments):
     start: AwareDatetime = Field(description="Inclusive ISO 8601 start with timezone")
     end: AwareDatetime = Field(description="Exclusive ISO 8601 end with timezone")
@@ -119,6 +136,7 @@ class IntegrationScope:
     seed: int
     evidence: dict[str, str] = field(default_factory=dict)
     diagnostic_lock: Lock = field(default_factory=Lock)
+    corpus_scopes: tuple[str, ...] = ("public",)
 
 
 def request_metadata(row: RequestObservation) -> dict[str, object]:
@@ -152,8 +170,18 @@ def evidence_text(data: dict[str, object], credentials: tuple[str, ...]) -> str:
     return scrub_text(serialized, credentials)
 
 
-def read_evidence(scope: IntegrationScope, args: EvidenceArguments) -> dict[str, object]:
+def read_evidence(
+    scope: IntegrationScope, args: EvidenceArguments, corpus: "CorpusRetriever | None",
+    credentials: tuple[str, ...],
+) -> dict[str, object]:
     text = scope.evidence.get(args.evidence_ref)
+    if text is None and corpus is not None and re.fullmatch(r"[a-f0-9]{64}", args.evidence_ref):
+        try:
+            chunk = corpus.get_chunk(args.evidence_ref, scope.corpus_scopes)
+        except Exception:
+            raise ToolFailure("CORPUS_UNAVAILABLE") from None
+        if chunk is not None:
+            text = evidence_text({**chunk.citation(), "content": chunk.content}, credentials)
     if text is None:
         raise ToolFailure("NOT_FOUND")
     if args.offset > len(text):
@@ -164,6 +192,22 @@ def read_evidence(scope: IntegrationScope, args: EvidenceArguments) -> dict[str,
         "excerpt": text[args.offset:end], "offset": args.offset, "total_bytes": len(text),
         "next_offset": end if has_more else None,
     }, evidence_refs=[args.evidence_ref], truncated=has_more)
+
+
+def search_docs(corpus: "CorpusRetriever", scope: IntegrationScope, args: SearchArguments) -> dict[str, object]:
+    try:
+        chunks = corpus.search(args.query, scope.corpus_scopes, args.api_version)
+    except CorpusError as error:
+        code = "INVALID_ARGUMENT" if str(error) == "corpus_query_too_long" else "CORPUS_UNAVAILABLE"
+        raise ToolFailure(code) from None
+    except Exception:
+        raise ToolFailure("CORPUS_UNAVAILABLE") from None
+    results = [chunk.excerpt() for chunk in chunks]
+    return envelope(
+        {"snapshot_id": corpus.snapshot_id, "results": results},
+        evidence_refs=[chunk.chunk_id for chunk in chunks],
+        truncated=any(result["excerpt_truncated"] for result in results),
+    )
 
 
 def diagnostic_data(scope: IntegrationScope, args: ProbeArguments | TrialArguments) -> dict[str, object]:
@@ -203,7 +247,7 @@ async def run_diagnostic(
 
 
 def read_observation(
-    observation: IntegrationObservation, args: ToolArguments, cursor_key: bytes,
+    observation: IntegrationObservation, args: ToolArguments, cursor_key: bytes, tool_names: list[str],
 ) -> dict[str, object]:
     if isinstance(args, ContextArguments):
         if args.integration_ref != observation.integration_ref:
@@ -228,7 +272,7 @@ def read_observation(
                     "timeout_seconds": pagination.timeout_seconds,
                 },
             },
-            "allowed_operations": list(TOOLS),
+            "allowed_operations": tool_names,
         }, evidence_refs=refs, truncated=len(observation.requests) + len(observation.deliveries) > len(refs))
 
     if isinstance(args, QueryArguments):
@@ -296,8 +340,14 @@ def query_requests(
     return envelope({"requests": page}, evidence_refs=refs, next_cursor=next_cursor, truncated=has_more)
 
 
-def observation_app(scopes: Mapping[str, IntegrationScope]) -> Starlette:
+def observation_app(
+    scopes: Mapping[str, IntegrationScope], corpus: "CorpusRetriever | None" = None,
+) -> Starlette:
     server: Server = Server("local-lab-observations")
+    tools = dict(TOOLS)
+    if corpus is not None:
+        tools["search_docs"] = (SearchArguments, "Search authorized API documentation for versioned excerpts.")
+    tool_names = list(tools)
     cursor_key = token_bytes(32)
     credentials = tuple(scopes)
     for scope in scopes.values():
@@ -319,7 +369,7 @@ def observation_app(scopes: Mapping[str, IntegrationScope]) -> Starlette:
                        annotations=types.ToolAnnotations(
                            readOnlyHint=name != "run_client_trial", destructiveHint=False,
                        ))
-            for name, (model, description) in TOOLS.items()
+            for name, (model, description) in tools.items()
         ]
 
     # SDK validation messages may echo rejected arguments. Validate against the
@@ -331,15 +381,17 @@ def observation_app(scopes: Mapping[str, IntegrationScope]) -> Starlette:
             if not isinstance(request, Request):
                 raise ToolFailure("NOT_AUTHORIZED")
             scope: IntegrationScope = request.state.integration_scope
-            if name not in TOOLS:
+            if name not in tools:
                 raise ToolFailure("UNSUPPORTED_OPERATION")
-            args = TOOLS[name][0].model_validate(arguments)
+            args = tools[name][0].model_validate(arguments)
             if isinstance(args, (ProbeArguments, TrialArguments)):
                 payload = await run_diagnostic(scope, args, credentials)
             elif isinstance(args, EvidenceArguments):
-                payload = read_evidence(scope, args)
+                payload = await run_in_threadpool(read_evidence, scope, args, corpus, credentials)
+            elif isinstance(args, SearchArguments) and corpus is not None:
+                payload = await run_in_threadpool(search_docs, corpus, scope, args)
             else:
-                payload = read_observation(scope.snapshot, args, cursor_key)
+                payload = read_observation(scope.snapshot, args, cursor_key, tool_names)
             payload = scrub_payload(payload, credentials)
         except (ValidationError, OverflowError):
             payload = envelope({"code": "INVALID_ARGUMENT"}, status="error")
@@ -408,12 +460,21 @@ def serve_local_mcp() -> int:
         print("mcp_invalid_configuration")
         return 1
     try:
+        corpus = None
+        if settings.corpus_read_database_url is not None:
+            from api_debugger.corpus_retrieval import CorpusRetriever
+
+            corpus = CorpusRetriever(settings)
         primary, _ = run_local_sync("lab-demo", 42)
-        scopes = {settings.mcp_local_token.get_secret_value(): IntegrationScope(primary, 42)}
+        scopes = {settings.mcp_local_token.get_secret_value(): IntegrationScope(
+            primary, 42, corpus_scopes=settings.mcp_primary_corpus_scopes,
+        )}
         if settings.mcp_secondary_token is not None:
             secondary, _ = run_local_sync("lab-secondary", 43)
-            scopes[settings.mcp_secondary_token.get_secret_value()] = IntegrationScope(secondary, 43)
-        config = loopback_config(observation_app(scopes), settings.mcp_port, standalone=True)
+            scopes[settings.mcp_secondary_token.get_secret_value()] = IntegrationScope(
+                secondary, 43, corpus_scopes=settings.mcp_secondary_corpus_scopes,
+            )
+        config = loopback_config(observation_app(scopes, corpus), settings.mcp_port, standalone=True)
         uvicorn.Server(config).run()
     except (Exception, SystemExit):
         print("mcp_start_failed")

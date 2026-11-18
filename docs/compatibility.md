@@ -179,6 +179,41 @@ inputs and denied cross-scope requests.
 
 See the [local indexing example](../README.md#index-the-local-documentation-corpus).
 
+### Phase 3 local hybrid retrieval (2026-11-18)
+
+The evaluation used snapshot
+`0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d`
+with the `public` scope and five results per query for both methods. The
+[34 labeled queries](../eval/retrieval-queries.json) live outside the indexed
+corpus. Recall@5 averages the fraction of labeled sections retrieved for each
+answerable query. Hit@1 counts queries whose first result is a labeled section.
+
+| Method | Recall@5 | Labeled sections found | Hit@1 | Unanswerable queries with results |
+| --- | ---: | ---: | ---: | ---: |
+| Hybrid | **100%** | 30/30 | **75.00%** (21/28) | 6/6 |
+| Keyword-only | **96.43%** | 29/30 | **78.57%** (22/28) | 5/6 |
+
+Hybrid met the provisional **85% Recall@5** target on all 28 answerable
+queries. Keyword-only missed the event catalog for `pa-05`.
+
+- Hybrid Hit@1 misses were `ex-08`, `pa-01`, `pa-02`, `pa-04`, `pa-05`,
+  `pa-06` and `ve-04`.
+- Keyword-only Hit@1 misses were `pa-01`, `pa-02`, `pa-05`, `pa-06`,
+  `ve-04` and `ve-08`.
+- Unanswerable queries were scored separately. Keyword-only returned no
+  result for `un-06`. Hybrid returned candidates for all six, so this
+  ranking evaluation does not establish reliable abstention.
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| Labeled evaluation | passed | After setting `CORPUS_READ_DATABASE_URL` and the snapshot above in `CORPUS_SNAPSHOT_ID`, `uv run --offline --frozen python scripts/eval_retrieval.py` exited 0 with the scores above. |
+| Targeted retrieval, corpus, MCP and preflight suite | passed | `uv run --offline --frozen pytest -q --tb=short tests/integration/test_corpus_retrieval.py tests/integration/test_corpus_index.py tests/integration/test_observation_mcp.py tests/integration/test_schema_bridge_probe.py tests/test_corpus_ranking.py tests/test_preflight.py` reported **138 passed, 1 failed in 14.12s** after resolving a test module name collision. Moving pgvector adapter registration before cursor creation fixed the failing retrieval test. The focused rerun of `tests/integration/test_corpus_retrieval.py` reported **1 passed in 3.98s**. It verified the eight-tool bridge and preflight catalog, versioned retrieval, denied cross-scope citations, embedding fingerprint checks and snapshot pinning across activation. |
+| Whitespace and type checks | passed | `git diff --check` exited 0. Pyright reported **0 errors, 0 warnings, 0 informations** for the affected retrieval, indexing, MCP and evaluation modules. |
+
+The local Phase 3 exit gate passed for the approved synthetic corpus. The
+official MCP client retrieved versioned evidence and read back authorized chunk
+citations. The evaluation measures retrieval on this snapshot.
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in

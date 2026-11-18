@@ -58,8 +58,9 @@ loads owner/operator settings nor consumes future `DATABASE_URL` or
 a supplied URL that cannot connect/query, an identity mismatch or insufficient
 grants is `failed` and exits nonzero.
 
-The same flag can discover the seven local lab tools with the official MCP
-client. With `serve-mcp` running and `MCP_LOCAL_TOKEN` set to the server's
+The same flag can discover the seven local lab tools and the optional
+`search_docs` tool with the official MCP client. With `serve-mcp` running and
+`MCP_LOCAL_TOKEN` set to the server's
 credential, run:
 
 ```bash

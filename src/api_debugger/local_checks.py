@@ -148,11 +148,11 @@ def mcp_discovery_check(settings: LocalDependencySettings | None) -> Check:
 
     import asyncio
 
-    from api_debugger.schema_bridge import LAB_TOOLS, discover_tools, open_mcp_session
+    from api_debugger.schema_bridge import LAB_TOOLS, OPTIONAL_LAB_TOOLS, discover_tools, open_mcp_session
 
     async def discover() -> tuple[int, str]:
         async with asyncio.timeout(3), open_mcp_session(url, 3, credential) as session:
-            catalog = await discover_tools(session, LAB_TOOLS)
+            catalog = await discover_tools(session, LAB_TOOLS, optional=OPTIONAL_LAB_TOOLS)
             return len(catalog.tools), catalog.schema_fingerprint
 
     try:

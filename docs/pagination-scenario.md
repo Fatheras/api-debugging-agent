@@ -246,13 +246,19 @@ async def diagnose():
         async with streamable_http_client(url, http_client=http) as (read, write, _):
             async with ClientSession(read, write) as session:
                 await session.initialize()
-                print([tool.name for tool in (await session.list_tools()).tools])
+                names = [tool.name for tool in (await session.list_tools()).tools]
+                print(names)
                 result = await session.call_tool("get_integration_context", {"integration_ref": "lab-demo"})
                 print(result.structuredContent)
-                for tool, arguments in (
+                steps = [
                     ("probe_api", {"operation": "list_customers"}),
                     ("run_client_trial", {"mode": "baseline"}),
-                ):
+                ]
+                if "search_docs" in names:
+                    steps.append(("search_docs", {
+                        "query": "Where are the customer records in the response?", "api_version": "v2",
+                    }))
+                for tool, arguments in steps:
                     result = await session.call_tool(tool, arguments)
                     if result.isError:
                         raise RuntimeError(result.structuredContent["data"]["code"])
@@ -302,10 +308,27 @@ of the server. Each scope can hold 256 evidence records. At that limit, new
 diagnostics return `RATE_LIMITED` and existing evidence remains readable.
 
 The Gemini bridge in `api_debugger.schema_bridge` uses an authenticated
-`open_mcp_session`. Call `discover_tools` once with `LAB_TOOLS`, then reuse
+`open_mcp_session`. Call `discover_tools` once with `LAB_TOOLS` and
+`optional=OPTIONAL_LAB_TOOLS`, then reuse
 the catalog's declarations and record its `schema_fingerprint`. For a model
 turn with tool calls, `dispatch_turn` returns the original provider content
 followed by a single content item containing the ordered function responses.
+
+### Search the corpus
+
+Export `CORPUS_READ_DATABASE_URL` from the
+[local corpus setup](../README.md#search-and-evaluate-the-corpus) before running
+the MCP example above. This enables `search_docs`. Without the reader setting,
+the server exposes the seven lab tools. The process pins the active snapshot at
+startup, or uses the snapshot selected by `CORPUS_SNAPSHOT_ID`.
+
+The tool accepts a query of at most 512 characters and an optional
+`api_version` of `v1` or `v2`. With no version hint, each returned excerpt
+identifies its own API version. Each credential has a trusted scope list
+configured through `MCP_PRIMARY_CORPUS_SCOPES` or `MCP_SECONDARY_CORPUS_SCOPES`
+as a JSON array. Both default to `["public"]`. The tool returns up to five
+excerpts, each at most 1,536 UTF-8 bytes. Their stored chunk IDs can be passed to
+`read_evidence` with the same credential.
 
 ### MCP Inspector
 
