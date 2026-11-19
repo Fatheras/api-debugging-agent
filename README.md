@@ -232,3 +232,44 @@ version requirement. Set `INVESTIGATION_EXPECTED_EVENT` when the user has
 specified which event the integration must consume. Missing event intent calls
 for clarification before a trial. The backend uses the same trial and HTTP
 budgets for checks and regressions as for the baseline and candidate.
+
+## Compare the Phase 4 workflows
+
+Start PostgreSQL and index the corpus as above. The smoke command starts a fresh
+authenticated loopback MCP server and seeded lab for each run. It pins the
+selected snapshot for all six runs and uses the cached embedding model.
+
+```bash
+docker compose up -d --wait postgres
+export CORPUS_READ_DATABASE_URL=postgresql://checkpoint:checkpoint-local@127.0.0.1:55432/checkpoint_probe
+# Optional: export CORPUS_SNAPSHOT_ID='<snapshot_id from docs-index>'
+uv run --offline --frozen python -m api_debugger.cli eval-smoke --stub --max-runs 6 > phase4-smoke.json
+```
+
+The fixed workflow prefetches integration context, one request or delivery
+observation, and versioned docs before the first model turn. The adaptive
+workflow chooses when to request that evidence. Both use the same provider mode,
+case inputs, corpus scope, run budgets, proposal validation, and verifier.
+The report includes evidence attached to model attempts, the decision trace,
+independent diagnosis and citation checks, trial or clarification results,
+physical attempts, and elapsed time. MCP attempt counts cover `tools/call`.
+The report records the fresh fixture's setup HTTP requests separately from
+investigation attempts. See the [measured comparison](docs/compatibility.md#phase-4-paired-smoke-evaluation-2026-11-19).
+
+To opt in to six billable Gemini runs, set verified target and ADC credentials,
+explicit per-run budgets, and current token prices as described in the
+[Gemini probe setup](docs/live-probe.md). The total run cap must allow the full
+pair for all three cases. Keep the corpus settings above. For example, with
+the target and pricing variables already set, use these per-run caps.
+
+```bash
+export MAX_MODEL_TURNS=5 MAX_TOOL_CALLS=8 MAX_TRIALS=2 MAX_LAB_HTTP_REQUESTS=30
+export MAX_ATTEMPTS_PER_REQUEST=1 MAX_RUN_TOKENS=250000 MAX_MODEL_OUTPUT_TOKENS=1024
+export PROBE_INPUT_TOKEN_ALLOWANCE=48000 PROBE_REQUEST_TIMEOUT_SECONDS=20
+export MAX_ACTIVE_SECONDS=120 MAX_ESTIMATED_RUN_COST=0.50
+uv run --offline --frozen python -m api_debugger.cli eval-smoke --live --max-runs 6 > phase4-live-smoke.json
+```
+
+The live command uses Gemini over the network even though uv runs offline.
+It reserves attempts and estimated cost through the existing provider adapter.
+A passing isolated candidate is reported as `candidate_ready_for_review`.

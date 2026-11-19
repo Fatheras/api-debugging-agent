@@ -3,14 +3,12 @@
 import asyncio
 import base64
 import json
-import socket
 import time
 from contextlib import asynccontextmanager
 from decimal import Decimal
 from typing import Literal
 
 import httpx
-import uvicorn
 from google import genai
 from google.genai import types
 from mcp.server.fastmcp import FastMCP
@@ -21,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from api_debugger.config import LiveProbeSettings
 from api_debugger.lab.customer_api import CustomerAPI
-from api_debugger.mcp_transport import loopback_config
+from api_debugger.mcp_transport import serve_loopback_mcp
 from api_debugger.observation_payload import envelope
 
 
@@ -215,22 +213,8 @@ async def diagnostic_server(lab_url: str, limits: ProbeLimits, *, schema_probe: 
     mcp = FastMCP("synthetic-pagination", tools=[registered], stateless_http=True,
                   json_response=True, log_level="CRITICAL")
 
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        sock.listen()
-        port = sock.getsockname()[1]
-        server = uvicorn.Server(loopback_config(mcp.streamable_http_app()))
-        task = asyncio.create_task(server.serve(sockets=[sock]))
-        try:
-            while not server.started:
-                if task.done():
-                    await task
-                    raise ProbeFailure("mcp_start_failed")
-                await asyncio.sleep(0.01)
-            yield f"http://127.0.0.1:{port}/mcp"
-        finally:
-            server.should_exit = True
-            await task
+    async with serve_loopback_mcp(mcp.streamable_http_app()) as url:
+        yield url
 
 
 async def run_probe(settings: LiveProbeSettings, lab_url: str, client=None) -> dict:

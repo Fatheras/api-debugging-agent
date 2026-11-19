@@ -235,6 +235,57 @@ See the [local investigation command](../README.md#run-a-local-investigation).
 | Whitespace | passed | `git diff --check` exited 0. |
 | Billable Gemini and verified application | not_run | The seeded demo used the scripted transport and an isolated configuration copy. Approval and application are deferred. |
 
+### Phase 4 paired smoke evaluation (2026-11-19)
+
+`uv run --offline --frozen python -m api_debugger.cli eval-smoke --stub --max-runs 6`
+exited 0 using PostgreSQL 16.16, real authenticated loopback MCP and
+customer HTTP, and indexed snapshot
+`0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d`.
+Six runs used the same budgets and a fresh copy of each fixture for each
+workflow. MCP counts are tool calls. Lab HTTP counts cover the investigations.
+Fixture setup took one HTTP request per version or pagination run and five
+per event run, outside the measured investigation. Elapsed time includes MCP
+session setup and the investigation.
+
+| Case | Workflow | Outcome | Model | MCP | Lab HTTP | Trials | Seconds |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Version mismatch | Adaptive | `candidate_ready_for_review` | 4 | 3 | 6 | 1 | 0.2906 |
+| Version mismatch | Fixed | `candidate_ready_for_review` | 1 | 3 | 6 | 1 | 0.2319 |
+| Competing explanations | Adaptive | `candidate_ready_for_review` | 4 | 3 | 6 | 1 | 0.2500 |
+| Competing explanations | Fixed | `candidate_ready_for_review` | 1 | 3 | 6 | 1 | 0.2432 |
+| Ambiguous event intent | Adaptive | `clarification_required` | 1 | 0 | 0 | 0 | 0.0282 |
+| Ambiguous event intent | Fixed | `clarification_required` | 1 | 3 | 0 | 0 | 0.1867 |
+
+- Both version runs cited `lab-demo:request:1` and v2 List Customers chunk
+  `0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce`.
+  The selector changed from `customers` to `data.customers`. The baseline
+  returned no records and the candidate verified all five.
+- Both pagination runs cited `lab-demo:request:1` and v1 Pagination chunk
+  `f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403`.
+  The adaptive model saw the first request return HTTP 200 with two records
+  and a continuation marker, then chose `search_docs` on model attempt 3.
+  The fixed workflow supplied those docs with the request observation on
+  attempt 1. Changing only the marker in the observed SDK request changed the
+  scripted next action to `finish_investigation` with insufficient evidence.
+  The patch changed `continuation_token` to `next_cursor` and verified all
+  five records from a two-record baseline.
+- All four candidates passed the healthy one-page regression and reproduced
+  the failure in a fresh baseline replay. The rubric passed their diagnoses
+  and citation support independently of those trial results.
+- Both event runs asked which customer event the integration should consume
+  before any proposal or trial. The fixed workflow had the saved delivery
+  and the v1 docs. The adaptive workflow asked from the symptom alone.
+
+The fixed workflow used three fewer model attempts on each repair. The adaptive
+workflow saved three MCP calls on the clarification. This scripted smoke
+exercises the decision and verification paths. It does not measure live
+diagnostic quality or establish an elapsed-time advantage.
+
+Frozen targeted pytest over `test_phase4_smoke.py`, `test_investigation.py`,
+`test_investigation_trials.py`, `test_model_mcp_probe.py`, and
+`test_schema_bridge_probe.py` reported **38 passed in 10.93s**.
+`git diff --check` exited 0. The live Phase 4 agent-value gate is **not_run**.
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in
