@@ -32,7 +32,7 @@ from api_debugger.lab.customer_api import ObservedRoute, RequestObservation
 from api_debugger.lab.observations import DeliveryObservation, IntegrationObservation, run_local_probe, run_local_sync
 from api_debugger.lab.version_scenario import VERSION_FIXTURE_VERSION
 from api_debugger.mcp_transport import loopback_config
-from api_debugger.observation_payload import envelope, scrub_payload, scrub_text
+from api_debugger.observation_payload import INVESTIGATION_SCOPE_META, envelope, scrub_payload, scrub_text
 
 if TYPE_CHECKING:
     from api_debugger.corpus_retrieval import CorpusRetriever
@@ -364,8 +364,17 @@ def observation_app(
 
     @server.list_tools()
     async def list_tools() -> list[types.Tool]:
+        request = server.request_context.request
+        if not isinstance(request, Request):
+            raise ToolFailure("NOT_AUTHORIZED")
+        scope: IntegrationScope = request.state.integration_scope
+        binding = {INVESTIGATION_SCOPE_META: {
+            "integration_ref": scope.snapshot.integration_ref,
+            "corpus_snapshot_id": corpus.snapshot_id if corpus is not None else None,
+        }}
         return [
             types.Tool(name=name, description=description, inputSchema=model.model_json_schema(),
+                       _meta=binding if name == "get_integration_context" else None,
                        annotations=types.ToolAnnotations(
                            readOnlyHint=name != "run_client_trial", destructiveHint=False,
                        ))

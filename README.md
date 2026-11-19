@@ -170,3 +170,46 @@ The MCP server and evaluator resolve the active snapshot once at startup
 unless `CORPUS_SNAPSHOT_ID` selects a prior snapshot. See the
 [MCP search and citation example](docs/pagination-scenario.md#search-the-corpus)
 and the [measured retrieval results](docs/compatibility.md#phase-3-local-hybrid-retrieval-2026-11-18).
+
+## Run a local investigation
+
+Index the corpus as above and export the snapshot ID from `docs-index`. Start
+the MCP server in one terminal with the corpus reader, the pinned snapshot, and
+a local bearer credential.
+
+```bash
+export CORPUS_READ_DATABASE_URL=postgresql://checkpoint:checkpoint-local@127.0.0.1:55432/checkpoint_probe
+export CORPUS_SNAPSHOT_ID='<snapshot_id from docs-index>'
+export MCP_LOCAL_TOKEN="$(uv run --offline --frozen python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+uv run --offline --frozen python -m api_debugger.cli serve-mcp
+```
+
+In a second terminal, export the same snapshot and credential (as
+`MCP_SERVICE_CREDENTIAL`). Run the scripted Gemini demo through the normal
+investigation command.
+
+```bash
+export CORPUS_SNAPSHOT_ID='<same snapshot_id>'
+export MCP_SERVICE_CREDENTIAL='<same MCP_LOCAL_TOKEN>'
+export MCP_SERVER_URL=http://127.0.0.1:8765/mcp
+export INVESTIGATION_INTEGRATION_REF=lab-demo
+uv run --offline --frozen python -m api_debugger.cli investigate --demo \
+  'Customer updates are missing from the sync. The integration should consume customer.updated.'
+```
+
+The demo uses three model attempts and three MCP calls with no cloud credentials
+or billing. It observes the saved subscription and retrieves the v1 delivery
+contract from PostgreSQL through MCP. The JSON report includes the action trace,
+attempt counters, and cited observation and document references. Its status is
+`diagnosed`, `partial`, or `clarification_required`. A diagnosis means the
+backend accepted an explanation with observed citations. Verification of an
+applied change is a later step.
+
+Pass `--live` in place of `--demo` to authorize Gemini requests for an arbitrary
+symptom. Set the verified target, ADC, pricing and explicit budget variables
+described in the [Gemini probe setup](docs/live-probe.md), adjusting caps for the
+number of turns and tool calls you intend to allow. The CLI uses process-local
+reservations with one transport attempt per decision. MCP discovery verifies
+the configured integration and snapshot before inference. Model and MCP calls
+use the smaller of the per-request timeout and remaining active time. The
+authenticated MCP server controls which corpus scopes are searchable.

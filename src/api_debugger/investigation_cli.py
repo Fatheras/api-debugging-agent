@@ -1,0 +1,123 @@
+"""CLI setup and nonbillable Gemini script for the seeded event investigation."""
+
+import asyncio
+from decimal import Decimal
+import json
+
+from google.oauth2.credentials import Credentials
+import httpx
+from pydantic import ValidationError
+
+from api_debugger.config import InvestigationConnectionSettings, LiveProbeSettings, safe_validation_errors
+from api_debugger.investigation import MAX_SYMPTOM_CHARS, investigate
+from api_debugger.live_probe import model_client
+
+DEMO_SYMPTOM = "Customer updates are missing from the sync. The integration should consume customer.updated."
+
+
+class DemoTransport:
+    """Script only the model decisions, using results from the preceding request."""
+
+    def __init__(self):
+        self.turn = 0
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        contents = body["contents"]
+        self.turn += 1
+        if self.turn == 1:
+            if contents[0]["parts"][0]["text"] != DEMO_SYMPTOM:
+                parts = [self.call("ask_user", {
+                    "question": "What should the integration do when the symptom occurs?",
+                    "missing_fact": "Expected integration behavior",
+                }, "clarify")]
+            else:
+                parts = [self.call("get_integration_context", {"integration_ref": "lab-demo"}, "context")]
+                parts[0]["thoughtSignature"] = "AP-A"
+        elif self.turn == 2:
+            previous = self.responses(contents)["context"]
+            delivery_ref = next(ref for ref in previous["evidence_refs"] if ":delivery:" in ref)
+            parts = [
+                self.call("inspect_event_delivery", {"delivery_ref": delivery_ref}, "delivery"),
+                self.call("search_docs", {
+                    "api_version": "v1", "query": "pollEventDeliveries matching events subscription delivery receipt",
+                }, "docs"),
+            ]
+        elif self.turn == 3:
+            previous = self.responses(contents)
+            delivery = previous["delivery"]
+            docs = previous["docs"]
+            subscription = delivery["data"]["subscription"]["event_type"]
+            hit = next(hit for hit in docs["data"]["results"] if hit["api_version"] == "v1"
+                       and "matching the subscription" in hit["excerpt"])
+            refs = [delivery["evidence_refs"][0], hit["chunk_id"]]
+            parts = [self.call("finish_investigation", {
+                "outcome_proposal": "diagnosis",
+                "explanation": (
+                    f"The observed subscription is for {subscription}. The v1 delivery contract "
+                    "returns events matching that subscription, which explains the missing customer.updated events."
+                ),
+                "evidence_refs": refs,
+            }, "finish")]
+        else:
+            raise AssertionError("unexpected demo turn")
+        return httpx.Response(200, json={"candidates": [{
+            "content": {"role": "model", "parts": parts}, "finishReason": "STOP",
+        }]})
+
+    @staticmethod
+    def call(name: str, args: dict, call_id: str) -> dict:
+        return {"functionCall": {"name": name, "id": call_id, "args": args}}
+
+    @staticmethod
+    def responses(contents: list[dict]) -> dict:
+        return {
+            response["id"]: response["response"]["observation"]
+            for part in contents[-1]["parts"] if (response := part.get("functionResponse"))
+        }
+
+
+def demo_settings() -> LiveProbeSettings:
+    return LiveProbeSettings(
+        agent_model_id="scripted-gemini", agent_model_api_version="v1",
+        google_cloud_project="local-demo", google_cloud_location="global",
+        langgraph_strict_msgpack="true",
+        max_model_turns=3, max_tool_calls=3, max_trials=1, max_lab_http_requests=1,
+        max_run_tokens=150_000, max_model_output_tokens=1_024, max_attempts_per_request=1,
+        max_active_seconds=30, max_estimated_run_cost=Decimal("0.50"),
+        probe_request_timeout_seconds=5, probe_input_token_allowance=48_000,
+        probe_input_usd_per_million=Decimal("1"), probe_output_usd_per_million=Decimal("5"),
+        probe_pricing_revision="nonbillable-demo",
+    )
+
+
+def run_investigation_cli(symptom: str, *, demo: bool) -> int:
+    if not 0 < len(symptom.strip()) <= MAX_SYMPTOM_CHARS:
+        print(json.dumps({"error": "invalid_symptom"}))
+        return 1
+    try:
+        connection = InvestigationConnectionSettings.from_environment()
+        settings = demo_settings() if demo else LiveProbeSettings.from_environment()
+    except ValidationError as error:
+        print(json.dumps({"error": "invalid_configuration", "fields": safe_validation_errors(error)}))
+        return 1
+
+    async def run():
+        client = (
+            model_client(settings, credentials=Credentials(token="nonbillable-local-demo"),
+                         transport=httpx.MockTransport(DemoTransport()))
+            if demo else model_client(settings)
+        )
+        try:
+            return await investigate(symptom, connection, settings, client)
+        finally:
+            await client.aio.aclose()
+            client.close()
+
+    try:
+        report = asyncio.run(run())
+    except Exception:
+        print(json.dumps({"error": "investigation_failed"}))
+        return 1
+    print(report.model_dump_json(exclude_none=True))
+    return int(report.terminal_reason in {"mcp_setup_failed", "scope_mismatch"})

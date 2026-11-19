@@ -214,6 +214,18 @@ The local Phase 3 exit gate passed for the approved synthetic corpus. The
 official MCP client retrieved versioned evidence and read back authorized chunk
 citations. The evaluation measures retrieval on this snapshot.
 
+### Phase 4 local investigation (2026-11-19)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| Seeded investigation | passed | Scripted Gemini HTTP transport, real authenticated loopback MCP, and the indexed PostgreSQL corpus. The trace was `get_integration_context → inspect_event_delivery → search_docs → finish_investigation`. The SDK sent three requests with three MCP tool calls. The CLI returned `diagnosed` and cited `lab-demo:delivery:1` and chunk `c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114` at `#/paths/~1v1~1event-deliveries/post` in `customer-events.openapi.yaml`, API `v1`, snapshot `0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d`. |
+| Continuation, terminal actions, and budgets | passed | The next model request included the real MCP result with matching call IDs, preserved response order and the original thought-signature bytes. Tests covered mismatched integration and snapshot, a specific missing fact, an invented citation, repeated actions, model and MCP ceilings before another send, and in-flight deadline cancellation on both paths. |
+| Targeted tests | passed | Frozen offline pytest over `test_investigation.py`, `test_observation_mcp.py`, `test_model_mcp_probe.py`, `test_schema_bridge_probe.py`, and `test_probe_limits.py` reported **28 passed in 9.34s**. After fixes and adding the deadline checks, the affected rerun of `test_investigation.py` and `test_observation_mcp.py` reported **14 passed in 7.67s**. |
+| Whitespace and types | passed | `git diff --check` exited 0. After correcting type errors, Pyright reported **0 errors, 0 warnings, 0 informations** for the investigation, CLI, settings, and MCP server modules. |
+| Billable provider and verified application | not_run | The local run used a fixed script over the regular SDK transport and graph. Live provider behavior, model diagnostic quality, and verified application remain deferred. |
+
+See the [local investigation command](../README.md#run-a-local-investigation).
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in

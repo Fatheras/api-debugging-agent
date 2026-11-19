@@ -116,6 +116,15 @@ class CorpusIndexSettings(CommonSettings):
     corpus_database_url: SecretStr
 
 
+class InvestigationConnectionSettings(LocalDependencySettings):
+    """Explicit run scope matched against authenticated MCP discovery."""
+
+    mcp_server_url: Identifier = Field()
+    mcp_service_credential: SecretStr = Field()
+    investigation_integration_ref: Identifier
+    corpus_snapshot_id: SnapshotID
+
+
 class LiveWorkerSettings(CommonSettings):
     """Explicit ceilings; no production budget defaults or provider fallback."""
 

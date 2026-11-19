@@ -4,6 +4,9 @@ from collections.abc import Iterable
 from typing import Literal
 
 
+INVESTIGATION_SCOPE_META = "api-debugger/investigation-scope"
+
+
 def envelope(
     data: dict[str, object], *, evidence_refs: Iterable[str] = (),
     next_cursor: str | None = None, truncated: bool = False,

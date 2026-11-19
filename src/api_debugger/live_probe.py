@@ -58,14 +58,14 @@ def unpack_content(envelope: str) -> types.Content:
     return types.Content.model_validate(unpack(data["content"]))
 
 
-class ProbeLimits:
+class LocalAttemptLimits:
     """Conservative local reservations: unknown outcomes never refund allowance."""
 
-    def __init__(self, settings: LiveProbeSettings, *, model_request_limit: int = 2):
-        if model_request_limit not in (1, 2):
-            raise ValueError("unsupported model request limit")
-        self.model_request_limit = model_request_limit
+    def __init__(self, settings: LiveProbeSettings):
         self.settings = settings
+        self.model_request_limit = settings.max_model_turns
+        self.tool_call_limit = settings.max_tool_calls
+        self.lab_request_limit = settings.max_lab_http_requests
         self.deadline = time.monotonic() + settings.max_active_seconds
         self.model_requests = self.tool_calls = self.lab_requests = 0
         self.server_invocations = 0
@@ -78,7 +78,52 @@ class ProbeLimits:
             settings.probe_input_token_allowance * settings.probe_input_usd_per_million
             + settings.max_model_output_tokens * settings.probe_output_usd_per_million
         ) / Decimal(1_000_000)
-        # Refuse a partial experiment before the first send.
+
+    def remaining_timeout(self) -> float:
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise ProbeFailure("deadline_exhausted")
+        return min(remaining, self.settings.probe_request_timeout_seconds)
+
+    def reserve_model(self, contents):
+        self.remaining_timeout()
+        # UTF-8 serialized bytes conservatively bound text/signature input tokens
+        # for this tiny probe; reject oversized history before the send.
+        size = len(json.dumps([c.model_dump(mode="json") for c in contents]).encode())
+        if size > self.settings.probe_input_token_allowance:
+            raise ProbeFailure("input_allowance_exceeded")
+        if (self.model_requests >= self.model_request_limit
+                or self.tokens + self.per_request_tokens > self.settings.max_run_tokens
+                or self.cost + self.per_request_cost > self.settings.max_estimated_run_cost):
+            raise ProbeFailure("probe_budget_exhausted")
+        self.model_requests += 1
+        self.tokens += self.per_request_tokens
+        self.cost += self.per_request_cost
+
+    def reserve_tool(self, *, includes_lab_request: bool = False):
+        self.remaining_timeout()
+        if self.tool_calls >= self.tool_call_limit:
+            raise ProbeFailure("tool_budget_exhausted")
+        if includes_lab_request:
+            self.reserve_lab()
+        self.tool_calls += 1
+
+    def reserve_lab(self):
+        self.remaining_timeout()
+        if self.lab_requests >= self.lab_request_limit:
+            raise ProbeFailure("lab_budget_exhausted")
+        self.lab_requests += 1
+
+
+class ProbeLimits(LocalAttemptLimits):
+    """Phase 0 probes require enough allowance for the entire experiment."""
+
+    def __init__(self, settings: LiveProbeSettings, *, model_request_limit: int = 2):
+        if model_request_limit not in (1, 2):
+            raise ValueError("unsupported model request limit")
+        super().__init__(settings)
+        self.model_request_limit = model_request_limit
+        self.tool_call_limit = self.lab_request_limit = 1
         if (settings.max_model_turns < model_request_limit
                 or model_request_limit * self.per_request_tokens > settings.max_run_tokens
                 or model_request_limit * self.per_request_cost > settings.max_estimated_run_cost):
@@ -89,32 +134,9 @@ class ProbeLimits:
         if self.deadline - time.monotonic() < self.settings.probe_request_timeout_seconds:
             raise ProbeFailure("insufficient_probe_time")
 
-    def reserve_model(self, contents):
+    def remaining_timeout(self) -> float:
         self.check_time()
-        # UTF-8 serialized bytes conservatively bound text/signature input tokens
-        # for this tiny probe; reject oversized history before the send.
-        size = len(json.dumps([c.model_dump(mode="json") for c in contents]).encode())
-        if size > self.settings.probe_input_token_allowance:
-            raise ProbeFailure("input_allowance_exceeded")
-        if (self.model_requests >= min(self.model_request_limit, self.settings.max_model_turns)
-                or self.tokens + self.per_request_tokens > self.settings.max_run_tokens
-                or self.cost + self.per_request_cost > self.settings.max_estimated_run_cost):
-            raise ProbeFailure("probe_budget_exhausted")
-        self.model_requests += 1
-        self.tokens += self.per_request_tokens
-        self.cost += self.per_request_cost
-
-    def reserve_tool(self):
-        self.check_time()
-        if self.tool_calls >= min(1, self.settings.max_tool_calls):
-            raise ProbeFailure("tool_budget_exhausted")
-        self.tool_calls += 1
-
-    def reserve_lab(self):
-        self.check_time()
-        if self.lab_requests >= min(1, self.settings.max_lab_http_requests):
-            raise ProbeFailure("lab_budget_exhausted")
-        self.lab_requests += 1
+        return self.settings.probe_request_timeout_seconds
 
 
 def model_client(settings: LiveProbeSettings, *, credentials=None, transport=None):
@@ -290,6 +312,7 @@ async def generate_once(client, settings, limits, contents, config, *, accountin
     saved = None
     if accounting is None:
         limits.reserve_model(material)
+        timeout = limits.remaining_timeout()
     else:
         if config.automatic_continuation is not False or not config.automatic_function_calling.disable:
             raise ProbeFailure("automatic_execution_must_be_disabled")
