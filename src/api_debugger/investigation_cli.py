@@ -37,6 +37,7 @@ class DemoTransport:
         elif self.turn == 2:
             previous = self.responses(contents)["context"]
             delivery_ref = next(ref for ref in previous["evidence_refs"] if ":delivery:" in ref)
+            self.baseline_revision = previous["data"]["baseline_revision"]
             parts = [
                 self.call("inspect_event_delivery", {"delivery_ref": delivery_ref}, "delivery"),
                 self.call("search_docs", {
@@ -51,14 +52,16 @@ class DemoTransport:
             hit = next(hit for hit in docs["data"]["results"] if hit["api_version"] == "v1"
                        and "matching the subscription" in hit["excerpt"])
             refs = [delivery["evidence_refs"][0], hit["chunk_id"]]
-            parts = [self.call("finish_investigation", {
-                "outcome_proposal": "diagnosis",
+            parts = [self.call("propose_config_patch", {
+                "base_config_revision": self.baseline_revision,
+                "changes": [{"path": "/event_type", "value": "customer.updated"}],
                 "explanation": (
                     f"The observed subscription is for {subscription}. The v1 delivery contract "
                     "returns events matching that subscription, which explains the missing customer.updated events."
                 ),
                 "evidence_refs": refs,
-            }, "finish")]
+                "expected_effect": "The subscribed customer update is delivered and applied to the imported record.",
+            }, "proposal")]
         else:
             raise AssertionError("unexpected demo turn")
         return httpx.Response(200, json={"candidates": [{
@@ -82,7 +85,7 @@ def demo_settings() -> LiveProbeSettings:
         agent_model_id="scripted-gemini", agent_model_api_version="v1",
         google_cloud_project="local-demo", google_cloud_location="global",
         langgraph_strict_msgpack="true",
-        max_model_turns=3, max_tool_calls=3, max_trials=1, max_lab_http_requests=1,
+        max_model_turns=3, max_tool_calls=3, max_trials=1, max_lab_http_requests=18,
         max_run_tokens=150_000, max_model_output_tokens=1_024, max_attempts_per_request=1,
         max_active_seconds=30, max_estimated_run_cost=Decimal("0.50"),
         probe_request_timeout_seconds=5, probe_input_token_allowance=48_000,

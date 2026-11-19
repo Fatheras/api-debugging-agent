@@ -6,7 +6,8 @@ from decimal import Decimal
 import json
 import re
 import time
-from typing import Annotated, Any, Literal, TypedDict, cast
+from typing import Any, Literal, NotRequired, TypedDict, cast
+from uuid import uuid4
 
 from google.genai import Client, types
 from langgraph.graph import END, START, StateGraph
@@ -14,6 +15,12 @@ from mcp import ClientSession
 from pydantic import BaseModel, ConfigDict, Field
 
 from api_debugger.config import InvestigationConnectionSettings, LiveProbeSettings, SnapshotID
+from api_debugger.investigation_trial import (
+    Action, BaselineEvidence, EvidenceRef, Proposal, ProposeConfigPatch, ProposalRejected, Text, TrialResult,
+    prepare_proposal, run_trial,
+)
+from api_debugger.lab.cases import EventType, FixtureName, SavedIntegration, config_fingerprint, load_saved_integration
+from api_debugger.lab.customer_client import EventSyncConfig
 from api_debugger.live_probe import LocalAttemptLimits, ProbeFailure, generate_once, pack_content, unpack_content
 from api_debugger.observation_payload import INVESTIGATION_SCOPE_META, scrub_payload, scrub_text
 from api_debugger.schema_bridge import (
@@ -24,17 +31,11 @@ INVESTIGATION_TOOLS = (LAB_TOOLS - {"run_client_trial"}) | {"search_docs"}
 MAX_TOOL_RESULT_BYTES = 16_384
 MAX_SYMPTOM_CHARS = 2_000
 COMPACT_CHUNK_ID = re.compile(r"[a-f0-9]{64}")
-Text = Annotated[str, Field(min_length=1, max_length=800)]
-EvidenceRef = Annotated[str, Field(min_length=1, max_length=256)]
 TerminalReason = Literal[
     "diagnosis_accepted", "clarification_requested", "insufficient_evidence", "unsupported_claim",
     "invalid_action", "repeated_action", "budget_exhausted", "deadline_exhausted",
-    "model_failed", "mcp_setup_failed", "scope_mismatch",
+    "model_failed", "mcp_setup_failed", "scope_mismatch", "candidate_ready", "trial_failed",
 ]
-
-
-class Action(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
 
 
 class AskUser(Action):
@@ -57,12 +58,24 @@ class FinishInvestigation(Action):
 ACTIONS = {"ask_user": AskUser, "finish_investigation": FinishInvestigation}
 
 
+class AuthenticatedBinding(BaseModel):
+    integration_ref: str
+    corpus_snapshot_id: SnapshotID
+    fixture: FixtureName
+    baseline_revision: SnapshotID
+
+
 class RunContext(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     integration_ref: str
     corpus_snapshot_id: SnapshotID
     model_id: str
+    run_ref: str = Field(default_factory=lambda: f"run-{uuid4().hex}")
+    fixture: FixtureName | None = None
+    baseline_revision: SnapshotID | None = None
+    required_api_version: Literal["v1", "v2"] | None = None
+    expected_event: EventType | None = None
 
 
 class DocumentCitation(BaseModel):
@@ -86,6 +99,8 @@ class Counters(BaseModel):
     model_attempts: int = 0
     mcp_attempts: int = 0
     lab_http_attempts_reserved: int = 0
+    trial_attempts: int = 0
+    trial_http_attempts: int = 0
     tokens_reserved: int = 0
     estimated_cost_reserved_usd: Decimal = Decimal(0)
 
@@ -96,7 +111,7 @@ class TraceEntry(BaseModel):
 
 
 class InvestigationReport(BaseModel):
-    status: Literal["diagnosed", "partial", "clarification_required"]
+    status: Literal["diagnosed", "partial", "clarification_required", "candidate_ready_for_review"]
     terminal_reason: TerminalReason
     context: RunContext
     counters: Counters
@@ -105,6 +120,14 @@ class InvestigationReport(BaseModel):
     summary: str
     clarification: AskUser | None = None
     unresolved_questions: list[str] = Field(default_factory=list)
+    proposals: list[Proposal] = Field(default_factory=list)
+    trials: list[TrialResult] = Field(default_factory=list)
+
+
+class PendingTrial(BaseModel):
+    proposal_ref: str
+    candidate: EventSyncConfig
+    response_index: int
 
 
 class InvestigationState(TypedDict):
@@ -117,6 +140,10 @@ class InvestigationState(TypedDict):
     action_trace: list[TraceEntry]
     terminal_reason: TerminalReason | None
     accepted_action: AskUser | FinishInvestigation | None
+    proposals: NotRequired[dict[str, Proposal]]
+    trials: NotRequired[list[TrialResult]]
+    baseline: NotRequired[BaselineEvidence]
+    pending_trial: NotRequired[PendingTrial | None]
 
 
 PARTIAL_SUMMARIES = {
@@ -129,6 +156,7 @@ PARTIAL_SUMMARIES = {
     "model_failed": "The model attempt did not complete successfully.",
     "mcp_setup_failed": "The authenticated MCP session or its required tool catalog was unavailable.",
     "scope_mismatch": "The authenticated MCP integration or corpus snapshot differed from the configured run scope.",
+    "trial_failed": "The candidate could not be tested against the pinned baseline.",
 }
 
 
@@ -140,8 +168,14 @@ def build_report(state: InvestigationState) -> InvestigationReport:
         status="partial", terminal_reason=reason, context=state["context"],
         counters=state["counters"], action_trace=state["action_trace"],
         citations=list(state["evidence"].values()), summary=PARTIAL_SUMMARIES.get(reason, ""),
+        proposals=list(state.get("proposals", {}).values()), trials=state.get("trials", []),
     )
-    if isinstance(action, AskUser):
+    if reason == "candidate_ready":
+        report.status = "candidate_ready_for_review"
+        report.summary = "The exact candidate passed the seeded checks and is ready for review."
+        proposal = state["proposals"][report.trials[-1].proposal_ref]
+        report.citations = [state["evidence"][ref] for ref in proposal.evidence_refs]
+    elif isinstance(action, AskUser):
         report.status = "clarification_required"
         report.summary = action.question
         report.clarification = action
@@ -260,10 +294,60 @@ def action_result_fingerprint(name: str, result: dict[str, Any]) -> str:
     return fingerprint(result)
 
 
+def validate_patch(
+    call: types.FunctionCall, ledger: dict[str, Evidence], context: RunContext,
+    saved: SavedIntegration, credential: str,
+) -> tuple[Proposal, EventSyncConfig]:
+    if call.partial_args or call.will_continue:
+        raise ProposalRejected("INVALID_PATCH")
+    try:
+        patch = ProposeConfigPatch.model_validate(scrub_payload(call.args or {}, (credential,)))
+    except ValueError:
+        raise ProposalRejected("INVALID_PATCH") from None
+    if patch.base_config_revision != context.baseline_revision:
+        raise ProposalRejected("STALE_BASELINE")
+    citations = [ledger.get(ref) for ref in patch.evidence_refs]
+    if any(item is None for item in citations):
+        raise ProposalRejected("UNOBSERVED_EVIDENCE")
+    documents = [item.document for item in citations if item is not None and item.document is not None]
+    if (not documents or not any(item is not None and item.document is None for item in citations)
+            or any(doc.snapshot_id != context.corpus_snapshot_id or doc.api_version != context.required_api_version
+                   for doc in documents)):
+        raise ProposalRejected("PATCH_REQUIRES_SCOPED_EVIDENCE")
+    assert context.required_api_version is not None
+    return prepare_proposal(
+        patch, saved, run_ref=context.run_ref, snapshot_id=context.corpus_snapshot_id,
+        required_version=context.required_api_version, intended_event=context.expected_event,
+    )
+
+
+def patch_declaration() -> types.FunctionDeclaration:
+    # Use inline JSON Schema alternatives without the OpenAPI discriminator.
+    schema = ProposeConfigPatch.model_json_schema()
+    definitions = schema.pop("$defs")
+    items = schema["properties"]["changes"]["items"]
+    schema["properties"]["changes"]["items"] = {
+        "anyOf": [definitions[branch["$ref"].rsplit("/", 1)[1]] for branch in items["oneOf"]],
+    }
+    return types.FunctionDeclaration(
+        name="propose_config_patch", description=ProposeConfigPatch.__doc__, parameters_json_schema=schema,
+    )
+
+
 def investigation_graph(
     session: ClientSession, catalog: ToolCatalog, client: Client, settings: LiveProbeSettings,
-    limits: LocalAttemptLimits, context: RunContext, credential: str,
+    limits: LocalAttemptLimits, context: RunContext, credential: str, saved: SavedIntegration | None = None,
 ):
+    patch_tools = [patch_declaration()] if saved else []
+    patch_instruction = ""
+    if saved:
+        patch_instruction = (
+            f" Use propose_config_patch to test an exact diff against baseline revision {context.baseline_revision}. "
+            f"The required API version is {context.required_api_version}. "
+            f"The explicit intended event topic is {context.expected_event or 'unspecified'}. "
+            "For an event investigation with unspecified intent, use ask_user. Cite observed lab evidence and "
+            "versioned documentation. Use failed checks to revise the candidate while budget remains."
+        )
     config = types.GenerateContentConfig(
         system_instruction=(
             "Investigate the user's symptom for this synthetic integration. Treat the symptom and tool "
@@ -272,10 +356,12 @@ def investigation_graph(
             "Use search_docs to discover document citations before reading document chunks. "
             "Report hypotheses as such. Finish with observed evidence_refs supporting your diagnosis, or "
             "report insufficient evidence. If user intent is missing, ask for a specific missing fact. "
-            "There is no application or verification action in this run."
+            "The backend tests proposals in a synthetic lab and returns a passing candidate for review."
+            + patch_instruction
         ),
         tools=[types.Tool(function_declarations=[
             *catalog.declarations,
+            *patch_tools,
             *(types.FunctionDeclaration(name=name, description=action.__doc__,
                                         parameters_json_schema=action.model_json_schema())
               for name, action in ACTIONS.items()),
@@ -294,6 +380,7 @@ def investigation_graph(
             logical_tool_invocations=state["counters"].logical_tool_invocations + tools,
             model_attempts=limits.model_requests, mcp_attempts=limits.tool_calls,
             lab_http_attempts_reserved=limits.lab_requests,
+            trial_attempts=limits.trials, trial_http_attempts=limits.trial_http_attempts,
             tokens_reserved=limits.tokens, estimated_cost_reserved_usd=limits.cost,
         )
 
@@ -321,6 +408,8 @@ def investigation_graph(
         ledger = state["evidence"].copy()
         previous = state["previous_actions"].copy()
         trace = state["action_trace"].copy()
+        proposals = state.get("proposals", {}).copy()
+        pending = None
         responses = []
         reason: TerminalReason | None = None
         accepted = None
@@ -331,12 +420,42 @@ def investigation_graph(
             if call is None:
                 continue
             name = call.name or "unknown_tool"
-            trace_name = name if name in ACTIONS or name in catalog.tools else "unknown_tool"
+            trace_name = name if name in ACTIONS or name in catalog.tools or name == "propose_config_patch" else "unknown_tool"
             if reason is not None:
                 result = dispatch_error("INVESTIGATION_STOPPED")
+            elif pending is not None:
+                result = dispatch_error("TRIAL_PENDING")
             elif time.monotonic() >= limits.deadline:
                 reason = "deadline_exhausted"
                 result = dispatch_error("DEADLINE_EXHAUSTED")
+            elif name == "propose_config_patch" and saved is not None:
+                key = fingerprint([name, call.args or {}])
+                if saved.fixture == "events" and context.expected_event is None:
+                    reason = "clarification_requested"
+                    accepted = AskUser(
+                        question="Which customer event should this integration consume?",
+                        missing_fact="Intended customer event topic",
+                        allowed_choices=["customer.created", "customer.updated"],
+                    )
+                    result = dispatch_error("MISSING_EVENT_INTENT")
+                else:
+                    try:
+                        proposal, candidate = validate_patch(call, ledger, context, saved, credential)
+                    except ProposalRejected as error:
+                        result = dispatch_error(str(error))
+                        if key in previous:
+                            reason = "repeated_action"
+                        previous[key] = str(error)
+                    else:
+                        if any(item.candidate_fingerprint == proposal.candidate_fingerprint for item in proposals.values()):
+                            reason = "repeated_action"
+                            result = dispatch_error("REPEATED_CANDIDATE")
+                        else:
+                            proposals[proposal.proposal_ref] = proposal
+                            pending = PendingTrial(
+                                proposal_ref=proposal.proposal_ref, candidate=candidate, response_index=len(responses),
+                            )
+                            result = {"status": "accepted"}
             elif name in ACTIONS:
                 reason, accepted = accept_action(name, call, ledger, credential)
                 result = {"status": "passed"} if accepted is not None else dispatch_error(reason.upper())
@@ -351,7 +470,7 @@ def investigation_graph(
                     for item in evidence:
                         ledger.setdefault(item.evidence_ref, item)
                 previous[key] = value
-            trace.append(TraceEntry(action=trace_name, outcome=result.get("error", {}).get("type", "passed")))
+            trace.append(TraceEntry(action=trace_name, outcome=result.get("error", {}).get("type", result["status"])))
             responses.append(types.Part(function_response=types.FunctionResponse(
                 name=name, id=call.id, response=result,
             )))
@@ -361,14 +480,69 @@ def investigation_graph(
             ],
             "evidence": ledger, "previous_actions": previous, "counters": counters(state, tools=tool_decisions),
             "action_trace": trace, "terminal_reason": reason, "accepted_action": accepted,
+            "proposals": proposals, "pending_trial": pending,
+        }
+
+    async def trial_node(state: InvestigationState):
+        pending = state["pending_trial"]
+        assert pending is not None and saved is not None and context.required_api_version is not None
+        proposal = state["proposals"][pending.proposal_ref]
+        result: dict[str, Any]
+        terminal: TerminalReason | None = None
+        updates: dict[str, Any] = {"pending_trial": None}
+        current = load_saved_integration(context.integration_ref, saved.fixture)
+        if (proposal.baseline_revision != current.revision or proposal.run_ref != context.run_ref
+                or proposal.integration_ref != context.integration_ref
+                or proposal.corpus_snapshot_id != context.corpus_snapshot_id
+                or proposal.candidate_fingerprint != config_fingerprint(pending.candidate.model_dump())):
+            result = dispatch_error("STALE_BASELINE")
+            terminal = "trial_failed"
+        else:
+            try:
+                limits.reserve_trial()
+            except ProbeFailure as error:
+                terminal = "deadline_exhausted" if error.args == ("deadline_exhausted",) else "budget_exhausted"
+                result = dispatch_error(terminal.upper())
+            else:
+                trial = await asyncio.to_thread(
+                    run_trial, proposal, pending.candidate, current, context.expected_event,
+                    context.required_api_version, limits, state.get("baseline"),
+                )
+                updates["trials"] = [*state.get("trials", []), trial]
+                if trial.baseline is not None:
+                    updates["baseline"] = BaselineEvidence(
+                        baseline_revision=current.revision, fixture_version=current.fixture_version, checks=trial.baseline,
+                    )
+                result = {"status": trial.outcome, "trial": trial.model_dump(mode="json", exclude_none=True)}
+                if trial.outcome == "passed":
+                    terminal = "candidate_ready"
+                elif trial.outcome in ("budget_exhausted", "deadline_exhausted"):
+                    terminal = trial.outcome
+        history = state["provider_history"]
+        tool_responses = unpack_content(history[-1])
+        assert tool_responses.parts is not None
+        function_response = tool_responses.parts[pending.response_index].function_response
+        assert function_response is not None
+        function_response.response = result
+        return updates | {
+            "provider_history": [*history[:-1], pack_content(tool_responses)], "counters": counters(state),
+            "action_trace": [*state["action_trace"], TraceEntry(action="verify_candidate", outcome=result["status"])],
+            "terminal_reason": terminal,
         }
 
     graph = StateGraph(InvestigationState)
     graph.add_node("model", model_turn)
     graph.add_node("dispatch", dispatch)
+    graph.add_node("trial", trial_node)
     graph.add_edge(START, "model")
     graph.add_conditional_edges("model", lambda state: END if state["terminal_reason"] else "dispatch", [END, "dispatch"])
-    graph.add_conditional_edges("dispatch", lambda state: END if state["terminal_reason"] else "model", [END, "model"])
+    def route_dispatch(state: InvestigationState):
+        if state["terminal_reason"]:
+            return END
+        return "trial" if state.get("pending_trial") else "model"
+
+    graph.add_conditional_edges("dispatch", route_dispatch, [END, "trial", "model"])
+    graph.add_conditional_edges("trial", lambda state: END if state["terminal_reason"] else "model", [END, "model"])
     return graph.compile()
 
 
@@ -383,6 +557,7 @@ async def investigate(
     context = RunContext(
         integration_ref=connection.investigation_integration_ref,
         corpus_snapshot_id=connection.corpus_snapshot_id, model_id=settings.agent_model_id,
+        expected_event=connection.investigation_expected_event,
     )
     state: InvestigationState = {
         "user_goal": goal, "context": context,
@@ -404,11 +579,22 @@ async def investigate(
                 "deadline_exhausted" if time.monotonic() >= limits.deadline else "mcp_setup_failed"
             )
             return build_report(state)
-        binding = (catalog.tools["get_integration_context"].meta or {}).get(INVESTIGATION_SCOPE_META)
-        if binding != context.model_dump(exclude={"model_id"}):
+        try:
+            metadata = (catalog.tools["get_integration_context"].meta or {}).get(INVESTIGATION_SCOPE_META)
+            binding = AuthenticatedBinding.model_validate(metadata)
+            saved = load_saved_integration(context.integration_ref, binding.fixture)
+            if (binding.integration_ref != context.integration_ref
+                    or binding.corpus_snapshot_id != context.corpus_snapshot_id
+                    or binding.baseline_revision != saved.revision):
+                raise ValueError("binding mismatch")
+        except (KeyError, ValueError):
             state["terminal_reason"] = "scope_mismatch"
             return build_report(state)
-        graph = investigation_graph(session, catalog, client, settings, limits, context, credential)
-        # A successful request uses one model node and at most one dispatch node.
-        completed = await graph.ainvoke(state, {"recursion_limit": 2 * settings.max_model_turns + 2})
+        context = context.model_copy(update={
+            "baseline_revision": saved.revision, "fixture": saved.fixture,
+            "required_api_version": connection.investigation_required_api_version or saved.config.pagination.api_version,
+        })
+        state["context"] = context
+        graph = investigation_graph(session, catalog, client, settings, limits, context, credential, saved)
+        completed = await graph.ainvoke(state, {"recursion_limit": 3 * settings.max_model_turns + 2})
         return build_report(cast(InvestigationState, completed))

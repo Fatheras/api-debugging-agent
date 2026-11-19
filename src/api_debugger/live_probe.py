@@ -68,6 +68,7 @@ class LocalAttemptLimits:
         self.lab_request_limit = settings.max_lab_http_requests
         self.deadline = time.monotonic() + settings.max_active_seconds
         self.model_requests = self.tool_calls = self.lab_requests = 0
+        self.trials = self.trial_http_attempts = 0
         self.server_invocations = 0
         self.tokens = 0
         self.cost = Decimal(0)
@@ -113,6 +114,18 @@ class LocalAttemptLimits:
         if self.lab_requests >= self.lab_request_limit:
             raise ProbeFailure("lab_budget_exhausted")
         self.lab_requests += 1
+
+    def reserve_trial(self) -> None:
+        self.remaining_timeout()
+        if self.trials >= self.settings.max_trials or self.lab_requests >= self.lab_request_limit:
+            raise ProbeFailure("trial_budget_exhausted")
+        self.trials += 1
+
+    def before_trial_request(self, timeout: float) -> float:
+        bounded_timeout = min(timeout, self.remaining_timeout())
+        self.reserve_lab()
+        self.trial_http_attempts += 1
+        return bounded_timeout
 
 
 class ProbeLimits(LocalAttemptLimits):

@@ -7,6 +7,8 @@ from typing import Annotated, Literal, Self
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from api_debugger.lab.cases import EventType, FixtureName
+
 Identifier = Annotated[str, Field(min_length=1, max_length=256)]
 Count = Annotated[int, Field(gt=0, le=1_000_000)]
 
@@ -63,6 +65,8 @@ class LocalMCPSettings(CorpusReadSettings):
     mcp_port: Annotated[int, Field(ge=1, le=65535)] = 8765
     mcp_primary_corpus_scopes: tuple[CorpusScope, ...] = ("public",)
     mcp_secondary_corpus_scopes: tuple[CorpusScope, ...] = ("public",)
+    mcp_primary_fixture: FixtureName = "events"
+    mcp_secondary_fixture: FixtureName = "events"
 
     @field_validator("mcp_local_token", "mcp_secondary_token")
     @classmethod
@@ -123,6 +127,8 @@ class InvestigationConnectionSettings(LocalDependencySettings):
     mcp_service_credential: SecretStr = Field()
     investigation_integration_ref: Identifier
     corpus_snapshot_id: SnapshotID
+    investigation_expected_event: EventType | None = None
+    investigation_required_api_version: Literal["v1", "v2"] | None = None
 
 
 class LiveWorkerSettings(CommonSettings):

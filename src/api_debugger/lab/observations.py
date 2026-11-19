@@ -1,5 +1,6 @@
 """Snapshot the observations of a completed local customer event sync."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from api_debugger.lab.customer_api import CustomerAPI, RequestObservation
@@ -57,16 +58,30 @@ def run_local_sync(
 ) -> tuple[IntegrationObservation, EventSyncResult]:
     scenario = EventScenario(seed=seed)
     saved_config = scenario.config if config is None else config
-    with scenario.api.serve() as base_url:
-        result = CustomerClient(base_url).sync_customer_events(saved_config)
+    result = run_seeded_client(scenario.api, saved_config, event_sync=True)
+    assert isinstance(result, EventSyncResult)
     return capture_sync(integration_ref, scenario.api, saved_config, result), result
 
 
-def run_local_probe(seed: int, config: PaginationConfig, cursor: str | None) -> RequestObservation:
-    scenario = EventScenario(seed=seed)
-    with scenario.api.serve() as base_url:
+def run_seeded_client(
+    api: CustomerAPI, config: EventSyncConfig, *, event_sync: bool,
+    before_request: Callable[[float], float] | None = None,
+    observe_page: Callable[[str | None, object], None] | None = None,
+) -> EventSyncResult | list[dict]:
+    with api.serve() as base_url:
+        client = CustomerClient(base_url, before_request, observe_page)
+        if event_sync:
+            return client.sync_customer_events(config)
+        return client.import_customers(config.pagination)
+
+
+def run_local_probe(
+    seed: int, config: PaginationConfig, cursor: str | None, *, api: CustomerAPI | None = None,
+) -> RequestObservation:
+    api = api if api is not None else EventScenario(seed=seed).api
+    with api.serve() as base_url:
         status = CustomerClient(base_url).probe_customer_page(config, cursor)
-    observation, = scenario.api.request_observations
+    observation, = api.request_observations
     if observation.status != status:
         raise RuntimeError("probe observation mismatch")
     return observation

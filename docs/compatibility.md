@@ -226,6 +226,15 @@ citations. The evaluation measures retrieval on this snapshot.
 
 See the [local investigation command](../README.md#run-a-local-investigation).
 
+### Phase 4 isolated candidate trial (2026-11-19)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| Seeded CLI trial | passed | The Gemini stub cited the MCP delivery and the v1 corpus contract, then proposed `/event_type` from `customer.created` to `customer.updated`. The baseline missed the intended event, the candidate delivered and consumed it with all five expected records and values, the healthy one-page regression passed, and a fresh repeat of the baseline reproduced the miss. The report returned `candidate_ready_for_review` with three model attempts, three MCP attempts, and 18 real loopback HTTP attempts across the four lab runs. |
+| Focused frozen tests | passed | The targeted investigation, trial, Phase 1, MCP observation, probe-limit, and preflight invocation reported **165 passed, 1 setup error in 6.33s** because local PostgreSQL was stopped. After starting the Compose service, the seeded CLI test passed in **3.56s**. Checks covered selector, pagination, and event patches, invalid evidence and stale baseline refusal, failed-check feedback, baseline reuse, and trial and HTTP limits before further dispatch. |
+| Whitespace | passed | `git diff --check` exited 0. |
+| Billable Gemini and verified application | not_run | The seeded demo used the scripted transport and an isolated configuration copy. Approval and application are deferred. |
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in

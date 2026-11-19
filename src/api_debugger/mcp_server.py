@@ -28,8 +28,11 @@ from starlette.types import Message, Receive, Scope, Send
 
 from api_debugger.config import LocalMCPSettings
 from api_debugger.corpus_sources import CorpusError
+from api_debugger.lab.cases import FixtureName, SavedIntegration, load_saved_integration
 from api_debugger.lab.customer_api import ObservedRoute, RequestObservation
-from api_debugger.lab.observations import DeliveryObservation, IntegrationObservation, run_local_probe, run_local_sync
+from api_debugger.lab.observations import (
+    DeliveryObservation, IntegrationObservation, run_local_probe, run_local_sync, run_seeded_client,
+)
 from api_debugger.lab.version_scenario import VERSION_FIXTURE_VERSION
 from api_debugger.mcp_transport import loopback_config
 from api_debugger.observation_payload import INVESTIGATION_SCOPE_META, envelope, scrub_payload, scrub_text
@@ -137,6 +140,11 @@ class IntegrationScope:
     evidence: dict[str, str] = field(default_factory=dict)
     diagnostic_lock: Lock = field(default_factory=Lock)
     corpus_scopes: tuple[str, ...] = ("public",)
+    fixture: FixtureName = "events"
+
+    @property
+    def saved(self) -> SavedIntegration:
+        return SavedIntegration(self.snapshot.integration_ref, self.fixture, self.seed, self.snapshot.config)
 
 
 def request_metadata(row: RequestObservation) -> dict[str, object]:
@@ -214,9 +222,17 @@ def diagnostic_data(scope: IntegrationScope, args: ProbeArguments | TrialArgumen
     snapshot = scope.snapshot
     try:
         if isinstance(args, ProbeArguments):
-            request = run_local_probe(scope.seed, snapshot.config.pagination, args.cursor)
+            request = run_local_probe(
+                scope.seed, snapshot.config.pagination, args.cursor, api=scope.saved.new_scenario().api,
+            )
             return {"operation": args.operation} | request_details(request)
 
+        if scope.fixture != "events":
+            scenario = scope.saved.new_scenario()
+            records = run_seeded_client(scenario.api, snapshot.config, event_sync=False)
+            assert isinstance(records, list)
+            return {"mode": args.mode, "outcome": "completed", "request_count": len(scenario.api.request_observations),
+                    "customer_count": len(records), "delivery_count": 0, "deliveries": []}
         trial, result = run_local_sync(snapshot.integration_ref, scope.seed, snapshot.config)
         return {
             "mode": args.mode, "outcome": "completed", "request_count": len(trial.requests),
@@ -371,6 +387,8 @@ def observation_app(
         binding = {INVESTIGATION_SCOPE_META: {
             "integration_ref": scope.snapshot.integration_ref,
             "corpus_snapshot_id": corpus.snapshot_id if corpus is not None else None,
+            "fixture": scope.fixture,
+            "baseline_revision": scope.saved.revision,
         }}
         return [
             types.Tool(name=name, description=description, inputSchema=model.model_json_schema(),
@@ -401,6 +419,10 @@ def observation_app(
                 payload = await run_in_threadpool(search_docs, corpus, scope, args)
             else:
                 payload = read_observation(scope.snapshot, args, cursor_key, tool_names)
+                if isinstance(args, ContextArguments):
+                    data = payload["data"]
+                    assert isinstance(data, dict)
+                    data.update(fixture=scope.fixture, baseline_revision=scope.saved.revision)
             payload = scrub_payload(payload, credentials)
         except (ValidationError, OverflowError):
             payload = envelope({"code": "INVALID_ARGUMENT"}, status="error")
@@ -474,14 +496,15 @@ def serve_local_mcp() -> int:
             from api_debugger.corpus_retrieval import CorpusRetriever
 
             corpus = CorpusRetriever(settings)
-        primary, _ = run_local_sync("lab-demo", 42)
+        primary = load_saved_integration("lab-demo", settings.mcp_primary_fixture)
         scopes = {settings.mcp_local_token.get_secret_value(): IntegrationScope(
-            primary, 42, corpus_scopes=settings.mcp_primary_corpus_scopes,
+            primary.observe(), primary.seed, corpus_scopes=settings.mcp_primary_corpus_scopes, fixture=primary.fixture,
         )}
         if settings.mcp_secondary_token is not None:
-            secondary, _ = run_local_sync("lab-secondary", 43)
+            secondary = load_saved_integration("lab-secondary", settings.mcp_secondary_fixture)
             scopes[settings.mcp_secondary_token.get_secret_value()] = IntegrationScope(
-                secondary, 43, corpus_scopes=settings.mcp_secondary_corpus_scopes,
+                secondary.observe(), secondary.seed, corpus_scopes=settings.mcp_secondary_corpus_scopes,
+                fixture=secondary.fixture,
             )
         config = loopback_config(observation_app(scopes, corpus), settings.mcp_port, standalone=True)
         uvicorn.Server(config).run()

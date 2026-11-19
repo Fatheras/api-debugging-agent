@@ -44,21 +44,33 @@ def test_seeded_cli_investigation(checkpoint_database, monkeypatch, capsys):
         monkeypatch.setenv("MCP_SERVER_URL", url)
         monkeypatch.setenv("MCP_SERVICE_CREDENTIAL", PRIMARY)
         monkeypatch.setenv("INVESTIGATION_INTEGRATION_REF", "lab-demo")
+        monkeypatch.setenv("INVESTIGATION_EXPECTED_EVENT", "customer.updated")
         monkeypatch.setenv("CORPUS_SNAPSHOT_ID", snapshot)
         assert main(["investigate", "--demo", DEMO_SYMPTOM]) == 0
         output = capsys.readouterr().out
         report = json.loads(output)
-        assert report["status"] == "diagnosed"
-        assert report["terminal_reason"] == "diagnosis_accepted"
+        assert report["status"] == "candidate_ready_for_review"
+        assert report["terminal_reason"] == "candidate_ready"
         assert report["counters"]["model_attempts"] == 3
         assert report["counters"]["mcp_attempts"] == 3
+        assert report["counters"]["trial_attempts"] == 1
+        assert report["counters"]["trial_http_attempts"] == 18
         assert [item["action"] for item in report["action_trace"]] == [
-            "get_integration_context", "inspect_event_delivery", "search_docs", "finish_investigation",
+            "get_integration_context", "inspect_event_delivery", "search_docs", "propose_config_patch", "verify_candidate",
         ]
-        assert "customer.created" in report["summary"]
+        proposal, = report["proposals"]
+        trial, = report["trials"]
+        assert proposal["diff"] == [{"path": "/event_type", "before": "customer.created", "after": "customer.updated"}]
+        assert proposal["candidate_fingerprint"] == trial["candidate_fingerprint"]
+        assert trial["baseline"]["received_topics"] == ["customer.created"]
+        assert trial["baseline"]["event_delivered"] is False and trial["baseline"]["event_consumed"] is False
+        assert trial["candidate"]["received_topics"] == ["customer.updated"]
+        assert trial["candidate"]["event_delivered"] is True and trial["candidate"]["event_consumed"] is True
+        assert trial["candidate"]["record_values"] is True and trial["healthy_regression"]["record_values"] is True
+        assert trial["reproduced"] is True and trial["baseline"] == trial["repeat_baseline"]
         assert len(outbound) == 3
         declared = {tool["name"] for tool in outbound[0]["tools"][0]["functionDeclarations"]}
-        assert {"ask_user", "finish_investigation", "get_integration_context", "search_docs"} <= declared
+        assert {"ask_user", "finish_investigation", "get_integration_context", "search_docs", "propose_config_patch"} <= declared
         assert "run_client_trial" not in declared
 
         previous = outbound[1]["contents"]

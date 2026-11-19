@@ -180,6 +180,7 @@ a local bearer credential.
 ```bash
 export CORPUS_READ_DATABASE_URL=postgresql://checkpoint:checkpoint-local@127.0.0.1:55432/checkpoint_probe
 export CORPUS_SNAPSHOT_ID='<snapshot_id from docs-index>'
+export MCP_PRIMARY_FIXTURE=events
 export MCP_LOCAL_TOKEN="$(uv run --offline --frozen python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 uv run --offline --frozen python -m api_debugger.cli serve-mcp
 ```
@@ -193,17 +194,24 @@ export CORPUS_SNAPSHOT_ID='<same snapshot_id>'
 export MCP_SERVICE_CREDENTIAL='<same MCP_LOCAL_TOKEN>'
 export MCP_SERVER_URL=http://127.0.0.1:8765/mcp
 export INVESTIGATION_INTEGRATION_REF=lab-demo
+export INVESTIGATION_EXPECTED_EVENT=customer.updated
 uv run --offline --frozen python -m api_debugger.cli investigate --demo \
   'Customer updates are missing from the sync. The integration should consume customer.updated.'
 ```
 
-The demo uses three model attempts and three MCP calls with no cloud credentials
-or billing. It observes the saved subscription and retrieves the v1 delivery
-contract from PostgreSQL through MCP. The JSON report includes the action trace,
-attempt counters, and cited observation and document references. Its status is
-`diagnosed`, `partial`, or `clarification_required`. A diagnosis means the
-backend accepted an explanation with observed citations. Verification of an
-applied change is a later step.
+The demo uses three model attempts, three MCP calls, and one synthetic trial
+with no cloud credentials or billing. It observes the saved subscription,
+retrieves the v1 delivery contract, and proposes `/event_type` changing from
+`customer.created` to `customer.updated`. The runner tests the baseline, exact
+candidate, healthy one-page regression, and original baseline on four
+independent loopback fixtures. The report shows the original missed update,
+successful delivery and consumption by the candidate, and the repeat baseline
+that still misses the update. It includes the exact diff, candidate fingerprint,
+citations, and 18 lab HTTP attempts.
+
+`candidate_ready_for_review` means that the exact candidate passed the synthetic
+checks. Approval and application come later. The other report statuses are
+`diagnosed`, `partial`, and `clarification_required`.
 
 Pass `--live` in place of `--demo` to authorize Gemini requests for an arbitrary
 symptom. Set the verified target, ADC, pricing and explicit budget variables
@@ -213,3 +221,14 @@ reservations with one transport attempt per decision. MCP discovery verifies
 the configured integration and snapshot before inference. Model and MCP calls
 use the smaller of the per-request timeout and remaining active time. The
 authenticated MCP server controls which corpus scopes are searchable.
+
+Set `MCP_PRIMARY_FIXTURE=pagination` or `MCP_PRIMARY_FIXTURE=version` on the
+server to investigate the other Phase 1 scenarios with `--live`. The agent
+can propose bounded changes to `/pagination/records_path`,
+`/pagination/continuation_token_field`, `/pagination/cursor_parameter`,
+`/pagination/max_requests`, and `/event_type` as applicable. The saved API
+version is pinned. Set `INVESTIGATION_REQUIRED_API_VERSION` to assert an explicit
+version requirement. Set `INVESTIGATION_EXPECTED_EVENT` when the user has
+specified which event the integration must consume. Missing event intent calls
+for clarification before a trial. The backend uses the same trial and HTTP
+budgets for checks and regressions as for the baseline and candidate.

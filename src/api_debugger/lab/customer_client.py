@@ -1,12 +1,13 @@
 """Configurable HTTP pagination client for the synthetic customer contract."""
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from copy import deepcopy
 from typing import Literal
 from urllib.parse import urlencode
 from urllib.error import HTTPError
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, OpenerDirector, ProxyHandler, Request, build_opener
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -54,6 +55,13 @@ class EventSyncResult:
 @dataclass(frozen=True)
 class CustomerClient:
     base_url: str
+    before_request: Callable[[float], float] | None = None
+    observe_page: Callable[[str | None, object], None] | None = None
+
+    def open_request(self, opener: OpenerDirector, request: str | Request, timeout: float):
+        if self.before_request is not None:
+            timeout = self.before_request(timeout)
+        return opener.open(request, timeout=timeout)
 
     def customer_page_url(self, config: PaginationConfig, cursor: str | None, cursor_parameter: str) -> str:
         url = f"{self.base_url}/{config.api_version}/customers"
@@ -65,7 +73,7 @@ class CustomerClient:
         """Send one documented list request and observe the status without reading a body."""
         url = self.customer_page_url(config, cursor, "cursor")
         try:
-            with local_opener().open(url, timeout=config.timeout_seconds) as response:
+            with self.open_request(local_opener(), url, config.timeout_seconds) as response:
                 return response.status
         except HTTPError as exc:
             exc.close()
@@ -88,7 +96,7 @@ class CustomerClient:
                 self.base_url + path, data=json.dumps(payload).encode("utf-8"),
                 headers={"Content-Type": "application/json"}, method="POST",
             )
-            with opener.open(request, timeout=config.pagination.timeout_seconds) as response:
+            with self.open_request(opener, request, config.pagination.timeout_seconds) as response:
                 return json.load(response)
 
         subscription = post("/v1/subscriptions", {"event_type": config.event_type})
@@ -119,8 +127,10 @@ class CustomerClient:
         cursor = None
         for _ in range(config.max_requests):
             url = self.customer_page_url(config, cursor, config.cursor_parameter)
-            with opener.open(url, timeout=config.timeout_seconds) as response:
+            with self.open_request(opener, url, config.timeout_seconds) as response:
                 page = json.load(response)
+            if self.observe_page is not None:
+                self.observe_page(cursor, page)
             records = page
             for key in config.records_path.split("."):
                 if not isinstance(records, dict) or key not in records:
