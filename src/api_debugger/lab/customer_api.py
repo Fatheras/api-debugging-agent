@@ -38,6 +38,7 @@ class CustomerAPI:
 
     pages: Mapping[str | None, dict]
     events: list[dict] = field(default_factory=list)
+    response_statuses: Mapping[str, int] = field(default_factory=dict)
     subscriptions: dict[str, str] = field(default_factory=dict, init=False)
     delivery_receipts: list[dict] = field(default_factory=list, init=False)
     request_targets: list[str] = field(default_factory=list, init=False)
@@ -57,6 +58,9 @@ class CustomerAPI:
                 api.request_targets.append(self.path)
                 request = urlsplit(self.path)
                 query = parse_qs(request.query, keep_blank_values=True)
+                if request.path in api.response_statuses:
+                    self.send_json(api.response_statuses[request.path], {"error": "service_declined_request"})
+                    return
                 if request.path == "/v1/event-types":
                     if query:
                         self.send_json(400, {"error": "invalid_query"})
@@ -89,6 +93,9 @@ class CustomerAPI:
             def do_POST(self) -> None:
                 api.request_targets.append(self.path)
                 request = urlsplit(self.path)
+                if request.path in api.response_statuses:
+                    self.send_json(api.response_statuses[request.path], {"error": "service_declined_request"})
+                    return
                 if request.path not in ("/v1/subscriptions", "/v1/event-deliveries"):
                     self.send_json(404, {"error": "unknown_path"})
                     return

@@ -22,11 +22,15 @@ def main(argv: list[str] | None = None) -> int:
         "--save-review", action="store_true",
         help="Persist a candidate_ready_for_review proposal to PostgreSQL for operator review",
     )
-    smoke = commands.add_parser("eval-smoke", help="Compare paired Phase 4 investigations on the local lab")
+    commands.add_parser("eval-validate", help="Validate the versioned evaluation suite without starting services")
+    smoke = commands.add_parser("eval-smoke", help="Compare paired investigations on the local lab")
     smoke_mode = smoke.add_mutually_exclusive_group(required=True)
     smoke_mode.add_argument("--stub", action="store_true", help="Use the nonbillable scripted Gemini transport")
     smoke_mode.add_argument("--live", action="store_true", help="Authorize bounded billable Gemini requests")
     smoke.add_argument("--max-runs", type=int, help="Total run cap, required for live mode")
+    selection = smoke.add_mutually_exclusive_group()
+    selection.add_argument("--case", action="append", help="Run this suite case ID (repeat for multiple cases)")
+    selection.add_argument("--split", choices=("development", "validation", "held-out"), help="Run an explicit suite split")
     migrate = commands.add_parser("db-migrate", help="Apply PostgreSQL migrations using OPERATOR_DATABASE_URL")
     migrate.add_argument("--include-corpus", action="store_true", help="Also ensure the pgvector corpus migration")
     seed = commands.add_parser("seed-integration", help="Seed a lab integration using OPERATOR_DATABASE_URL")
@@ -96,10 +100,14 @@ def main(argv: list[str] | None = None) -> int:
         from api_debugger.investigation_cli import run_investigation_cli
 
         return run_investigation_cli(args.symptom, demo=args.demo, save_review=args.save_review)
+    if args.command == "eval-validate":
+        from api_debugger.phase4_smoke import validate_suite_cli
+
+        return validate_suite_cli()
     if args.command == "eval-smoke":
         from api_debugger.phase4_smoke import run_smoke_cli
 
-        return run_smoke_cli(live=args.live, max_runs=args.max_runs)
+        return run_smoke_cli(live=args.live, max_runs=args.max_runs, case_ids=args.case, split=args.split)
     if args.command == "db-migrate":
         from api_debugger.review_cli import run_db_migrate_cli
 

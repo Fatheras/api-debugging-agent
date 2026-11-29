@@ -31,8 +31,9 @@ from api_debugger.corpus_sources import CorpusError
 from api_debugger.execution_database import load_runtime_integration
 from api_debugger.lab.cases import FixtureName, SavedIntegration
 from api_debugger.lab.customer_api import ObservedRoute, RequestObservation
+from api_debugger.lab.customer_client import EventSyncResult
 from api_debugger.lab.observations import (
-    DeliveryObservation, IntegrationObservation, run_local_probe, run_local_sync, run_seeded_client,
+    DeliveryObservation, IntegrationObservation, capture_sync, run_local_probe, run_seeded_client,
 )
 from api_debugger.lab.version_scenario import VERSION_FIXTURE_VERSION
 from api_debugger.mcp_transport import loopback_config
@@ -143,10 +144,11 @@ class IntegrationScope:
     corpus_scopes: tuple[str, ...] = ("public",)
     fixture: FixtureName = "events"
     revision_override: str | None = None
+    saved_override: SavedIntegration | None = None
 
     @property
     def saved(self) -> SavedIntegration:
-        return SavedIntegration(
+        return self.saved_override or SavedIntegration(
             self.snapshot.integration_ref, self.fixture, self.seed, self.snapshot.config,
             revision_override=self.revision_override,
         )
@@ -238,7 +240,10 @@ def diagnostic_data(scope: IntegrationScope, args: ProbeArguments | TrialArgumen
             assert isinstance(records, list)
             return {"mode": args.mode, "outcome": "completed", "request_count": len(scenario.api.request_observations),
                     "customer_count": len(records), "delivery_count": 0, "deliveries": []}
-        trial, result = run_local_sync(snapshot.integration_ref, scope.seed, snapshot.config)
+        scenario = scope.saved.new_scenario()
+        result = run_seeded_client(scenario.api, snapshot.config, event_sync=True)
+        assert isinstance(result, EventSyncResult)
+        trial = capture_sync(snapshot.integration_ref, scenario.api, snapshot.config, result)
         return {
             "mode": args.mode, "outcome": "completed", "request_count": len(trial.requests),
             "customer_count": len(result.customers), "delivery_count": len(trial.deliveries),

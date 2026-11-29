@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 from typing import Literal
+from urllib.error import HTTPError
 
 from api_debugger.lab.customer_client import EventSyncConfig, EventSyncResult
 from api_debugger.lab.event_scenario import EVENT_FIXTURE_VERSION, EventScenario
@@ -57,15 +58,14 @@ class SavedIntegration:
 
     def observe(self) -> IntegrationObservation:
         scenario = self.new_scenario()
-        if self.fixture == "events":
-            result = run_seeded_client(scenario.api, self.config, event_sync=True)
-            assert isinstance(result, EventSyncResult)
-            return capture_sync(self.integration_ref, scenario.api, self.config, result)
         try:
-            run_seeded_client(scenario.api, self.config, event_sync=False)
-        except ValueError:
-            # A broken selector can fail after a real request; expose its response metadata.
+            result = run_seeded_client(scenario.api, self.config, event_sync=self.fixture == "events")
+        except (ValueError, RuntimeError, HTTPError):
+            # Failed imports can still provide real server observations.
             pass
+        else:
+            if isinstance(result, EventSyncResult):
+                return capture_sync(self.integration_ref, scenario.api, self.config, result)
         return IntegrationObservation(self.integration_ref, self.config, tuple(scenario.api.request_observations), ())
 
 

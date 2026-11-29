@@ -274,6 +274,44 @@ The live command uses Gemini over the network even though uv runs offline.
 It reserves attempts and estimated cost through the existing provider adapter.
 A passing isolated candidate is reported as `candidate_ready_for_review`.
 
+## Validate and run the Phase 6 evaluation suite
+
+The [versioned suite](eval/investigations-v1.json) contains 36 cases in 20
+scenario templates. Each template belongs to one split. Fixture recipes define
+the executable lab and observable evidence. Grading expectations are used
+after investigation, and the symptom and explicit integration requirements
+are the user input.
+
+Validate all definitions without PostgreSQL, MCP, or model calls.
+
+```bash
+uv run --offline --frozen python -m api_debugger.cli eval-validate
+```
+
+With the indexed local corpus and reader settings from the smoke setup above,
+run two development cases with the nonbillable Gemini stub.
+
+```bash
+uv run --offline --frozen python -m api_debugger.cli eval-smoke --stub \
+  --case pg-first-batch --case amb-event-wrong-kind --max-runs 4
+```
+
+Repeat `--case` to select stable IDs or use `--split development`,
+`--split validation`, or `--split held-out`. The default `eval-smoke` still
+runs the six Phase 4 investigations. A selected suite run uses two
+invocations per case. The fixed workflow prefetches its standard evidence
+and can use the same MCP tools as the adaptive workflow within the shared
+limits. Each invocation gets a fresh copy of the selected fixture.
+
+The JSON report includes the suite version, case split, workflow, raw
+outcome, evidence and trial references, counters, and per-case checks.
+`candidate_ready_for_review` records a passing isolated trial.
+`resolved_verified` requires recorded post-apply verification. Suite
+execution reports `completed` when the selected runs return, with the
+individual expectation checks alongside each outcome. Release scoring,
+additional baselines, retrieval ablations, and repeated held-out runs are
+deferred.
+
 ## Review, approve, and apply a tested candidate
 
 Apply `deploy/postgres/003-durable-execution.sql` (or run `db-migrate` with

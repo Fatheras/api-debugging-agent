@@ -1,4 +1,4 @@
-"""Paired Phase 4 smoke evaluation against the authorized synthetic lab."""
+"""Paired investigation evaluation against the authorized synthetic lab."""
 
 import asyncio
 from dataclasses import dataclass
@@ -16,11 +16,14 @@ from api_debugger.config import (
     CorpusReadSettings, InvestigationConnectionSettings, LiveProbeSettings, safe_validation_errors,
 )
 from api_debugger.corpus_retrieval import CorpusRetriever
+from api_debugger.evaluation_suite import (
+    EvaluationCase, EvaluationFixture, Split, build_fixture, load_suite,
+)
 from api_debugger.investigation import (
     FIXED_EVIDENCE_PREFIX, FixedEvidencePlan, InvestigationReport, investigate,
 )
 from api_debugger.investigation_cli import demo_settings
-from api_debugger.lab.cases import FixtureName, load_saved_integration
+from api_debugger.lab.cases import EventType, FixtureName, load_saved_integration
 from api_debugger.live_probe import LocalAttemptLimits, model_client
 from api_debugger.mcp_server import IntegrationScope, observation_app
 from api_debugger.mcp_transport import serve_loopback_mcp
@@ -35,6 +38,7 @@ class PublicCase:
     symptom: str
     api_version: Literal["v1", "v2"]
     evidence_plan: FixedEvidencePlan
+    intended_event: EventType | None = None
 
 
 @dataclass(frozen=True)
@@ -58,7 +62,6 @@ CASES = (
         "v1", FixedEvidencePlan(observation="delivery", documentation_query="customer event subscription topic create update event_type"),
     )),
 )
-PLANNED_RUNS = len(CASES) * len(WORKFLOWS)
 
 
 def wire_observations(contents: list[dict]) -> dict:
@@ -85,12 +88,14 @@ class SmokeTransport:
 
     def decide(self, observations: dict) -> tuple[str, dict]:
         public = self.public
-        if public.evidence_plan.observation == "delivery":
+        if public.evidence_plan.observation == "delivery" and public.intended_event is None:
             return "ask_user", {
                 "question": "Which customer event must the sync consume: customer.created or customer.updated?",
                 "missing_fact": "Intended customer event topic",
                 "allowed_choices": ["customer.created", "customer.updated"],
             }
+        if public.evidence_plan.allow_followup:
+            return self.decide_suite(observations)
         context = observations.get("get_integration_context")
         if context is None:
             return "get_integration_context", {"integration_ref": INTEGRATION}
@@ -139,6 +144,86 @@ class SmokeTransport:
         return "finish_investigation", {
             "outcome_proposal": "insufficient_evidence", "evidence_refs": request_refs,
             "explanation": "The retrieved documents did not establish the relevant configuration field.",
+        }
+
+    def decide_suite(self, observations: dict) -> tuple[str, dict]:
+        """Use the public intent and observed wire data for the expanded fixture families."""
+        public = self.public
+        context = observations.get("get_integration_context")
+        if not context:
+            return "get_integration_context", {"integration_ref": INTEGRATION}
+        refs = context["evidence_refs"]
+        request_refs = [ref for ref in refs if ":request:" in ref]
+        delivery_refs = [ref for ref in refs if ":delivery:" in ref]
+        event_case = public.evidence_plan.observation == "delivery"
+        if event_case and delivery_refs:
+            observation = observations.get("inspect_event_delivery")
+            if observation is None:
+                return "inspect_event_delivery", {"delivery_ref": delivery_refs[0]}
+        elif request_refs:
+            observation = observations.get("get_request_details")
+            if observation is None:
+                return "get_request_details", {"request_ref": request_refs[-1] if event_case else request_refs[0]}
+        else:
+            return self.finish("No HTTP observations are available for the affected run.", [], supported=False)
+
+        data = observation["data"]
+        evidence = observation["evidence_refs"]
+        status = data.get("http_status", 200)
+        if status in (403, 429, 503):
+            return self.finish(f"The observed endpoint {data['route']} returned HTTP {status}.", evidence)
+        if event_case:
+            if "consumption" not in data:
+                return self.finish("The request history does not establish delivery and consumption.", evidence, supported=False)
+            topic = data["subscription"]["event_type"]
+            if topic == public.intended_event and data["consumption"]["consumed"]:
+                return self.finish(f"The recorded {topic} event was delivered and consumed.", evidence)
+            path, value, term = "/event_type", public.intended_event, "matching the subscription"
+            explanation = f"The saved subscription is for {topic}. It filters out the required {value} events."
+        else:
+            config = context["data"]["configuration"]["pagination"]
+            version = public.api_version
+            selector = "data.customers" if version == "v2" else "customers"
+            if config["records_path"] != selector:
+                path, value, term = "/pagination/records_path", selector, selector
+                explanation = f"The saved selector {config['records_path']} does not match the {version} array at {selector}."
+            elif not data["continuation_present"]:
+                return self.finish("The first response contains customer records and advertises no additional page.", evidence)
+            elif config["continuation_token_field"] != "next_cursor":
+                path, value, term = "/pagination/continuation_token_field", "next_cursor", "next_cursor"
+                explanation = f"The first page advertises next_cursor but the saved field {config['continuation_token_field']} ignores it."
+            elif config["cursor_parameter"] != "cursor":
+                path, value, term = "/pagination/cursor_parameter", "cursor", "`cursor` query parameter"
+                explanation = f"The saved query key {config['cursor_parameter']} differs from the documented cursor parameter."
+            elif config["max_requests"] < 3:
+                path, value, term = "/pagination/max_requests", 3, "next_cursor"
+                explanation = "The first page advertises continuation, but the client has a low request ceiling."
+            else:
+                path, value, term = None, None, "next_cursor"
+                explanation = "The successful customer response and the saved selector and cursor settings match the API contract."
+
+        docs = observations.get("search_docs")
+        if docs is None:
+            return "search_docs", {
+                "api_version": public.api_version, "query": public.evidence_plan.documentation_query,
+            }
+        chunk = next((hit["chunk_id"] for hit in docs["data"]["results"]
+                      if hit["api_version"] == public.api_version and term in hit["excerpt"]), None)
+        if chunk is None:
+            return self.finish("The retrieved docs did not establish the applicable contract.", evidence, supported=False)
+        if path is None:
+            return self.finish(explanation, [*evidence, chunk])
+        return "propose_config_patch", {
+            "base_config_revision": context["data"]["baseline_revision"],
+            "changes": [{"path": path, "value": value}], "evidence_refs": [*evidence, chunk],
+            "explanation": explanation, "expected_effect": "Restore the requested integration behavior.",
+        }
+
+    @staticmethod
+    def finish(explanation: str, refs: list[str], *, supported: bool = True) -> tuple[str, dict]:
+        return "finish_investigation", {
+            "outcome_proposal": "diagnosis" if supported else "insufficient_evidence",
+            "explanation": explanation, "evidence_refs": refs,
         }
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -228,48 +313,128 @@ def passed_gate(result: dict) -> bool:
     return True
 
 
-async def run_case(case: SmokeCase, workflow: Workflow, corpus: CorpusRetriever, settings: LiveProbeSettings, *, live: bool):
-    saved = load_saved_integration(INTEGRATION, case.fixture)
-    snapshot = await asyncio.to_thread(saved.observe)
+def suite_public(case: EvaluationCase, saved: EvaluationFixture) -> PublicCase:
+    fixture, version = saved.fixture, saved.config.pagination.api_version
+    queries: dict[FixtureName, str] = {
+        "events": "pollEventDeliveries matching events subscription delivery receipt",
+        "pagination": "pagination response continuation cursor query parameter",
+        "version": f"GET {version} customers list response records array",
+    }
+    return PublicCase(
+        case.symptom, version,
+        FixedEvidencePlan(
+            observation="delivery" if fixture == "events" else "request",
+            documentation_query=queries[fixture], allow_followup=True,
+        ),
+        case.intended_event,
+    )
+
+
+def grade_suite(case: EvaluationCase, report: InvestigationReport) -> dict:
+    expected = case.expected
+    passing = next((trial for trial in reversed(report.trials) if trial.outcome == "passed"), None)
+    proposal = next((item for item in report.proposals if passing and passing.proposal_ref == item.proposal_ref), None)
+    actual_patch = {item.path: item.after for item in proposal.diff} if proposal else {}
+    receipt_kinds = {
+        kind for receipt in report.evidence_received or () if receipt.first_model_attempt is not None
+        for tool, kind in (("get_request_details", "request"), ("inspect_event_delivery", "delivery"),
+                           ("search_docs", "document")) if receipt.tool == tool
+    }
+    return {
+        "expected_outcome": expected.outcome,
+        "outcome_matches": report.status == expected.outcome,
+        "patch_matches": actual_patch == {change.path: change.value for change in expected.patch}
+        if expected.patch else not report.proposals and not report.trials
+        and all(row.action != "propose_config_patch" for row in report.action_trace),
+        "observations_present": set(expected.observed) <= receipt_kinds,
+    }
+
+
+async def run_case(
+    case: SmokeCase | EvaluationCase, workflow: Workflow, corpus: CorpusRetriever,
+    settings: LiveProbeSettings, *, live: bool, fixture: EvaluationFixture | None = None,
+):
+    if isinstance(case, EvaluationCase):
+        assert fixture is not None
+        saved = fixture
+        snapshot, setup_requests = await asyncio.to_thread(saved.capture)
+        public, name = suite_public(case, saved), case.id
+    else:
+        saved = load_saved_integration(INTEGRATION, case.fixture)
+        snapshot = await asyncio.to_thread(saved.observe)
+        setup_requests = len(snapshot.requests)
+        public, name = case.public, case.name
     token = uuid4().hex
-    scope = IntegrationScope(snapshot, saved.seed, fixture=saved.fixture)
+    scope = IntegrationScope(snapshot, saved.seed, fixture=saved.fixture, saved_override=saved)
     app = observation_app({token: scope}, corpus)
     async with serve_loopback_mcp(app) as url:
         connection = InvestigationConnectionSettings(
             mcp_server_url=url, mcp_service_credential=SecretStr(token),
             investigation_integration_ref=INTEGRATION, corpus_snapshot_id=corpus.snapshot_id,
-            investigation_required_api_version=case.public.api_version, investigation_expected_event=None,
+            investigation_required_api_version=public.api_version, investigation_expected_event=public.intended_event,
         )
         client = model_client(settings) if live else model_client(
             settings, credentials=Credentials(token="nonbillable-smoke"),
-            transport=httpx.MockTransport(SmokeTransport(case.public)),
+            transport=httpx.MockTransport(SmokeTransport(public)),
         )
         try:
             start = time.monotonic()
             report = await investigate(
-                case.public.symptom, connection, settings, client, record_evidence=True,
-                fixed_evidence=case.public.evidence_plan if workflow == "fixed" else None,
+                public.symptom, connection, settings, client, record_evidence=True,
+                fixed_evidence=public.evidence_plan if workflow == "fixed" else None,
+                load_integration=lambda _ref, _fixture: saved,
             )
             elapsed = time.monotonic() - start
         finally:
             await client.aio.aclose()
             client.close()
-    return {
-        "case": case.name, "workflow": workflow, "symptom": case.public.symptom,
-        "elapsed_seconds": round(elapsed, 4), "fixture_setup_http_requests": len(snapshot.requests),
-        "investigation": report.model_dump(mode="json", exclude_none=True), "grade": grade(case, report),
+    result = {
+        "case": name, "workflow": workflow, "symptom": public.symptom,
+        "elapsed_seconds": round(elapsed, 4), "fixture_setup_http_requests": setup_requests,
+        "investigation": report.model_dump(mode="json", exclude_none=True),
     }
+    if isinstance(case, EvaluationCase):
+        return result | {
+            "split": case.split, "fixture": case.fixture, "outcome": report.status,
+            "outcome_stage": "isolated_trial" if report.status == "candidate_ready_for_review" else "investigation",
+            "evidence_refs": [item.evidence_ref for item in report.citations],
+            "trial_refs": [trial.trial_ref for trial in report.trials],
+            "grade": grade_suite(case, report),
+        }
+    return result | {"grade": grade(case, report)}
 
 
-def run_smoke_cli(*, live: bool, max_runs: int | None) -> int:
-    if (live and max_runs is None) or (max_runs is not None and max_runs < PLANNED_RUNS):
-        print(json.dumps({"error": "run_cap_required", "planned_runs": PLANNED_RUNS}))
+def validate_suite_cli() -> int:
+    try:
+        summary = load_suite().summary()
+    except (OSError, ValueError):
+        print(json.dumps({"error": "invalid_evaluation_suite"}))
+        return 1
+    print(json.dumps({"status": "passed", **summary}, sort_keys=True))
+    return 0
+
+
+def run_smoke_cli(
+    *, live: bool, max_runs: int | None, case_ids: list[str] | None = None, split: Split | None = None,
+) -> int:
+    suite = None
+    selected: tuple[SmokeCase | EvaluationCase, ...] = CASES
+    if case_ids is not None or split is not None:
+        try:
+            suite = load_suite()
+            selected = suite.select(ids=case_ids, split=split)
+        except (OSError, ValueError):
+            print(json.dumps({"error": "invalid_evaluation_selection_or_suite"}))
+            return 1
+    planned_runs = len(selected) * len(WORKFLOWS)
+    if (live and max_runs is None) or (max_runs is not None and max_runs < planned_runs):
+        print(json.dumps({"error": "run_cap_required", "planned_runs": planned_runs}))
         return 1
     try:
         corpus_settings = CorpusReadSettings.from_environment()
-        settings = LiveProbeSettings.from_environment() if live else demo_settings().model_copy(update={
-            "max_model_turns": 5, "max_run_tokens": 250_000,
-        })
+        settings = LiveProbeSettings.from_environment() if live else demo_settings(
+            max_model_turns=8 if suite else 5,
+        ).model_copy(update={"max_tool_calls": 6} if suite else {})
     except ValidationError as error:
         print(json.dumps({"error": "invalid_configuration", "fields": safe_validation_errors(error)}))
         return 1
@@ -280,8 +445,12 @@ def run_smoke_cli(*, live: bool, max_runs: int | None) -> int:
 
     async def evaluate(corpus: CorpusRetriever):
         return [
-            await run_case(case, workflow, corpus, settings, live=live)
-            for case in CASES for workflow in WORKFLOWS
+            await run_case(
+                case, workflow, corpus, settings, live=live,
+                fixture=build_fixture(suite.fixtures[case.fixture], INTEGRATION)
+                if suite is not None and isinstance(case, EvaluationCase) else None,
+            )
+            for case in selected for workflow in WORKFLOWS
         ]
 
     try:
@@ -290,11 +459,13 @@ def run_smoke_cli(*, live: bool, max_runs: int | None) -> int:
     except Exception:
         print(json.dumps({"error": "smoke_setup_or_execution_failed"}))
         return 1
-    passed = all(passed_gate(result) for result in runs)
+    passed = suite is not None or all(passed_gate(result) for result in runs)
+    status = "completed" if suite is not None else ("passed" if passed else "failed")
     print(json.dumps({
-        "status": "passed" if passed else "failed", "mode": "live" if live else "stub",
-        "live_agent_behavior": ("passed" if passed else "failed") if live else "not_run",
-        "max_runs": max_runs if max_runs is not None else PLANNED_RUNS,
+        "status": status, "mode": "live" if live else "stub",
+        "live_agent_behavior": status if live else "not_run",
+        **({"suite_version": suite.suite_version} if suite is not None else {}),
+        "max_runs": max_runs if max_runs is not None else planned_runs,
         "corpus_snapshot_id": corpus.snapshot_id, "runs": runs,
         "per_run_limits": {
             "model_attempts": settings.max_model_turns, "mcp_attempts": settings.max_tool_calls,

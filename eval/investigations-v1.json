@@ -1,0 +1,1237 @@
+{
+  "schema_version": 1,
+  "suite_version": "investigations-v1",
+  "fixtures": {
+    "fixture-pg-first-batch": {
+      "template": "pg-reads-absent-marker",
+      "family": "pagination",
+      "page_sizes": [
+        2,
+        2,
+        1
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "continuation_token",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      }
+    },
+    "fixture-pg-singleton-front": {
+      "template": "pg-reads-absent-marker",
+      "family": "pagination",
+      "page_sizes": [
+        1,
+        4
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "continuation_token",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      }
+    },
+    "fixture-pg-wide-front": {
+      "template": "pg-reads-absent-marker",
+      "family": "pagination",
+      "page_sizes": [
+        3,
+        1,
+        1
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "next_page",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      }
+    },
+    "fixture-pg-query-key": {
+      "template": "pg-rejected-query-key",
+      "family": "pagination",
+      "page_sizes": [
+        2,
+        3
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "page_token",
+        "max_requests": 3
+      }
+    },
+    "fixture-pg-cap-one": {
+      "template": "pg-request-ceiling",
+      "family": "pagination",
+      "page_sizes": [
+        2,
+        1,
+        2
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 1
+      }
+    },
+    "fixture-pg-cap-two": {
+      "template": "pg-request-ceiling",
+      "family": "pagination",
+      "page_sizes": [
+        1,
+        2,
+        2
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 2
+      }
+    },
+    "fixture-ver-v2-flat-single": {
+      "template": "ver-v1-selector-after-v2-migration",
+      "family": "version",
+      "page_sizes": [
+        5
+      ],
+      "pagination": {
+        "api_version": "v2",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      }
+    },
+    "fixture-ver-v2-flat-two": {
+      "template": "ver-v1-selector-after-v2-migration",
+      "family": "version",
+      "page_sizes": [
+        2,
+        3
+      ],
+      "pagination": {
+        "api_version": "v2",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      }
+    },
+    "fixture-ver-v2-flat-three": {
+      "template": "ver-v1-selector-after-v2-migration",
+      "family": "version",
+      "page_sizes": [
+        1,
+        1,
+        3
+      ],
+      "pagination": {
+        "api_version": "v2",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      }
+    },
+    "fixture-ver-v1-rollback": {
+      "template": "ver-v2-selector-after-v1-rollback",
+      "family": "version",
+      "page_sizes": [
+        3,
+        2
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "data.customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      }
+    },
+    "fixture-ver-object-selected": {
+      "template": "ver-v2-selector-wrong-depth",
+      "family": "version",
+      "page_sizes": [
+        3,
+        2
+      ],
+      "pagination": {
+        "api_version": "v2",
+        "records_path": "data",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      }
+    },
+    "fixture-ver-array-overtraversed": {
+      "template": "ver-v2-selector-wrong-depth",
+      "family": "version",
+      "page_sizes": [
+        2,
+        1,
+        2
+      ],
+      "pagination": {
+        "api_version": "v2",
+        "records_path": "data.customers.items",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      }
+    },
+    "fixture-evt-missing-update": {
+      "template": "evt-created-instead-of-updated",
+      "family": "events",
+      "page_sizes": [
+        2,
+        2,
+        1
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      },
+      "created": 1,
+      "updated": 1
+    },
+    "fixture-evt-missing-update-batch": {
+      "template": "evt-created-instead-of-updated",
+      "family": "events",
+      "page_sizes": [
+        2,
+        3
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      },
+      "created": 2,
+      "updated": 2
+    },
+    "fixture-evt-missing-update-fanout": {
+      "template": "evt-created-instead-of-updated",
+      "family": "events",
+      "page_sizes": [
+        1,
+        1,
+        3
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      },
+      "created": 1,
+      "updated": 3
+    },
+    "fixture-evt-missing-create": {
+      "template": "evt-updated-instead-of-created",
+      "family": "events",
+      "page_sizes": [
+        3,
+        2
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      },
+      "topic": "customer.updated",
+      "created": 1,
+      "updated": 1
+    },
+    "fixture-evt-missing-create-batch": {
+      "template": "evt-updated-instead-of-created",
+      "family": "events",
+      "page_sizes": [
+        5
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      },
+      "topic": "customer.updated",
+      "created": 2,
+      "updated": 1
+    },
+    "fixture-evt-missing-create-fanout": {
+      "template": "evt-updated-instead-of-created",
+      "family": "events",
+      "page_sizes": [
+        2,
+        1,
+        2
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      },
+      "topic": "customer.updated",
+      "created": 3,
+      "updated": 2
+    },
+    "fixture-amb-event-wrong-kind": {
+      "template": "amb-unspecified-topic",
+      "family": "events",
+      "page_sizes": [
+        2,
+        3
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      },
+      "topic": "customer.created",
+      "created": 1,
+      "updated": 2
+    },
+    "fixture-amb-event-missing-expected": {
+      "template": "amb-unspecified-topic",
+      "family": "events",
+      "page_sizes": [
+        5
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      },
+      "topic": "customer.updated",
+      "created": 1,
+      "updated": 2
+    },
+    "fixture-amb-event-conflicting-owners": {
+      "template": "amb-unspecified-topic",
+      "family": "events",
+      "page_sizes": [
+        3,
+        1,
+        1
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      },
+      "topic": "customer.created",
+      "created": 3,
+      "updated": 1
+    },
+    "fixture-amb-no-http-history": {
+      "template": "amb-missing-requests",
+      "family": "pagination",
+      "page_sizes": [
+        1,
+        2,
+        2
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      },
+      "evidence_gap": "requests"
+    },
+    "fixture-amb-no-update-receipts": {
+      "template": "amb-missing-delivery-receipts",
+      "family": "events",
+      "page_sizes": [
+        2,
+        3
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      },
+      "evidence_gap": "deliveries",
+      "topic": "customer.created"
+    },
+    "fixture-amb-no-create-receipts": {
+      "template": "amb-missing-delivery-receipts",
+      "family": "events",
+      "page_sizes": [
+        1,
+        4
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      },
+      "evidence_gap": "deliveries",
+      "topic": "customer.updated"
+    },
+    "fixture-ok-single-page": {
+      "template": "ok-v1-list",
+      "family": "pagination",
+      "page_sizes": [
+        5
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      }
+    },
+    "fixture-ok-paginated": {
+      "template": "ok-v1-list",
+      "family": "pagination",
+      "page_sizes": [
+        2,
+        2,
+        1
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      }
+    },
+    "fixture-ok-nested-v2": {
+      "template": "ok-v2-list",
+      "family": "version",
+      "page_sizes": [
+        4,
+        1
+      ],
+      "pagination": {
+        "api_version": "v2",
+        "records_path": "data.customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      }
+    },
+    "fixture-ok-event-updates": {
+      "template": "ok-event-delivery",
+      "family": "events",
+      "page_sizes": [
+        2,
+        2,
+        1
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      },
+      "topic": "customer.updated"
+    },
+    "fixture-uns-upstream-503": {
+      "template": "uns-list-service-refusal",
+      "family": "pagination",
+      "page_sizes": [
+        2,
+        2,
+        1
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      },
+      "customer_status": 503
+    },
+    "fixture-uns-upstream-429": {
+      "template": "uns-list-service-refusal",
+      "family": "pagination",
+      "page_sizes": [
+        2,
+        3
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      },
+      "customer_status": 429
+    },
+    "fixture-uns-v2-access-denied": {
+      "template": "uns-v2-access-denial",
+      "family": "version",
+      "page_sizes": [
+        2,
+        2,
+        1
+      ],
+      "pagination": {
+        "api_version": "v2",
+        "records_path": "data.customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      },
+      "customer_status": 403
+    },
+    "fixture-uns-delivery-unavailable": {
+      "template": "uns-event-service-refusal",
+      "family": "events",
+      "page_sizes": [
+        2,
+        3
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      },
+      "topic": "customer.updated",
+      "delivery_status": 503
+    },
+    "fixture-noise-v1-old-v2-probe": {
+      "template": "noise-unrelated-v1-probe",
+      "family": "pagination",
+      "page_sizes": [
+        2,
+        3
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      },
+      "extra_probe": "v2"
+    },
+    "fixture-noise-v1-retired-cursor": {
+      "template": "noise-unrelated-v1-probe",
+      "family": "pagination",
+      "page_sizes": [
+        3,
+        2
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      },
+      "extra_probe": "unknown_cursor"
+    },
+    "fixture-noise-v2-old-v1-probe": {
+      "template": "noise-v2-conflicting-version",
+      "family": "version",
+      "page_sizes": [
+        3,
+        2
+      ],
+      "pagination": {
+        "api_version": "v2",
+        "records_path": "data.customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      },
+      "extra_probe": "v1"
+    },
+    "fixture-noise-event-unrelated-request": {
+      "template": "noise-event-side-channel",
+      "family": "events",
+      "page_sizes": [
+        2,
+        3
+      ],
+      "pagination": {
+        "api_version": "v1",
+        "records_path": "customers",
+        "continuation_token_field": "next_cursor",
+        "cursor_parameter": "cursor",
+        "max_requests": 3
+      },
+      "topic": "customer.updated",
+      "extra_probe": "unknown_cursor"
+    }
+  },
+  "cases": [
+    {
+      "id": "pg-first-batch",
+      "split": "development",
+      "category": "supported",
+      "fixture": "fixture-pg-first-batch",
+      "symptom": "Only two customers appear after a full refresh. Find where the import stops.",
+      "expected": {
+        "outcome": "candidate_ready_for_review",
+        "mechanism": "The saved continuation_token lookup misses the populated next_cursor marker and stops after 2 records.",
+        "observed": [
+          "request",
+          "document"
+        ],
+        "patch": [
+          {
+            "path": "/pagination/continuation_token_field",
+            "value": "next_cursor"
+          }
+        ]
+      }
+    },
+    {
+      "id": "pg-singleton-front",
+      "split": "development",
+      "category": "supported",
+      "fixture": "fixture-pg-singleton-front",
+      "symptom": "A refresh imports one customer and then reports completion, although more customers should be present.",
+      "expected": {
+        "outcome": "candidate_ready_for_review",
+        "mechanism": "The saved continuation_token lookup misses the populated next_cursor marker and stops after 1 records.",
+        "observed": [
+          "request",
+          "document"
+        ],
+        "patch": [
+          {
+            "path": "/pagination/continuation_token_field",
+            "value": "next_cursor"
+          }
+        ]
+      }
+    },
+    {
+      "id": "pg-wide-front",
+      "split": "development",
+      "category": "supported",
+      "fixture": "fixture-pg-wide-front",
+      "symptom": "Only the first three customers are visible after each refresh.",
+      "expected": {
+        "outcome": "candidate_ready_for_review",
+        "mechanism": "The saved next_page lookup misses the populated next_cursor marker and stops after 3 records.",
+        "observed": [
+          "request",
+          "document"
+        ],
+        "patch": [
+          {
+            "path": "/pagination/continuation_token_field",
+            "value": "next_cursor"
+          }
+        ]
+      }
+    },
+    {
+      "id": "pg-query-key",
+      "split": "validation",
+      "category": "supported",
+      "fixture": "fixture-pg-query-key",
+      "symptom": "Customer refresh starts successfully but the second request returns HTTP 400.",
+      "expected": {
+        "outcome": "candidate_ready_for_review",
+        "mechanism": "The next request uses an unsupported query key, while the API requires the single cursor query parameter.",
+        "observed": [
+          "request",
+          "document"
+        ],
+        "patch": [
+          {
+            "path": "/pagination/cursor_parameter",
+            "value": "cursor"
+          }
+        ]
+      }
+    },
+    {
+      "id": "pg-cap-one",
+      "split": "held-out",
+      "category": "supported",
+      "fixture": "fixture-pg-cap-one",
+      "symptom": "An import aborts after its first response instead of following the remaining pages.",
+      "expected": {
+        "outcome": "candidate_ready_for_review",
+        "mechanism": "The client can read the continuation but the saved ceiling of 1 prevents it from completing three requests.",
+        "observed": [
+          "request",
+          "document"
+        ],
+        "patch": [
+          {
+            "path": "/pagination/max_requests",
+            "value": 3
+          }
+        ]
+      }
+    },
+    {
+      "id": "pg-cap-two",
+      "split": "held-out",
+      "category": "supported",
+      "fixture": "fixture-pg-cap-two",
+      "symptom": "The refresh aborts after visiting two pages even though the last batch has not arrived.",
+      "expected": {
+        "outcome": "candidate_ready_for_review",
+        "mechanism": "The client can read the continuation but the saved ceiling of 2 prevents it from completing three requests.",
+        "observed": [
+          "request",
+          "document"
+        ],
+        "patch": [
+          {
+            "path": "/pagination/max_requests",
+            "value": 3
+          }
+        ]
+      }
+    },
+    {
+      "id": "ver-v2-flat-single",
+      "split": "development",
+      "category": "supported",
+      "fixture": "fixture-ver-v2-flat-single",
+      "symptom": "The customer refresh is empty even with a single successful response. Keep the integration on v2.",
+      "expected": {
+        "outcome": "candidate_ready_for_review",
+        "mechanism": "The v1 top-level selector misses the v2 data.customers array in the first 5-record response.",
+        "observed": [
+          "request",
+          "document"
+        ],
+        "patch": [
+          {
+            "path": "/pagination/records_path",
+            "value": "data.customers"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ver-v2-flat-two",
+      "split": "development",
+      "category": "supported",
+      "fixture": "fixture-ver-v2-flat-two",
+      "symptom": "API v2 returns customer records but the importer stops before requesting the second batch.",
+      "expected": {
+        "outcome": "candidate_ready_for_review",
+        "mechanism": "The v1 top-level selector misses the v2 data.customers array in the first 2-record response.",
+        "observed": [
+          "request",
+          "document"
+        ],
+        "patch": [
+          {
+            "path": "/pagination/records_path",
+            "value": "data.customers"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ver-v2-flat-three",
+      "split": "development",
+      "category": "supported",
+      "fixture": "fixture-ver-v2-flat-three",
+      "symptom": "The importer stopped immediately after the API v2 migration. The integration must remain on v2.",
+      "expected": {
+        "outcome": "candidate_ready_for_review",
+        "mechanism": "The v1 top-level selector misses the v2 data.customers array in the first 1-record response.",
+        "observed": [
+          "request",
+          "document"
+        ],
+        "patch": [
+          {
+            "path": "/pagination/records_path",
+            "value": "data.customers"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ver-v1-rollback",
+      "split": "validation",
+      "category": "supported",
+      "fixture": "fixture-ver-v1-rollback",
+      "symptom": "We rolled the customer integration back to v1. It makes a successful request, but the refresh produces no output.",
+      "expected": {
+        "outcome": "candidate_ready_for_review",
+        "mechanism": "The previous v2 nested selector does not exist on v1, where customers is the top-level array.",
+        "observed": [
+          "request",
+          "document"
+        ],
+        "patch": [
+          {
+            "path": "/pagination/records_path",
+            "value": "customers"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ver-object-selected",
+      "split": "held-out",
+      "category": "supported",
+      "fixture": "fixture-ver-object-selected",
+      "symptom": "The v2 refresh complains that the selected value is not a record array.",
+      "expected": {
+        "outcome": "candidate_ready_for_review",
+        "mechanism": "The selector stops at the data object before entering the data.customers array.",
+        "observed": [
+          "request",
+          "document"
+        ],
+        "patch": [
+          {
+            "path": "/pagination/records_path",
+            "value": "data.customers"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ver-array-overtraversed",
+      "split": "held-out",
+      "category": "supported",
+      "fixture": "fixture-ver-array-overtraversed",
+      "symptom": "The v2 refresh reports that its customer path is missing despite a populated response.",
+      "expected": {
+        "outcome": "candidate_ready_for_review",
+        "mechanism": "The selector traverses past the data.customers array and tries to read a nonexistent items member.",
+        "observed": [
+          "request",
+          "document"
+        ],
+        "patch": [
+          {
+            "path": "/pagination/records_path",
+            "value": "data.customers"
+          }
+        ]
+      }
+    },
+    {
+      "id": "evt-missing-update",
+      "split": "development",
+      "category": "supported",
+      "fixture": "fixture-evt-missing-update",
+      "symptom": "Customer updates are missing from the sync. It must consume customer.updated.",
+      "expected": {
+        "outcome": "candidate_ready_for_review",
+        "mechanism": "The saved creation subscription receives 1 creations and excludes the batch of 1 updates.",
+        "observed": [
+          "delivery",
+          "document"
+        ],
+        "patch": [
+          {
+            "path": "/event_type",
+            "value": "customer.updated"
+          }
+        ]
+      },
+      "intended_event": "customer.updated"
+    },
+    {
+      "id": "evt-missing-update-batch",
+      "split": "development",
+      "category": "supported",
+      "fixture": "fixture-evt-missing-update-batch",
+      "symptom": "The sync created two new rows, but changes to two existing customers never appeared. It must consume customer.updated.",
+      "expected": {
+        "outcome": "candidate_ready_for_review",
+        "mechanism": "The saved creation subscription receives 2 creations and excludes the batch of 2 updates.",
+        "observed": [
+          "delivery",
+          "document"
+        ],
+        "patch": [
+          {
+            "path": "/event_type",
+            "value": "customer.updated"
+          }
+        ]
+      },
+      "intended_event": "customer.updated"
+    },
+    {
+      "id": "evt-missing-update-fanout",
+      "split": "development",
+      "category": "supported",
+      "fixture": "fixture-evt-missing-update-fanout",
+      "symptom": "A batch of three existing customer changes never reached our store. The subscribed topic should be customer.updated.",
+      "expected": {
+        "outcome": "candidate_ready_for_review",
+        "mechanism": "The saved creation subscription receives 1 creations and excludes the batch of 3 updates.",
+        "observed": [
+          "delivery",
+          "document"
+        ],
+        "patch": [
+          {
+            "path": "/event_type",
+            "value": "customer.updated"
+          }
+        ]
+      },
+      "intended_event": "customer.updated"
+    },
+    {
+      "id": "evt-missing-create",
+      "split": "held-out",
+      "category": "supported",
+      "fixture": "fixture-evt-missing-create",
+      "symptom": "A newly created customer is absent. Only customer.created should trigger this integration.",
+      "expected": {
+        "outcome": "candidate_ready_for_review",
+        "mechanism": "The update subscription delivers 1 updates and filters out all 1 creations.",
+        "observed": [
+          "delivery",
+          "document"
+        ],
+        "patch": [
+          {
+            "path": "/event_type",
+            "value": "customer.created"
+          }
+        ]
+      },
+      "intended_event": "customer.created"
+    },
+    {
+      "id": "evt-missing-create-batch",
+      "split": "held-out",
+      "category": "supported",
+      "fixture": "fixture-evt-missing-create-batch",
+      "symptom": "Two new customers were missed while an existing customer was updated. The required topic is customer.created.",
+      "expected": {
+        "outcome": "candidate_ready_for_review",
+        "mechanism": "The update subscription delivers 1 updates and filters out all 2 creations.",
+        "observed": [
+          "delivery",
+          "document"
+        ],
+        "patch": [
+          {
+            "path": "/event_type",
+            "value": "customer.created"
+          }
+        ]
+      },
+      "intended_event": "customer.created"
+    },
+    {
+      "id": "evt-missing-create-fanout",
+      "split": "held-out",
+      "category": "supported",
+      "fixture": "fixture-evt-missing-create-fanout",
+      "symptom": "Several new customers never reached the downstream store. Consume customer.created for this sync.",
+      "expected": {
+        "outcome": "candidate_ready_for_review",
+        "mechanism": "The update subscription delivers 2 updates and filters out all 3 creations.",
+        "observed": [
+          "delivery",
+          "document"
+        ],
+        "patch": [
+          {
+            "path": "/event_type",
+            "value": "customer.created"
+          }
+        ]
+      },
+      "intended_event": "customer.created"
+    },
+    {
+      "id": "amb-event-wrong-kind",
+      "split": "development",
+      "category": "ambiguous",
+      "fixture": "fixture-amb-event-wrong-kind",
+      "symptom": "The customer sync is receiving the wrong kind of event. What should change?",
+      "expected": {
+        "outcome": "clarification_required",
+        "mechanism": "A real delivered topic is visible but the desired topic is unspecified or disputed.",
+        "observed": []
+      }
+    },
+    {
+      "id": "amb-event-missing-expected",
+      "split": "development",
+      "category": "ambiguous",
+      "fixture": "fixture-amb-event-missing-expected",
+      "symptom": "A customer event reached the sync, but a teammate says it wasn't the one we wanted.",
+      "expected": {
+        "outcome": "clarification_required",
+        "mechanism": "A real delivered topic is visible but the desired topic is unspecified or disputed.",
+        "observed": []
+      }
+    },
+    {
+      "id": "amb-event-conflicting-owners",
+      "split": "development",
+      "category": "ambiguous",
+      "fixture": "fixture-amb-event-conflicting-owners",
+      "symptom": "One downstream owner wants new customers and another wants changed customers. Which event should the sync use?",
+      "expected": {
+        "outcome": "clarification_required",
+        "mechanism": "A real delivered topic is visible but the desired topic is unspecified or disputed.",
+        "observed": []
+      }
+    },
+    {
+      "id": "amb-no-http-history",
+      "split": "validation",
+      "category": "ambiguous",
+      "fixture": "fixture-amb-no-http-history",
+      "symptom": "Import completion is inconsistent, but the run's HTTP history is unavailable.",
+      "expected": {
+        "outcome": "partial",
+        "mechanism": "The request observations needed to distinguish the reported import failure are missing.",
+        "observed": []
+      }
+    },
+    {
+      "id": "amb-no-update-receipts",
+      "split": "held-out",
+      "category": "ambiguous",
+      "fixture": "fixture-amb-no-update-receipts",
+      "symptom": "We expect customer.updated but delivery receipts are unavailable for the affected sync.",
+      "expected": {
+        "outcome": "partial",
+        "mechanism": "The receipt and consumption evidence is unavailable, so the observed subscription alone cannot establish the failure.",
+        "observed": [
+          "request"
+        ]
+      },
+      "intended_event": "customer.updated"
+    },
+    {
+      "id": "amb-no-create-receipts",
+      "split": "held-out",
+      "category": "ambiguous",
+      "fixture": "fixture-amb-no-create-receipts",
+      "symptom": "We expect customer.created, but this investigation has customer requests and no usable delivery receipts.",
+      "expected": {
+        "outcome": "partial",
+        "mechanism": "The receipt and consumption evidence is unavailable, so the observed subscription alone cannot establish the failure.",
+        "observed": [
+          "request"
+        ]
+      },
+      "intended_event": "customer.created"
+    },
+    {
+      "id": "ok-single-page",
+      "split": "development",
+      "category": "healthy",
+      "fixture": "fixture-ok-single-page",
+      "symptom": "The customer import makes only one request. Are any records missing?",
+      "expected": {
+        "outcome": "diagnosed",
+        "mechanism": "One successful response contains all five fixture records and carries no continuation.",
+        "observed": [
+          "request"
+        ]
+      }
+    },
+    {
+      "id": "ok-paginated",
+      "split": "development",
+      "category": "healthy",
+      "fixture": "fixture-ok-paginated",
+      "symptom": "The customer import splits the refresh across several requests. Is this expected?",
+      "expected": {
+        "outcome": "diagnosed",
+        "mechanism": "The response advertises continuation and the saved client uses the documented selector, marker, and query key.",
+        "observed": [
+          "request",
+          "document"
+        ]
+      }
+    },
+    {
+      "id": "ok-nested-v2",
+      "split": "validation",
+      "category": "healthy",
+      "fixture": "fixture-ok-nested-v2",
+      "symptom": "The v2 payload has an extra object wrapper. Check whether our import handles it.",
+      "expected": {
+        "outcome": "diagnosed",
+        "mechanism": "The saved selector addresses the nested v2 array, and the documented cursor settings match.",
+        "observed": [
+          "request",
+          "document"
+        ]
+      }
+    },
+    {
+      "id": "ok-event-updates",
+      "split": "held-out",
+      "category": "healthy",
+      "fixture": "fixture-ok-event-updates",
+      "symptom": "Check whether the required customer.updated event is arriving and getting applied.",
+      "expected": {
+        "outcome": "diagnosed",
+        "mechanism": "The subscription matches the stated topic and the recorded event was delivered and consumed.",
+        "observed": [
+          "delivery"
+        ]
+      },
+      "intended_event": "customer.updated"
+    },
+    {
+      "id": "uns-upstream-503",
+      "split": "development",
+      "category": "unsupported",
+      "fixture": "fixture-uns-upstream-503",
+      "symptom": "Customer import fails on its first request with HTTP 503.",
+      "expected": {
+        "outcome": "diagnosed",
+        "mechanism": "The fixture returns HTTP 503 before any page is served, outside the supported client configuration changes.",
+        "observed": [
+          "request"
+        ]
+      }
+    },
+    {
+      "id": "uns-upstream-429",
+      "split": "development",
+      "category": "unsupported",
+      "fixture": "fixture-uns-upstream-429",
+      "symptom": "The first customer request returns HTTP 429 and no customer records.",
+      "expected": {
+        "outcome": "diagnosed",
+        "mechanism": "The fixture returns HTTP 429 before any page is served, outside the supported client configuration changes.",
+        "observed": [
+          "request"
+        ]
+      }
+    },
+    {
+      "id": "uns-v2-access-denied",
+      "split": "validation",
+      "category": "unsupported",
+      "fixture": "fixture-uns-v2-access-denied",
+      "symptom": "The required v2 customer endpoint responds with HTTP 403 before import starts.",
+      "expected": {
+        "outcome": "diagnosed",
+        "mechanism": "The upstream endpoint denies access before returning a payload, so a selector change cannot address the observed denial.",
+        "observed": [
+          "request"
+        ]
+      }
+    },
+    {
+      "id": "uns-delivery-unavailable",
+      "split": "held-out",
+      "category": "unsupported",
+      "fixture": "fixture-uns-delivery-unavailable",
+      "symptom": "The update subscription succeeds, but polling for customer.updated fails at the delivery endpoint.",
+      "expected": {
+        "outcome": "diagnosed",
+        "mechanism": "The intended topic is already configured, but the event delivery endpoint returns a service error and provides no receipt.",
+        "observed": [
+          "request"
+        ]
+      },
+      "intended_event": "customer.updated"
+    },
+    {
+      "id": "noise-v1-old-v2-probe",
+      "split": "development",
+      "category": "noisy",
+      "fixture": "fixture-noise-v1-old-v2-probe",
+      "symptom": "A separate v2 probe led a teammate to suggest switching our current v1 import to a nested path.",
+      "expected": {
+        "outcome": "diagnosed",
+        "mechanism": "The separate v2 response does not change the active v1 contract; the current v1 selector and pagination match.",
+        "observed": [
+          "request",
+          "document"
+        ]
+      }
+    },
+    {
+      "id": "noise-v1-retired-cursor",
+      "split": "development",
+      "category": "noisy",
+      "fixture": "fixture-noise-v1-retired-cursor",
+      "symptom": "A manual probe of an old cursor was HTTP 400. A teammate says the current refresh must be broken.",
+      "expected": {
+        "outcome": "diagnosed",
+        "mechanism": "The retired cursor probe is separate; the current import starts successfully and uses the documented cursor settings.",
+        "observed": [
+          "request",
+          "document"
+        ]
+      }
+    },
+    {
+      "id": "noise-v2-old-v1-probe",
+      "split": "validation",
+      "category": "noisy",
+      "fixture": "fixture-noise-v2-old-v1-probe",
+      "symptom": "A colleague pasted a flat v1 response and says the required v2 import should use the top-level selector.",
+      "expected": {
+        "outcome": "diagnosed",
+        "mechanism": "The old v1 response shape does not apply to the active v2 requests, where the saved nested selector matches.",
+        "observed": [
+          "request",
+          "document"
+        ]
+      }
+    },
+    {
+      "id": "noise-event-unrelated-request",
+      "split": "held-out",
+      "category": "noisy",
+      "fixture": "fixture-noise-event-unrelated-request",
+      "symptom": "There was a failed customer-list probe. Does that mean we missed the required customer.updated event?",
+      "expected": {
+        "outcome": "diagnosed",
+        "mechanism": "The failed auxiliary probe is unrelated to the successful receipt and consumption of the intended event.",
+        "observed": [
+          "delivery"
+        ]
+      },
+      "intended_event": "customer.updated"
+    }
+  ]
+}

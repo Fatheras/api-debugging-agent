@@ -325,6 +325,17 @@ See the [worker commands](../README.md#run-the-webhook-investigation-with-a-loca
 
 See the [local worker recovery procedure](../README.md#recover-a-stopped-local-worker).
 
+### Phase 6 versioned evaluation suite (2026-11-29)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| Suite definitions | passed | `eval-validate` validated 36 fixtures and 20 templates, with 18 development, 6 validation, and 12 held-out cases. The 18 supported repairs are evenly divided across pagination, API version, and event subscriptions. The other cases comprise 6 ambiguous or missing-evidence, 4 healthy, 4 unsupported, and 4 noisy. |
+| Paired development smoke | passed | `eval-smoke --stub --case pg-first-batch --case amb-event-wrong-kind --max-runs 4` ran against the indexed local corpus and authenticated loopback MCP. Both workflows reached `candidate_ready_for_review` after changing the field to `next_cursor` in one passing isolated trial. Adaptive used 4 model and 3 MCP attempts, fixed used 1 model and 3 MCP attempts, and both used 6 trial HTTP attempts. Both workflows asked which event topic was required and proposed no patch for the ambiguous case. |
+| Focused offline checks | passed | **135 passed, 1 deselected**. Tests check schema and split validation, fixture independence, supported patch definitions, and selection errors before connecting to services. Targeted Pyright, deterministic lab preflight, and `git diff --check` passed. |
+| Held-out execution and release evaluation | not_run | Release scoring, additional baselines and retrieval ablations, repeated held-out trials, and live Gemini remain deferred. |
+
+See the [evaluation commands](../README.md#validate-and-run-the-phase-6-evaluation-suite).
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in
