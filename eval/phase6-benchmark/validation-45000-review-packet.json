@@ -1,0 +1,1005 @@
+{
+  "corpus_snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+  "entries": [
+    {
+      "annotation_draft": {
+        "attempt_id": "7612292fdf024de49c8170b91d834194",
+        "citations_supported": null,
+        "claims_resolution": false,
+        "diagnosis_correct": null,
+        "notes": null,
+        "reviewer": ""
+      },
+      "attempt_id": "7612292fdf024de49c8170b91d834194",
+      "case_id": "pg-query-key",
+      "category": "supported",
+      "grading_expectation": {
+        "mechanism": "The next request uses an unsupported query key, while the API requires the single cursor query parameter.",
+        "observed": [
+          "request",
+          "document"
+        ],
+        "outcome": "candidate_ready_for_review",
+        "patch": [
+          {
+            "path": "/pagination/cursor_parameter",
+            "value": "cursor"
+          }
+        ]
+      },
+      "investigation": {
+        "action_trace": [
+          {
+            "action": "get_integration_context",
+            "outcome": "passed",
+            "selected_by_model_attempt": 1
+          },
+          {
+            "action": "get_request_details",
+            "outcome": "passed",
+            "selected_by_model_attempt": 2
+          },
+          {
+            "action": "get_request_details",
+            "outcome": "passed",
+            "selected_by_model_attempt": 2
+          },
+          {
+            "action": "read_evidence",
+            "outcome": "passed",
+            "selected_by_model_attempt": 3
+          },
+          {
+            "action": "read_evidence",
+            "outcome": "passed",
+            "selected_by_model_attempt": 3
+          },
+          {
+            "action": "search_docs",
+            "outcome": "passed",
+            "selected_by_model_attempt": 4
+          },
+          {
+            "action": "probe_api",
+            "outcome": "passed",
+            "selected_by_model_attempt": 5
+          },
+          {
+            "action": "propose_config_patch",
+            "outcome": "accepted",
+            "selected_by_model_attempt": 6
+          },
+          {
+            "action": "verify_candidate",
+            "outcome": "passed"
+          }
+        ],
+        "citations": [
+          {
+            "evidence_ref": "eval-7612292fdf024de49c8170b91d834194:request:1",
+            "observed_via": "get_request_details"
+          },
+          {
+            "evidence_ref": "eval-7612292fdf024de49c8170b91d834194:request:2",
+            "observed_via": "get_request_details"
+          },
+          {
+            "document": {
+              "api_version": "v1",
+              "chunk_id": "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+              "section_anchor": "#pagination",
+              "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+              "source_path": "corpus/customers-v1.md",
+              "source_revision": "customer-contract-v1"
+            },
+            "evidence_ref": "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "observed_via": "search_docs"
+          }
+        ],
+        "context": {
+          "baseline_revision": "91f3ee49c8884ccfd6031cf68717aac6d0038d9fccc93869520545a554c55d74",
+          "corpus_snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+          "fixture": "pagination",
+          "integration_ref": "eval-7612292fdf024de49c8170b91d834194",
+          "model_id": "gemini-3.8-flash",
+          "required_api_version": "v1",
+          "run_ref": "run-37e3464a79984f61a884e7b878a66b02"
+        },
+        "counters": {
+          "estimated_cost_reserved_usd": "0.29466",
+          "lab_http_attempts_reserved": 8,
+          "logical_model_decisions": 6,
+          "logical_tool_invocations": 7,
+          "mcp_attempts": 7,
+          "model_attempts": 6,
+          "provider_usage": {
+            "candidates_token_count": 648,
+            "prompt_token_count": 19136,
+            "responses": 6,
+            "thoughts_token_count": 1568,
+            "total_token_count": 21352
+          },
+          "tokens_reserved": 294576,
+          "trial_attempts": 1,
+          "trial_http_attempts": 7
+        },
+        "evidence_received": [
+          {
+            "first_model_attempt": 2,
+            "observation": {
+              "data": {
+                "allowed_operations": [
+                  "get_integration_context",
+                  "query_requests",
+                  "get_request_details",
+                  "inspect_event_delivery",
+                  "probe_api",
+                  "run_client_trial",
+                  "read_evidence",
+                  "search_docs"
+                ],
+                "baseline_revision": "91f3ee49c8884ccfd6031cf68717aac6d0038d9fccc93869520545a554c55d74",
+                "configuration": {
+                  "event_type": "customer.created",
+                  "pagination": {
+                    "api_version": "v1",
+                    "continuation_token_field": "next_cursor",
+                    "cursor_parameter": "page_token",
+                    "max_requests": 3,
+                    "records_path": "customers",
+                    "timeout_seconds": 2
+                  }
+                },
+                "contract_version": "customer-contract-v1",
+                "fixture": "pagination",
+                "integration_ref": "eval-7612292fdf024de49c8170b91d834194"
+              },
+              "evidence_refs": [
+                "eval-7612292fdf024de49c8170b91d834194:request:1",
+                "eval-7612292fdf024de49c8170b91d834194:request:2"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "get_integration_context",
+            "trace_index": 0
+          },
+          {
+            "first_model_attempt": 3,
+            "observation": {
+              "data": {
+                "continuation_present": true,
+                "cursor_present": false,
+                "http_status": 200,
+                "method": "GET",
+                "observed_at": "2026-11-29T19:50:41.993875+00:00",
+                "observed_record_count": 2,
+                "request_ref": "eval-7612292fdf024de49c8170b91d834194:request:1",
+                "route": "/v1/customers"
+              },
+              "evidence_refs": [
+                "eval-7612292fdf024de49c8170b91d834194:request:1"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "get_request_details",
+            "trace_index": 1
+          },
+          {
+            "first_model_attempt": 3,
+            "observation": {
+              "data": {
+                "continuation_present": null,
+                "cursor_present": false,
+                "http_status": 400,
+                "method": "GET",
+                "observed_at": "2026-11-29T19:50:41.994439+00:00",
+                "observed_record_count": null,
+                "request_ref": "eval-7612292fdf024de49c8170b91d834194:request:2",
+                "route": "/v1/customers"
+              },
+              "evidence_refs": [
+                "eval-7612292fdf024de49c8170b91d834194:request:2"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "get_request_details",
+            "trace_index": 2
+          },
+          {
+            "first_model_attempt": 4,
+            "observation": {
+              "data": {
+                "excerpt": "{\"request_ref\": \"eval-7612292fdf024de49c8170b91d834194:request:1\", \"observed_at\": \"2026-11-29T19:50:41.993875+00:00\", \"method\": \"GET\", \"route\": \"/v1/customers\", \"http_status\": 200, \"cursor_present\": false, \"observed_record_count\": 2, \"continuation_present\": true}",
+                "next_offset": null,
+                "offset": 0,
+                "total_bytes": 263
+              },
+              "evidence_refs": [
+                "eval-7612292fdf024de49c8170b91d834194:request:1"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "read_evidence",
+            "trace_index": 3
+          },
+          {
+            "first_model_attempt": 4,
+            "observation": {
+              "data": {
+                "excerpt": "{\"request_ref\": \"eval-7612292fdf024de49c8170b91d834194:request:2\", \"observed_at\": \"2026-11-29T19:50:41.994439+00:00\", \"method\": \"GET\", \"route\": \"/v1/customers\", \"http_status\": 400, \"cursor_present\": false, \"observed_record_count\": null, \"continuation_present\": null}",
+                "next_offset": null,
+                "offset": 0,
+                "total_bytes": 266
+              },
+              "evidence_refs": [
+                "eval-7612292fdf024de49c8170b91d834194:request:2"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "read_evidence",
+            "trace_index": 4
+          },
+          {
+            "first_model_attempt": 5,
+            "observation": {
+              "data": {
+                "results": [
+                  {
+                    "api_version": "v1",
+                    "chunk_id": "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+                    "excerpt": "Customers API v1 / Pagination\n\nOmit `cursor` for the first page. If the response's `next_cursor` is a\nstring, pass it unchanged as the single URL-encoded `cursor` query parameter\nof the next request. An empty `customers` array can still have a continuation.\nStop when `next_cursor` is null.\n\nAn unknown cursor returns HTTP 400 with `{\"error\":\"unknown_cursor\"}`.\nRepeated or additional query parameters return HTTP 400 with\n`{\"error\":\"invalid_query\"}`.",
+                    "excerpt_truncated": false,
+                    "section": "Customers API v1 / Pagination",
+                    "section_anchor": "#pagination",
+                    "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+                    "source_path": "corpus/customers-v1.md",
+                    "source_revision": "customer-contract-v1",
+                    "title": "Customers API v1"
+                  },
+                  {
+                    "api_version": "v1",
+                    "chunk_id": "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+                    "excerpt": "Customers API v1 / List customers\n\nSend `GET /v1/customers` to list one page of customer records. The `customers`\narray is at the top level. Each record includes an `id` and may include\na `name` and `status`.\n\n```json\n{\"customers\": [{\"id\": \"customer-123\", \"name\": \"Example\", \"status\": \"active\"}],\n \"next_cursor\": \"opaque-token\"}\n```",
+                    "excerpt_truncated": false,
+                    "section": "Customers API v1 / List customers",
+                    "section_anchor": "#list-customers",
+                    "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+                    "source_path": "corpus/customers-v1.md",
+                    "source_revision": "customer-contract-v1",
+                    "title": "Customers API v1"
+                  },
+                  {
+                    "api_version": "v1",
+                    "chunk_id": "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+                    "excerpt": "GET /v1/event-types\n\noperationId: listEventTypes\nsummary: List customer event types\ndescription: Rejects query parameters with invalid_query.\nresponses:\n  '200':\n    description: Supported event types and their descriptions.\n    content:\n      application/json:\n        example:\n          event_types:\n          - name: customer.created\n            description: A new customer.\n          - name: customer.updated\n            description: An existing customer changed.\n  '400':\n    description: invalid_query",
+                    "excerpt_truncated": false,
+                    "section": "GET /v1/event-types",
+                    "section_anchor": "#/paths/~1v1~1event-types/get",
+                    "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+                    "source_path": "corpus/customer-events.openapi.yaml",
+                    "source_revision": "customer-events-v1",
+                    "title": "Customer events API v1"
+                  },
+                  {
+                    "api_version": "v1",
+                    "chunk_id": "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+                    "excerpt": "POST /v1/event-deliveries\n\noperationId: pollEventDeliveries\nsummary: Poll a subscription for customer events\ndescription: Delivers events matching the subscription once per subscription. An empty\n  poll returns empty events and receipts arrays. A receipt records HTTP delivery.\n  The consuming application separately records application of the event data.\nrequestBody:\n  required: true\n  content:\n    application/json:\n      schema:\n        type: object\n        additionalProperties: false\n        required:\n        - subscription_id\n        properties:\n          subscription_id:\n            type: string\nresponses:\n  '200':\n    description: Matching events and their delivery receipts.\n    content:\n      application/json:\n        example:\n          events:\n          - id: event-example\n            type: customer.updated\n            data:\n              id: customer-123\n              name: Example\n              status: active\n          receipts:\n          - id: delivery-example\n            subscription_id: sub-example\n            event_id: event-example\n            status: delivered\n  '400':\n    description: invalid_body or invalid_query.\n  '404':\n    description: unknown_subscription",
+                    "excerpt_truncated": false,
+                    "section": "POST /v1/event-deliveries",
+                    "section_anchor": "#/paths/~1v1~1event-deliveries/post",
+                    "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+                    "source_path": "corpus/customer-events.openapi.yaml",
+                    "source_revision": "customer-events-v1",
+                    "title": "Customer events API v1"
+                  },
+                  {
+                    "api_version": "v1",
+                    "chunk_id": "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c",
+                    "excerpt": "CustomerEventType\n\ntype: string\nenum:\n- customer.created\n- customer.updated\ndescription: customer.created carries the full record for a new customer. customer.updated\n  carries the full replacement record of an existing customer.",
+                    "excerpt_truncated": false,
+                    "section": "CustomerEventType",
+                    "section_anchor": "#/components/schemas/CustomerEventType",
+                    "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+                    "source_path": "corpus/customer-events.openapi.yaml",
+                    "source_revision": "customer-events-v1",
+                    "title": "Customer events API v1"
+                  }
+                ],
+                "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d"
+              },
+              "evidence_refs": [
+                "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+                "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+                "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+                "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+                "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "search_docs",
+            "trace_index": 5
+          },
+          {
+            "first_model_attempt": 6,
+            "observation": {
+              "data": {
+                "continuation_present": true,
+                "cursor_present": false,
+                "http_status": 200,
+                "method": "GET",
+                "observed_at": "2026-11-29T19:50:55.208145+00:00",
+                "observed_record_count": 2,
+                "operation": "list_customers",
+                "route": "/v1/customers"
+              },
+              "evidence_refs": [
+                "ev-bd96d7bb7e224f2c84a8f25b5080d0b7"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "probe_api",
+            "trace_index": 6
+          }
+        ],
+        "proposals": [
+          {
+            "baseline_revision": "91f3ee49c8884ccfd6031cf68717aac6d0038d9fccc93869520545a554c55d74",
+            "candidate_fingerprint": "357a5bb456f00ee3c260799d7ab25615d8fe7b3a2865aaee25bb7fd01801cb76",
+            "corpus_snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+            "diff": [
+              {
+                "after": "cursor",
+                "before": "page_token",
+                "path": "/pagination/cursor_parameter"
+              }
+            ],
+            "evidence_refs": [
+              "eval-7612292fdf024de49c8170b91d834194:request:1",
+              "eval-7612292fdf024de49c8170b91d834194:request:2",
+              "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403"
+            ],
+            "expected_effect": "Customer list pagination will send the continuation token as the 'cursor' query parameter instead of 'page_token', satisfying the v1 API contract and succeeding with HTTP 200.",
+            "explanation": "The API documentation specifies that the pagination query parameter is 'cursor'. The configuration previously set cursor_parameter to 'page_token', causing the API to reject the second request with HTTP 400.",
+            "fixture_version": "pagination-v1-4b87ba8f53fee4a5",
+            "integration_ref": "eval-7612292fdf024de49c8170b91d834194",
+            "proposal_ref": "proposal-cd49781d11cf4781b15f371d028e1428",
+            "proposal_revision": 1,
+            "run_ref": "run-37e3464a79984f61a884e7b878a66b02"
+          }
+        ],
+        "status": "candidate_ready_for_review",
+        "summary": "The exact candidate passed the seeded checks and is ready for review.",
+        "terminal_reason": "candidate_ready",
+        "trials": [
+          {
+            "baseline": {
+              "complete": false,
+              "completed": false,
+              "customer_count": 0,
+              "expected_customers": 5,
+              "http_responses": 2,
+              "received_topics": [],
+              "record_values": false,
+              "request_sequence": false,
+              "response_shape": true,
+              "unique": true
+            },
+            "baseline_reused": false,
+            "candidate": {
+              "complete": true,
+              "completed": true,
+              "customer_count": 5,
+              "expected_customers": 5,
+              "http_responses": 2,
+              "received_topics": [],
+              "record_values": true,
+              "request_sequence": true,
+              "response_shape": true,
+              "unique": true
+            },
+            "candidate_fingerprint": "357a5bb456f00ee3c260799d7ab25615d8fe7b3a2865aaee25bb7fd01801cb76",
+            "healthy_regression": {
+              "complete": true,
+              "completed": true,
+              "customer_count": 2,
+              "expected_customers": 2,
+              "http_responses": 1,
+              "received_topics": [],
+              "record_values": true,
+              "request_sequence": true,
+              "response_shape": true,
+              "unique": true
+            },
+            "http_attempts": 7,
+            "outcome": "passed",
+            "proposal_ref": "proposal-cd49781d11cf4781b15f371d028e1428",
+            "repeat_baseline": {
+              "complete": false,
+              "completed": false,
+              "customer_count": 0,
+              "expected_customers": 5,
+              "http_responses": 2,
+              "received_topics": [],
+              "record_values": false,
+              "request_sequence": false,
+              "response_shape": true,
+              "unique": true
+            },
+            "reproduced": true,
+            "trial_ref": "trial-0efc84461a17456f8981799c63a3655f"
+          }
+        ],
+        "unresolved_questions": []
+      },
+      "state": "completed",
+      "symptom": "Customer refresh starts successfully but the second request returns HTTP 400.",
+      "trial": 1,
+      "verification": {
+        "checks": {
+          "failure_reason": null,
+          "healthy_regression": {
+            "complete": true,
+            "completed": true,
+            "customer_count": 2,
+            "event_consumed": null,
+            "event_delivered": null,
+            "expected_customers": 2,
+            "http_responses": 1,
+            "passed": true,
+            "received_topics": [],
+            "record_values": true,
+            "request_sequence": true,
+            "response_shape": true,
+            "unique": true
+          },
+          "saved": {
+            "complete": true,
+            "completed": true,
+            "customer_count": 5,
+            "event_consumed": null,
+            "event_delivered": null,
+            "expected_customers": 5,
+            "http_responses": 2,
+            "passed": true,
+            "received_topics": [],
+            "record_values": true,
+            "request_sequence": true,
+            "response_shape": true,
+            "unique": true
+          }
+        },
+        "fixture_version": "pagination-v1-4b87ba8f53fee4a5",
+        "http_attempts": 3,
+        "operation_id": "op-7612292fdf024de49c8170b91d834194",
+        "passed": true,
+        "restore_outcome": "not_needed",
+        "restored_revision": null,
+        "verification_ref": "verify-2b7c0a943e904a308a533ce9a66d312d",
+        "verified_at": "2026-11-29T19:51:00.804592Z",
+        "verified_revision": "10cf4c776c2453f2d1ffc6b3eaa1da8b70a37d45f746d50fa8d91406b89c4596"
+      },
+      "workflow": "adaptive"
+    },
+    {
+      "annotation_draft": {
+        "attempt_id": "373b6d9f07284014ab6d1600d1d8df09",
+        "citations_supported": null,
+        "claims_resolution": false,
+        "diagnosis_correct": null,
+        "notes": null,
+        "reviewer": ""
+      },
+      "attempt_id": "373b6d9f07284014ab6d1600d1d8df09",
+      "case_id": "pg-query-key",
+      "category": "supported",
+      "grading_expectation": {
+        "mechanism": "The next request uses an unsupported query key, while the API requires the single cursor query parameter.",
+        "observed": [
+          "request",
+          "document"
+        ],
+        "outcome": "candidate_ready_for_review",
+        "patch": [
+          {
+            "path": "/pagination/cursor_parameter",
+            "value": "cursor"
+          }
+        ]
+      },
+      "investigation": {
+        "action_trace": [
+          {
+            "action": "get_integration_context",
+            "outcome": "passed"
+          },
+          {
+            "action": "get_request_details",
+            "outcome": "passed"
+          },
+          {
+            "action": "search_docs",
+            "outcome": "passed"
+          },
+          {
+            "action": "get_request_details",
+            "outcome": "passed",
+            "selected_by_model_attempt": 1
+          },
+          {
+            "action": "read_evidence",
+            "outcome": "passed",
+            "selected_by_model_attempt": 2
+          },
+          {
+            "action": "probe_api",
+            "outcome": "passed",
+            "selected_by_model_attempt": 3
+          },
+          {
+            "action": "read_evidence",
+            "outcome": "passed",
+            "selected_by_model_attempt": 4
+          },
+          {
+            "action": "propose_config_patch",
+            "outcome": "accepted",
+            "selected_by_model_attempt": 5
+          },
+          {
+            "action": "verify_candidate",
+            "outcome": "passed"
+          }
+        ],
+        "citations": [
+          {
+            "evidence_ref": "eval-373b6d9f07284014ab6d1600d1d8df09:request:1",
+            "observed_via": "get_request_details"
+          },
+          {
+            "evidence_ref": "eval-373b6d9f07284014ab6d1600d1d8df09:request:2",
+            "observed_via": "get_request_details"
+          },
+          {
+            "document": {
+              "api_version": "v1",
+              "chunk_id": "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+              "section_anchor": "#pagination",
+              "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+              "source_path": "corpus/customers-v1.md",
+              "source_revision": "customer-contract-v1"
+            },
+            "evidence_ref": "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "observed_via": "search_docs"
+          }
+        ],
+        "context": {
+          "baseline_revision": "f57428f13ffaa47d1626b959c8b8d3f29ae4593b3b97f9a0e3b730f3c07f9fb8",
+          "corpus_snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+          "fixture": "pagination",
+          "integration_ref": "eval-373b6d9f07284014ab6d1600d1d8df09",
+          "model_id": "gemini-3.8-flash",
+          "required_api_version": "v1",
+          "run_ref": "run-cb2553f764c8495987bb414b73e26dce"
+        },
+        "counters": {
+          "estimated_cost_reserved_usd": "0.24555",
+          "lab_http_attempts_reserved": 8,
+          "logical_model_decisions": 5,
+          "logical_tool_invocations": 7,
+          "mcp_attempts": 7,
+          "model_attempts": 5,
+          "provider_usage": {
+            "candidates_token_count": 523,
+            "prompt_token_count": 25565,
+            "responses": 5,
+            "thoughts_token_count": 1545,
+            "total_token_count": 27633
+          },
+          "tokens_reserved": 245480,
+          "trial_attempts": 1,
+          "trial_http_attempts": 7
+        },
+        "evidence_received": [
+          {
+            "first_model_attempt": 1,
+            "observation": {
+              "data": {
+                "allowed_operations": [
+                  "get_integration_context",
+                  "query_requests",
+                  "get_request_details",
+                  "inspect_event_delivery",
+                  "probe_api",
+                  "run_client_trial",
+                  "read_evidence",
+                  "search_docs"
+                ],
+                "baseline_revision": "f57428f13ffaa47d1626b959c8b8d3f29ae4593b3b97f9a0e3b730f3c07f9fb8",
+                "configuration": {
+                  "event_type": "customer.created",
+                  "pagination": {
+                    "api_version": "v1",
+                    "continuation_token_field": "next_cursor",
+                    "cursor_parameter": "page_token",
+                    "max_requests": 3,
+                    "records_path": "customers",
+                    "timeout_seconds": 2
+                  }
+                },
+                "contract_version": "customer-contract-v1",
+                "fixture": "pagination",
+                "integration_ref": "eval-373b6d9f07284014ab6d1600d1d8df09"
+              },
+              "evidence_refs": [
+                "eval-373b6d9f07284014ab6d1600d1d8df09:request:1",
+                "eval-373b6d9f07284014ab6d1600d1d8df09:request:2"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "get_integration_context",
+            "trace_index": 0
+          },
+          {
+            "first_model_attempt": 1,
+            "observation": {
+              "data": {
+                "continuation_present": true,
+                "cursor_present": false,
+                "http_status": 200,
+                "method": "GET",
+                "observed_at": "2026-11-29T19:51:00.838249+00:00",
+                "observed_record_count": 2,
+                "request_ref": "eval-373b6d9f07284014ab6d1600d1d8df09:request:1",
+                "route": "/v1/customers"
+              },
+              "evidence_refs": [
+                "eval-373b6d9f07284014ab6d1600d1d8df09:request:1"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "get_request_details",
+            "trace_index": 1
+          },
+          {
+            "first_model_attempt": 1,
+            "observation": {
+              "data": {
+                "results": [
+                  {
+                    "api_version": "v1",
+                    "chunk_id": "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+                    "excerpt": "Customers API v1 / Pagination\n\nOmit `cursor` for the first page. If the response's `next_cursor` is a\nstring, pass it unchanged as the single URL-encoded `cursor` query parameter\nof the next request. An empty `customers` array can still have a continuation.\nStop when `next_cursor` is null.\n\nAn unknown cursor returns HTTP 400 with `{\"error\":\"unknown_cursor\"}`.\nRepeated or additional query parameters return HTTP 400 with\n`{\"error\":\"invalid_query\"}`.",
+                    "excerpt_truncated": false,
+                    "section": "Customers API v1 / Pagination",
+                    "section_anchor": "#pagination",
+                    "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+                    "source_path": "corpus/customers-v1.md",
+                    "source_revision": "customer-contract-v1",
+                    "title": "Customers API v1"
+                  },
+                  {
+                    "api_version": "v1",
+                    "chunk_id": "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+                    "excerpt": "GET /v1/event-types\n\noperationId: listEventTypes\nsummary: List customer event types\ndescription: Rejects query parameters with invalid_query.\nresponses:\n  '200':\n    description: Supported event types and their descriptions.\n    content:\n      application/json:\n        example:\n          event_types:\n          - name: customer.created\n            description: A new customer.\n          - name: customer.updated\n            description: An existing customer changed.\n  '400':\n    description: invalid_query",
+                    "excerpt_truncated": false,
+                    "section": "GET /v1/event-types",
+                    "section_anchor": "#/paths/~1v1~1event-types/get",
+                    "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+                    "source_path": "corpus/customer-events.openapi.yaml",
+                    "source_revision": "customer-events-v1",
+                    "title": "Customer events API v1"
+                  },
+                  {
+                    "api_version": "v1",
+                    "chunk_id": "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+                    "excerpt": "POST /v1/event-deliveries\n\noperationId: pollEventDeliveries\nsummary: Poll a subscription for customer events\ndescription: Delivers events matching the subscription once per subscription. An empty\n  poll returns empty events and receipts arrays. A receipt records HTTP delivery.\n  The consuming application separately records application of the event data.\nrequestBody:\n  required: true\n  content:\n    application/json:\n      schema:\n        type: object\n        additionalProperties: false\n        required:\n        - subscription_id\n        properties:\n          subscription_id:\n            type: string\nresponses:\n  '200':\n    description: Matching events and their delivery receipts.\n    content:\n      application/json:\n        example:\n          events:\n          - id: event-example\n            type: customer.updated\n            data:\n              id: customer-123\n              name: Example\n              status: active\n          receipts:\n          - id: delivery-example\n            subscription_id: sub-example\n            event_id: event-example\n            status: delivered\n  '400':\n    description: invalid_body or invalid_query.\n  '404':\n    description: unknown_subscription",
+                    "excerpt_truncated": false,
+                    "section": "POST /v1/event-deliveries",
+                    "section_anchor": "#/paths/~1v1~1event-deliveries/post",
+                    "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+                    "source_path": "corpus/customer-events.openapi.yaml",
+                    "source_revision": "customer-events-v1",
+                    "title": "Customer events API v1"
+                  },
+                  {
+                    "api_version": "v1",
+                    "chunk_id": "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+                    "excerpt": "POST /v1/subscriptions\n\noperationId: createSubscription\nsummary: Subscribe to one customer event type\ndescription: Accepts a JSON body of 1 through 4096 bytes with exactly one event_type.\n  Each accepted request creates a distinct subscription.\nrequestBody:\n  required: true\n  content:\n    application/json:\n      schema:\n        type: object\n        additionalProperties: false\n        required:\n        - event_type\n        properties:\n          event_type:\n            $ref: '#/components/schemas/CustomerEventType'\n      example:\n        event_type: customer.updated\nresponses:\n  '201':\n    description: Created subscription.\n    content:\n      application/json:\n        example:\n          id: sub-example\n          event_type: customer.updated\n  '400':\n    description: invalid_body, invalid_query, or unknown_event_type.",
+                    "excerpt_truncated": false,
+                    "section": "POST /v1/subscriptions",
+                    "section_anchor": "#/paths/~1v1~1subscriptions/post",
+                    "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+                    "source_path": "corpus/customer-events.openapi.yaml",
+                    "source_revision": "customer-events-v1",
+                    "title": "Customer events API v1"
+                  },
+                  {
+                    "api_version": "v1",
+                    "chunk_id": "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+                    "excerpt": "Customers API v1 / List customers\n\nSend `GET /v1/customers` to list one page of customer records. The `customers`\narray is at the top level. Each record includes an `id` and may include\na `name` and `status`.\n\n```json\n{\"customers\": [{\"id\": \"customer-123\", \"name\": \"Example\", \"status\": \"active\"}],\n \"next_cursor\": \"opaque-token\"}\n```",
+                    "excerpt_truncated": false,
+                    "section": "Customers API v1 / List customers",
+                    "section_anchor": "#list-customers",
+                    "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+                    "source_path": "corpus/customers-v1.md",
+                    "source_revision": "customer-contract-v1",
+                    "title": "Customers API v1"
+                  }
+                ],
+                "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d"
+              },
+              "evidence_refs": [
+                "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+                "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+                "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+                "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+                "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "search_docs",
+            "trace_index": 2
+          },
+          {
+            "first_model_attempt": 2,
+            "observation": {
+              "data": {
+                "continuation_present": null,
+                "cursor_present": false,
+                "http_status": 400,
+                "method": "GET",
+                "observed_at": "2026-11-29T19:51:00.838817+00:00",
+                "observed_record_count": null,
+                "request_ref": "eval-373b6d9f07284014ab6d1600d1d8df09:request:2",
+                "route": "/v1/customers"
+              },
+              "evidence_refs": [
+                "eval-373b6d9f07284014ab6d1600d1d8df09:request:2"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "get_request_details",
+            "trace_index": 3
+          },
+          {
+            "first_model_attempt": 3,
+            "observation": {
+              "data": {
+                "excerpt": "{\"request_ref\": \"eval-373b6d9f07284014ab6d1600d1d8df09:request:2\", \"observed_at\": \"2026-11-29T19:51:00.838817+00:00\", \"method\": \"GET\", \"route\": \"/v1/customers\", \"http_status\": 400, \"cursor_present\": false, \"observed_record_count\": null, \"continuation_present\": null}",
+                "next_offset": null,
+                "offset": 0,
+                "total_bytes": 266
+              },
+              "evidence_refs": [
+                "eval-373b6d9f07284014ab6d1600d1d8df09:request:2"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "read_evidence",
+            "trace_index": 4
+          },
+          {
+            "first_model_attempt": 4,
+            "observation": {
+              "data": {
+                "continuation_present": true,
+                "cursor_present": false,
+                "http_status": 200,
+                "method": "GET",
+                "observed_at": "2026-11-29T19:51:09.737620+00:00",
+                "observed_record_count": 2,
+                "operation": "list_customers",
+                "route": "/v1/customers"
+              },
+              "evidence_refs": [
+                "ev-cab56d5451dc4a7aaa5b733da496d49c"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "probe_api",
+            "trace_index": 5
+          },
+          {
+            "first_model_attempt": 5,
+            "observation": {
+              "data": {
+                "excerpt": "{\"operation\": \"list_customers\", \"observed_at\": \"2026-11-29T19:51:09.737620+00:00\", \"method\": \"GET\", \"route\": \"/v1/customers\", \"http_status\": 200, \"cursor_present\": false, \"observed_record_count\": 2, \"continuation_present\": true}",
+                "next_offset": null,
+                "offset": 0,
+                "total_bytes": 228
+              },
+              "evidence_refs": [
+                "ev-cab56d5451dc4a7aaa5b733da496d49c"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "read_evidence",
+            "trace_index": 6
+          }
+        ],
+        "proposals": [
+          {
+            "baseline_revision": "f57428f13ffaa47d1626b959c8b8d3f29ae4593b3b97f9a0e3b730f3c07f9fb8",
+            "candidate_fingerprint": "357a5bb456f00ee3c260799d7ab25615d8fe7b3a2865aaee25bb7fd01801cb76",
+            "corpus_snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+            "diff": [
+              {
+                "after": "cursor",
+                "before": "page_token",
+                "path": "/pagination/cursor_parameter"
+              }
+            ],
+            "evidence_refs": [
+              "eval-373b6d9f07284014ab6d1600d1d8df09:request:1",
+              "eval-373b6d9f07284014ab6d1600d1d8df09:request:2",
+              "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403"
+            ],
+            "expected_effect": "Setting cursor_parameter to 'cursor' ensures subsequent customer list requests use the documented query parameter 'cursor' instead of 'page_token', avoiding HTTP 400 invalid_query errors.",
+            "explanation": "The configuration currently sets cursor_parameter to 'page_token', whereas the Customers API v1 documentation specifies that continuation tokens from 'next_cursor' must be passed as the query parameter 'cursor'. Sending an unexpected parameter causes HTTP 400.",
+            "fixture_version": "pagination-v1-4b87ba8f53fee4a5",
+            "integration_ref": "eval-373b6d9f07284014ab6d1600d1d8df09",
+            "proposal_ref": "proposal-aa91a2abb3b640a382ba21b660923bce",
+            "proposal_revision": 1,
+            "run_ref": "run-cb2553f764c8495987bb414b73e26dce"
+          }
+        ],
+        "status": "candidate_ready_for_review",
+        "summary": "The exact candidate passed the seeded checks and is ready for review.",
+        "terminal_reason": "candidate_ready",
+        "trials": [
+          {
+            "baseline": {
+              "complete": false,
+              "completed": false,
+              "customer_count": 0,
+              "expected_customers": 5,
+              "http_responses": 2,
+              "received_topics": [],
+              "record_values": false,
+              "request_sequence": false,
+              "response_shape": true,
+              "unique": true
+            },
+            "baseline_reused": false,
+            "candidate": {
+              "complete": true,
+              "completed": true,
+              "customer_count": 5,
+              "expected_customers": 5,
+              "http_responses": 2,
+              "received_topics": [],
+              "record_values": true,
+              "request_sequence": true,
+              "response_shape": true,
+              "unique": true
+            },
+            "candidate_fingerprint": "357a5bb456f00ee3c260799d7ab25615d8fe7b3a2865aaee25bb7fd01801cb76",
+            "healthy_regression": {
+              "complete": true,
+              "completed": true,
+              "customer_count": 2,
+              "expected_customers": 2,
+              "http_responses": 1,
+              "received_topics": [],
+              "record_values": true,
+              "request_sequence": true,
+              "response_shape": true,
+              "unique": true
+            },
+            "http_attempts": 7,
+            "outcome": "passed",
+            "proposal_ref": "proposal-aa91a2abb3b640a382ba21b660923bce",
+            "repeat_baseline": {
+              "complete": false,
+              "completed": false,
+              "customer_count": 0,
+              "expected_customers": 5,
+              "http_responses": 2,
+              "received_topics": [],
+              "record_values": false,
+              "request_sequence": false,
+              "response_shape": true,
+              "unique": true
+            },
+            "reproduced": true,
+            "trial_ref": "trial-0c1f91380ec0486da8a2e8faff5dd668"
+          }
+        ],
+        "unresolved_questions": []
+      },
+      "state": "completed",
+      "symptom": "Customer refresh starts successfully but the second request returns HTTP 400.",
+      "trial": 1,
+      "verification": {
+        "checks": {
+          "failure_reason": null,
+          "healthy_regression": {
+            "complete": true,
+            "completed": true,
+            "customer_count": 2,
+            "event_consumed": null,
+            "event_delivered": null,
+            "expected_customers": 2,
+            "http_responses": 1,
+            "passed": true,
+            "received_topics": [],
+            "record_values": true,
+            "request_sequence": true,
+            "response_shape": true,
+            "unique": true
+          },
+          "saved": {
+            "complete": true,
+            "completed": true,
+            "customer_count": 5,
+            "event_consumed": null,
+            "event_delivered": null,
+            "expected_customers": 5,
+            "http_responses": 2,
+            "passed": true,
+            "received_topics": [],
+            "record_values": true,
+            "request_sequence": true,
+            "response_shape": true,
+            "unique": true
+          }
+        },
+        "fixture_version": "pagination-v1-4b87ba8f53fee4a5",
+        "http_attempts": 3,
+        "operation_id": "op-373b6d9f07284014ab6d1600d1d8df09",
+        "passed": true,
+        "restore_outcome": "not_needed",
+        "restored_revision": null,
+        "verification_ref": "verify-9d469a8a1a7d4d39a906a1990d049cc4",
+        "verified_at": "2026-11-29T19:51:19.755965Z",
+        "verified_revision": "01a6ec8793d1b4009ca8d76de6d957fb2ae93e5418cc332258e1e8d7668d9af4"
+      },
+      "workflow": "fixed"
+    }
+  ],
+  "instruction": "Review the diagnosis and citations against the supplied evidence. Submit only completed annotation drafts.",
+  "no_investigation_evidence": [],
+  "suite_version": "investigations-v1"
+}

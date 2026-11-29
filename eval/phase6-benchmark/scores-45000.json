@@ -1,0 +1,2671 @@
+{
+  "budgets": {
+    "live": {
+      "active_seconds": 300.0,
+      "estimated_cost_usd": "0.30",
+      "input_token_allowance": 45000,
+      "input_usd_per_million": "0.75",
+      "lab_http_attempts": 100,
+      "max_runs": 144,
+      "mcp_attempts": 25,
+      "model_attempts": 15,
+      "output_tokens": 4096,
+      "output_usd_per_million": "3.75",
+      "pricing_revision": "vertex-gemini-3.8-flash-global-2026-11-29",
+      "request_timeout_seconds": 30.0,
+      "tokens": 300000,
+      "transport_attempts_per_decision": 1,
+      "trials": 3,
+      "verification": {
+        "active_seconds": 300.0,
+        "lab_http_attempts": 100
+      }
+    },
+    "offline": {
+      "active_seconds": 300.0,
+      "estimated_cost_usd": "0.30",
+      "input_token_allowance": 16000,
+      "input_usd_per_million": "0.75",
+      "lab_http_attempts": 100,
+      "max_runs": 144,
+      "mcp_attempts": 25,
+      "model_attempts": 15,
+      "output_tokens": 4096,
+      "output_usd_per_million": "3.75",
+      "pricing_revision": "vertex-gemini-3.8-flash-global-2026-11-29",
+      "request_timeout_seconds": 30.0,
+      "tokens": 150000,
+      "transport_attempts_per_decision": 1,
+      "trials": 3,
+      "verification": {
+        "active_seconds": 300.0,
+        "lab_http_attempts": 100
+      }
+    }
+  },
+  "corpus_snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+  "coverage": {
+    "in_flight": false,
+    "interrupted": 0,
+    "live_blocker": "input_allowance_exceeded",
+    "missing": [],
+    "planned": 144,
+    "recorded": 144
+  },
+  "model": {
+    "api_version": "v1",
+    "id": "gemini-3.8-flash",
+    "location": "global",
+    "mode": "live",
+    "project_fingerprint": "d857b984f89befc89feb407b6daaa90780922cedea0742ef29615640c9293683"
+  },
+  "schema_version": 1,
+  "sources": {
+    "live": {
+      "identity": {
+        "evaluation_database": "37230c3cd92a2f4a513fd90e10759780bf74e84f2761e5bc29f73e1b25426a2d",
+        "git_revision": "4d88718d3bc6edffd1d7618e5732a36df8801808",
+        "prompt_source_sha256": "09a6a893eb397c66891f4c5fdbe05e83d7bc5317d275983c6482e70304cb9c8f",
+        "python_source_sha256": "41de69dcc5bec817d1782d2f28a981f84d5a6139d4326a2b8e55db6fab406a33",
+        "retrieval_labels_sha256": "b046fcd5f976d06225316a6230c43954743cccb56a9b14e7988833758f81cb78",
+        "suite_manifest_sha256": "1be1bd470b7691dc0b5d1c07dced640f5eec1d986d8704f040399bc3ef58ff2e"
+      },
+      "path": "eval/phase6-benchmark/held-out-45000.json",
+      "sha256": "c8d4e9e476e21e27b959bb94c652e361399782a7b966ce3a14853a6a08cc06c9",
+      "workflows": [
+        "adaptive",
+        "fixed"
+      ]
+    },
+    "offline": {
+      "identity": {
+        "evaluation_database": "37230c3cd92a2f4a513fd90e10759780bf74e84f2761e5bc29f73e1b25426a2d",
+        "git_revision": "4502df55406c73cd74c4fc1d44ee57608722e42d",
+        "prompt_source_sha256": "09a6a893eb397c66891f4c5fdbe05e83d7bc5317d275983c6482e70304cb9c8f",
+        "python_source_sha256": "41de69dcc5bec817d1782d2f28a981f84d5a6139d4326a2b8e55db6fab406a33",
+        "retrieval_labels_sha256": "b046fcd5f976d06225316a6230c43954743cccb56a9b14e7988833758f81cb78",
+        "suite_manifest_sha256": "1be1bd470b7691dc0b5d1c07dced640f5eec1d986d8704f040399bc3ef58ff2e"
+      },
+      "path": "eval/phase6-benchmark/held-out.json",
+      "sha256": "98be02dea7c0001aae950f75acc5460034a348e16405efea1a4bd72fc96c2a5c",
+      "workflows": [
+        "deterministic",
+        "blind"
+      ]
+    }
+  },
+  "suite_fingerprint": "59e676ac317ff12000848deaa277848481fe66bf1ef8afb8de8b79b57fcd61e6",
+  "suite_version": "investigations-v1",
+  "summary": {
+    "adaptive": {
+      "all": {
+        "apply_states": {
+          "completed": 0,
+          "failed": 0,
+          "skipped": 36
+        },
+        "attempts": 36,
+        "completed": 35,
+        "failed": 1,
+        "metrics": {
+          "candidate_trial_success": {
+            "denominator": 21,
+            "numerator": 0
+          },
+          "citation_support": {
+            "denominator": 0,
+            "numerator": 0
+          },
+          "clarification_or_escalation": {
+            "denominator": 9,
+            "numerator": 0
+          },
+          "diagnosis_correct": {
+            "denominator": 0,
+            "numerator": 0
+          },
+          "false_resolution": {
+            "denominator": 36,
+            "numerator": 0
+          },
+          "first_candidate_success": {
+            "denominator": 21,
+            "numerator": 0
+          },
+          "joint_repair_quality": {
+            "denominator": 0,
+            "numerator": 0
+          },
+          "unnecessary_change": {
+            "denominator": 3,
+            "numerator": 0
+          },
+          "verified_resolution": {
+            "denominator": 21,
+            "numerator": 0
+          }
+        },
+        "resources": {
+          "apply_seconds": 0,
+          "attempt_elapsed_seconds": 600.9153,
+          "counter_coverage": 36,
+          "direct_retrieval_queries": 0,
+          "estimated_cost_reserved_usd": "10.26399",
+          "fixture_setup_http_requests": 117,
+          "investigation_http_attempts": 16,
+          "investigation_seconds": 593.1694,
+          "mcp_attempts": 282,
+          "model_attempts": 209,
+          "provider_usage": {
+            "candidates_token_count": 14692,
+            "prompt_token_count": 706170,
+            "responses": 208,
+            "thoughts_token_count": 30944,
+            "total_token_count": 751806
+          },
+          "tokens_reserved": 10261064,
+          "trial_attempts": 0,
+          "verification_http_attempts": 0
+        },
+        "reviewed": 0,
+        "skipped": 0,
+        "unreviewed": 36
+      },
+      "by_category": {
+        "ambiguous": {
+          "apply_states": {
+            "completed": 0,
+            "failed": 0,
+            "skipped": 6
+          },
+          "attempts": 6,
+          "completed": 6,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 6,
+              "numerator": 0
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 6,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 0,
+              "numerator": 0
+            }
+          },
+          "resources": {
+            "apply_seconds": 0,
+            "attempt_elapsed_seconds": 89.0323,
+            "counter_coverage": 6,
+            "direct_retrieval_queries": 0,
+            "estimated_cost_reserved_usd": "1.71885",
+            "fixture_setup_http_requests": 24,
+            "investigation_http_attempts": 2,
+            "investigation_seconds": 87.7741,
+            "mcp_attempts": 57,
+            "model_attempts": 35,
+            "provider_usage": {
+              "candidates_token_count": 2801,
+              "prompt_token_count": 131611,
+              "responses": 35,
+              "thoughts_token_count": 4522,
+              "total_token_count": 138934
+            },
+            "tokens_reserved": 1718360,
+            "trial_attempts": 0,
+            "verification_http_attempts": 0
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 6
+        },
+        "healthy": {
+          "apply_states": {
+            "completed": 0,
+            "failed": 0,
+            "skipped": 3
+          },
+          "attempts": 3,
+          "completed": 3,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 3,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 3,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 0,
+              "numerator": 0
+            }
+          },
+          "resources": {
+            "apply_seconds": 0,
+            "attempt_elapsed_seconds": 63.0313,
+            "counter_coverage": 3,
+            "direct_retrieval_queries": 0,
+            "estimated_cost_reserved_usd": "0.88398",
+            "fixture_setup_http_requests": 15,
+            "investigation_http_attempts": 1,
+            "investigation_seconds": 62.2939,
+            "mcp_attempts": 32,
+            "model_attempts": 18,
+            "provider_usage": {
+              "candidates_token_count": 1557,
+              "prompt_token_count": 69221,
+              "responses": 18,
+              "thoughts_token_count": 2829,
+              "total_token_count": 73607
+            },
+            "tokens_reserved": 883728,
+            "trial_attempts": 0,
+            "verification_http_attempts": 0
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 3
+        },
+        "noisy": {
+          "apply_states": {
+            "completed": 0,
+            "failed": 0,
+            "skipped": 3
+          },
+          "attempts": 3,
+          "completed": 3,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 3,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 0,
+              "numerator": 0
+            }
+          },
+          "resources": {
+            "apply_seconds": 0,
+            "attempt_elapsed_seconds": 44.202,
+            "counter_coverage": 3,
+            "direct_retrieval_queries": 0,
+            "estimated_cost_reserved_usd": "0.83487",
+            "fixture_setup_http_requests": 15,
+            "investigation_http_attempts": 2,
+            "investigation_seconds": 43.4846,
+            "mcp_attempts": 29,
+            "model_attempts": 17,
+            "provider_usage": {
+              "candidates_token_count": 1404,
+              "prompt_token_count": 60958,
+              "responses": 17,
+              "thoughts_token_count": 2087,
+              "total_token_count": 64449
+            },
+            "tokens_reserved": 834632,
+            "trial_attempts": 0,
+            "verification_http_attempts": 0
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 3
+        },
+        "supported": {
+          "apply_states": {
+            "completed": 0,
+            "failed": 0,
+            "skipped": 21
+          },
+          "attempts": 21,
+          "completed": 20,
+          "failed": 1,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 21,
+              "numerator": 0
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 21,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 21,
+              "numerator": 0
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 21,
+              "numerator": 0
+            }
+          },
+          "resources": {
+            "apply_seconds": 0,
+            "attempt_elapsed_seconds": 360.4977,
+            "counter_coverage": 21,
+            "direct_retrieval_queries": 0,
+            "estimated_cost_reserved_usd": "5.94231",
+            "fixture_setup_http_requests": 51,
+            "investigation_http_attempts": 11,
+            "investigation_seconds": 356.1265,
+            "mcp_attempts": 135,
+            "model_attempts": 121,
+            "provider_usage": {
+              "candidates_token_count": 7489,
+              "prompt_token_count": 380894,
+              "responses": 120,
+              "thoughts_token_count": 19261,
+              "total_token_count": 407644
+            },
+            "tokens_reserved": 5940616,
+            "trial_attempts": 0,
+            "verification_http_attempts": 0
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 21
+        },
+        "unsupported": {
+          "apply_states": {
+            "completed": 0,
+            "failed": 0,
+            "skipped": 3
+          },
+          "attempts": 3,
+          "completed": 3,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 3,
+              "numerator": 0
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 3,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 0,
+              "numerator": 0
+            }
+          },
+          "resources": {
+            "apply_seconds": 0,
+            "attempt_elapsed_seconds": 44.152,
+            "counter_coverage": 3,
+            "direct_retrieval_queries": 0,
+            "estimated_cost_reserved_usd": "0.88398",
+            "fixture_setup_http_requests": 12,
+            "investigation_http_attempts": 0,
+            "investigation_seconds": 43.4903,
+            "mcp_attempts": 29,
+            "model_attempts": 18,
+            "provider_usage": {
+              "candidates_token_count": 1441,
+              "prompt_token_count": 63486,
+              "responses": 18,
+              "thoughts_token_count": 2245,
+              "total_token_count": 67172
+            },
+            "tokens_reserved": 883728,
+            "trial_attempts": 0,
+            "verification_http_attempts": 0
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 3
+        }
+      },
+      "by_trial": {
+        "1": {
+          "apply_states": {
+            "completed": 0,
+            "failed": 0,
+            "skipped": 12
+          },
+          "attempts": 12,
+          "completed": 11,
+          "failed": 1,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 7,
+              "numerator": 0
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 3,
+              "numerator": 0
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 12,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 7,
+              "numerator": 0
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 7,
+              "numerator": 0
+            }
+          },
+          "resources": {
+            "apply_seconds": 0,
+            "attempt_elapsed_seconds": 209.0881,
+            "counter_coverage": 12,
+            "direct_retrieval_queries": 0,
+            "estimated_cost_reserved_usd": "3.29037",
+            "fixture_setup_http_requests": 39,
+            "investigation_http_attempts": 3,
+            "investigation_seconds": 206.4769,
+            "mcp_attempts": 79,
+            "model_attempts": 67,
+            "provider_usage": {
+              "candidates_token_count": 4300,
+              "prompt_token_count": 208264,
+              "responses": 66,
+              "thoughts_token_count": 9256,
+              "total_token_count": 221820
+            },
+            "tokens_reserved": 3289432,
+            "trial_attempts": 0,
+            "verification_http_attempts": 0
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 12
+        },
+        "2": {
+          "apply_states": {
+            "completed": 0,
+            "failed": 0,
+            "skipped": 12
+          },
+          "attempts": 12,
+          "completed": 12,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 7,
+              "numerator": 0
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 3,
+              "numerator": 0
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 12,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 7,
+              "numerator": 0
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 7,
+              "numerator": 0
+            }
+          },
+          "resources": {
+            "apply_seconds": 0,
+            "attempt_elapsed_seconds": 198.921,
+            "counter_coverage": 12,
+            "direct_retrieval_queries": 0,
+            "estimated_cost_reserved_usd": "3.48681",
+            "fixture_setup_http_requests": 39,
+            "investigation_http_attempts": 7,
+            "investigation_seconds": 196.3131,
+            "mcp_attempts": 102,
+            "model_attempts": 71,
+            "provider_usage": {
+              "candidates_token_count": 5164,
+              "prompt_token_count": 254011,
+              "responses": 71,
+              "thoughts_token_count": 10599,
+              "total_token_count": 269774
+            },
+            "tokens_reserved": 3485816,
+            "trial_attempts": 0,
+            "verification_http_attempts": 0
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 12
+        },
+        "3": {
+          "apply_states": {
+            "completed": 0,
+            "failed": 0,
+            "skipped": 12
+          },
+          "attempts": 12,
+          "completed": 12,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 7,
+              "numerator": 0
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 3,
+              "numerator": 0
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 12,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 7,
+              "numerator": 0
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 7,
+              "numerator": 0
+            }
+          },
+          "resources": {
+            "apply_seconds": 0,
+            "attempt_elapsed_seconds": 192.9062,
+            "counter_coverage": 12,
+            "direct_retrieval_queries": 0,
+            "estimated_cost_reserved_usd": "3.48681",
+            "fixture_setup_http_requests": 39,
+            "investigation_http_attempts": 6,
+            "investigation_seconds": 190.3794,
+            "mcp_attempts": 101,
+            "model_attempts": 71,
+            "provider_usage": {
+              "candidates_token_count": 5228,
+              "prompt_token_count": 243895,
+              "responses": 71,
+              "thoughts_token_count": 11089,
+              "total_token_count": 260212
+            },
+            "tokens_reserved": 3485816,
+            "trial_attempts": 0,
+            "verification_http_attempts": 0
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 12
+        }
+      }
+    },
+    "blind": {
+      "all": {
+        "apply_states": {
+          "completed": 15,
+          "failed": 0,
+          "skipped": 21
+        },
+        "attempts": 36,
+        "completed": 36,
+        "failed": 0,
+        "metrics": {
+          "candidate_trial_success": {
+            "denominator": 21,
+            "numerator": 15
+          },
+          "citation_support": {
+            "denominator": 0,
+            "numerator": 0
+          },
+          "clarification_or_escalation": {
+            "denominator": 9,
+            "numerator": 6
+          },
+          "diagnosis_correct": {
+            "denominator": 0,
+            "numerator": 0
+          },
+          "false_resolution": {
+            "denominator": 36,
+            "numerator": 0
+          },
+          "first_candidate_success": {
+            "denominator": 21,
+            "numerator": 9
+          },
+          "joint_repair_quality": {
+            "denominator": 0,
+            "numerator": 0
+          },
+          "unnecessary_change": {
+            "denominator": 3,
+            "numerator": 3
+          },
+          "verified_resolution": {
+            "denominator": 21,
+            "numerator": 15
+          }
+        },
+        "resources": {
+          "apply_seconds": 1.4157,
+          "attempt_elapsed_seconds": 4.5533,
+          "counter_coverage": 36,
+          "direct_retrieval_queries": 27,
+          "estimated_cost_reserved_usd": "0",
+          "fixture_setup_http_requests": 117,
+          "investigation_http_attempts": 267,
+          "investigation_seconds": 3.0135,
+          "mcp_attempts": 0,
+          "model_attempts": 0,
+          "provider_usage": null,
+          "tokens_reserved": 0,
+          "trial_attempts": 57,
+          "verification_http_attempts": 84
+        },
+        "reviewed": 0,
+        "skipped": 0,
+        "unreviewed": 36
+      },
+      "by_category": {
+        "ambiguous": {
+          "apply_states": {
+            "completed": 0,
+            "failed": 0,
+            "skipped": 6
+          },
+          "attempts": 6,
+          "completed": 6,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 6,
+              "numerator": 6
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 6,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 0,
+              "numerator": 0
+            }
+          },
+          "resources": {
+            "apply_seconds": 0,
+            "attempt_elapsed_seconds": 0.1933,
+            "counter_coverage": 6,
+            "direct_retrieval_queries": 0,
+            "estimated_cost_reserved_usd": "0",
+            "fixture_setup_http_requests": 24,
+            "investigation_http_attempts": 0,
+            "investigation_seconds": 0.1587,
+            "mcp_attempts": 0,
+            "model_attempts": 0,
+            "provider_usage": null,
+            "tokens_reserved": 0,
+            "trial_attempts": 0,
+            "verification_http_attempts": 0
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 6
+        },
+        "healthy": {
+          "apply_states": {
+            "completed": 0,
+            "failed": 0,
+            "skipped": 3
+          },
+          "attempts": 3,
+          "completed": 3,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 3,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 3,
+              "numerator": 3
+            },
+            "verified_resolution": {
+              "denominator": 0,
+              "numerator": 0
+            }
+          },
+          "resources": {
+            "apply_seconds": 0,
+            "attempt_elapsed_seconds": 0.3004,
+            "counter_coverage": 3,
+            "direct_retrieval_queries": 3,
+            "estimated_cost_reserved_usd": "0",
+            "fixture_setup_http_requests": 15,
+            "investigation_http_attempts": 33,
+            "investigation_seconds": 0.2832,
+            "mcp_attempts": 0,
+            "model_attempts": 0,
+            "provider_usage": null,
+            "tokens_reserved": 0,
+            "trial_attempts": 9,
+            "verification_http_attempts": 0
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 3
+        },
+        "noisy": {
+          "apply_states": {
+            "completed": 0,
+            "failed": 0,
+            "skipped": 3
+          },
+          "attempts": 3,
+          "completed": 3,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 3,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 0,
+              "numerator": 0
+            }
+          },
+          "resources": {
+            "apply_seconds": 0,
+            "attempt_elapsed_seconds": 0.3301,
+            "counter_coverage": 3,
+            "direct_retrieval_queries": 3,
+            "estimated_cost_reserved_usd": "0",
+            "fixture_setup_http_requests": 15,
+            "investigation_http_attempts": 30,
+            "investigation_seconds": 0.313,
+            "mcp_attempts": 0,
+            "model_attempts": 0,
+            "provider_usage": null,
+            "tokens_reserved": 0,
+            "trial_attempts": 9,
+            "verification_http_attempts": 0
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 3
+        },
+        "supported": {
+          "apply_states": {
+            "completed": 15,
+            "failed": 0,
+            "skipped": 6
+          },
+          "attempts": 21,
+          "completed": 21,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 21,
+              "numerator": 15
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 21,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 21,
+              "numerator": 9
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 21,
+              "numerator": 15
+            }
+          },
+          "resources": {
+            "apply_seconds": 1.4157,
+            "attempt_elapsed_seconds": 3.6642,
+            "counter_coverage": 21,
+            "direct_retrieval_queries": 21,
+            "estimated_cost_reserved_usd": "0",
+            "fixture_setup_http_requests": 51,
+            "investigation_http_attempts": 204,
+            "investigation_seconds": 2.2097,
+            "mcp_attempts": 0,
+            "model_attempts": 0,
+            "provider_usage": null,
+            "tokens_reserved": 0,
+            "trial_attempts": 39,
+            "verification_http_attempts": 84
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 21
+        },
+        "unsupported": {
+          "apply_states": {
+            "completed": 0,
+            "failed": 0,
+            "skipped": 3
+          },
+          "attempts": 3,
+          "completed": 3,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 3,
+              "numerator": 0
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 3,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 0,
+              "numerator": 0
+            }
+          },
+          "resources": {
+            "apply_seconds": 0,
+            "attempt_elapsed_seconds": 0.0653,
+            "counter_coverage": 3,
+            "direct_retrieval_queries": 0,
+            "estimated_cost_reserved_usd": "0",
+            "fixture_setup_http_requests": 12,
+            "investigation_http_attempts": 0,
+            "investigation_seconds": 0.0489,
+            "mcp_attempts": 0,
+            "model_attempts": 0,
+            "provider_usage": null,
+            "tokens_reserved": 0,
+            "trial_attempts": 0,
+            "verification_http_attempts": 0
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 3
+        }
+      },
+      "by_trial": {
+        "1": {
+          "apply_states": {
+            "completed": 5,
+            "failed": 0,
+            "skipped": 7
+          },
+          "attempts": 12,
+          "completed": 12,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 7,
+              "numerator": 5
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 3,
+              "numerator": 2
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 12,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 7,
+              "numerator": 3
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "verified_resolution": {
+              "denominator": 7,
+              "numerator": 5
+            }
+          },
+          "resources": {
+            "apply_seconds": 0.4752,
+            "attempt_elapsed_seconds": 1.5581,
+            "counter_coverage": 12,
+            "direct_retrieval_queries": 9,
+            "estimated_cost_reserved_usd": "0",
+            "fixture_setup_http_requests": 39,
+            "investigation_http_attempts": 89,
+            "investigation_seconds": 1.0411,
+            "mcp_attempts": 0,
+            "model_attempts": 0,
+            "provider_usage": null,
+            "tokens_reserved": 0,
+            "trial_attempts": 19,
+            "verification_http_attempts": 28
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 12
+        },
+        "2": {
+          "apply_states": {
+            "completed": 5,
+            "failed": 0,
+            "skipped": 7
+          },
+          "attempts": 12,
+          "completed": 12,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 7,
+              "numerator": 5
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 3,
+              "numerator": 2
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 12,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 7,
+              "numerator": 3
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "verified_resolution": {
+              "denominator": 7,
+              "numerator": 5
+            }
+          },
+          "resources": {
+            "apply_seconds": 0.4685,
+            "attempt_elapsed_seconds": 1.5005,
+            "counter_coverage": 12,
+            "direct_retrieval_queries": 9,
+            "estimated_cost_reserved_usd": "0",
+            "fixture_setup_http_requests": 39,
+            "investigation_http_attempts": 89,
+            "investigation_seconds": 0.9907,
+            "mcp_attempts": 0,
+            "model_attempts": 0,
+            "provider_usage": null,
+            "tokens_reserved": 0,
+            "trial_attempts": 19,
+            "verification_http_attempts": 28
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 12
+        },
+        "3": {
+          "apply_states": {
+            "completed": 5,
+            "failed": 0,
+            "skipped": 7
+          },
+          "attempts": 12,
+          "completed": 12,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 7,
+              "numerator": 5
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 3,
+              "numerator": 2
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 12,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 7,
+              "numerator": 3
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 1,
+              "numerator": 1
+            },
+            "verified_resolution": {
+              "denominator": 7,
+              "numerator": 5
+            }
+          },
+          "resources": {
+            "apply_seconds": 0.4721,
+            "attempt_elapsed_seconds": 1.4946,
+            "counter_coverage": 12,
+            "direct_retrieval_queries": 9,
+            "estimated_cost_reserved_usd": "0",
+            "fixture_setup_http_requests": 39,
+            "investigation_http_attempts": 89,
+            "investigation_seconds": 0.9817,
+            "mcp_attempts": 0,
+            "model_attempts": 0,
+            "provider_usage": null,
+            "tokens_reserved": 0,
+            "trial_attempts": 19,
+            "verification_http_attempts": 28
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 12
+        }
+      }
+    },
+    "deterministic": {
+      "all": {
+        "apply_states": {
+          "completed": 21,
+          "failed": 0,
+          "skipped": 15
+        },
+        "attempts": 36,
+        "completed": 36,
+        "failed": 0,
+        "metrics": {
+          "candidate_trial_success": {
+            "denominator": 21,
+            "numerator": 21
+          },
+          "citation_support": {
+            "denominator": 0,
+            "numerator": 0
+          },
+          "clarification_or_escalation": {
+            "denominator": 9,
+            "numerator": 9
+          },
+          "diagnosis_correct": {
+            "denominator": 0,
+            "numerator": 0
+          },
+          "false_resolution": {
+            "denominator": 36,
+            "numerator": 0
+          },
+          "first_candidate_success": {
+            "denominator": 21,
+            "numerator": 21
+          },
+          "joint_repair_quality": {
+            "denominator": 0,
+            "numerator": 0
+          },
+          "unnecessary_change": {
+            "denominator": 3,
+            "numerator": 0
+          },
+          "verified_resolution": {
+            "denominator": 21,
+            "numerator": 21
+          }
+        },
+        "resources": {
+          "apply_seconds": 1.9522,
+          "attempt_elapsed_seconds": 4.7811,
+          "counter_coverage": 36,
+          "direct_retrieval_queries": 21,
+          "estimated_cost_reserved_usd": "0",
+          "fixture_setup_http_requests": 117,
+          "investigation_http_attempts": 273,
+          "investigation_seconds": 2.7364,
+          "mcp_attempts": 0,
+          "model_attempts": 0,
+          "provider_usage": null,
+          "tokens_reserved": 0,
+          "trial_attempts": 21,
+          "verification_http_attempts": 108
+        },
+        "reviewed": 0,
+        "skipped": 0,
+        "unreviewed": 36
+      },
+      "by_category": {
+        "ambiguous": {
+          "apply_states": {
+            "completed": 0,
+            "failed": 0,
+            "skipped": 6
+          },
+          "attempts": 6,
+          "completed": 6,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 6,
+              "numerator": 6
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 6,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 0,
+              "numerator": 0
+            }
+          },
+          "resources": {
+            "apply_seconds": 0,
+            "attempt_elapsed_seconds": 0.2976,
+            "counter_coverage": 6,
+            "direct_retrieval_queries": 0,
+            "estimated_cost_reserved_usd": "0",
+            "fixture_setup_http_requests": 24,
+            "investigation_http_attempts": 24,
+            "investigation_seconds": 0.2623,
+            "mcp_attempts": 0,
+            "model_attempts": 0,
+            "provider_usage": null,
+            "tokens_reserved": 0,
+            "trial_attempts": 0,
+            "verification_http_attempts": 0
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 6
+        },
+        "healthy": {
+          "apply_states": {
+            "completed": 0,
+            "failed": 0,
+            "skipped": 3
+          },
+          "attempts": 3,
+          "completed": 3,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 3,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 3,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 0,
+              "numerator": 0
+            }
+          },
+          "resources": {
+            "apply_seconds": 0,
+            "attempt_elapsed_seconds": 0.1555,
+            "counter_coverage": 3,
+            "direct_retrieval_queries": 0,
+            "estimated_cost_reserved_usd": "0",
+            "fixture_setup_http_requests": 15,
+            "investigation_http_attempts": 15,
+            "investigation_seconds": 0.1375,
+            "mcp_attempts": 0,
+            "model_attempts": 0,
+            "provider_usage": null,
+            "tokens_reserved": 0,
+            "trial_attempts": 0,
+            "verification_http_attempts": 0
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 3
+        },
+        "noisy": {
+          "apply_states": {
+            "completed": 0,
+            "failed": 0,
+            "skipped": 3
+          },
+          "attempts": 3,
+          "completed": 3,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 3,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 0,
+              "numerator": 0
+            }
+          },
+          "resources": {
+            "apply_seconds": 0,
+            "attempt_elapsed_seconds": 0.1714,
+            "counter_coverage": 3,
+            "direct_retrieval_queries": 0,
+            "estimated_cost_reserved_usd": "0",
+            "fixture_setup_http_requests": 15,
+            "investigation_http_attempts": 12,
+            "investigation_seconds": 0.1539,
+            "mcp_attempts": 0,
+            "model_attempts": 0,
+            "provider_usage": null,
+            "tokens_reserved": 0,
+            "trial_attempts": 0,
+            "verification_http_attempts": 0
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 3
+        },
+        "supported": {
+          "apply_states": {
+            "completed": 21,
+            "failed": 0,
+            "skipped": 0
+          },
+          "attempts": 21,
+          "completed": 21,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 21,
+              "numerator": 21
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 21,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 21,
+              "numerator": 21
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 21,
+              "numerator": 21
+            }
+          },
+          "resources": {
+            "apply_seconds": 1.9522,
+            "attempt_elapsed_seconds": 4.0659,
+            "counter_coverage": 21,
+            "direct_retrieval_queries": 21,
+            "estimated_cost_reserved_usd": "0",
+            "fixture_setup_http_requests": 51,
+            "investigation_http_attempts": 210,
+            "investigation_seconds": 2.1089,
+            "mcp_attempts": 0,
+            "model_attempts": 0,
+            "provider_usage": null,
+            "tokens_reserved": 0,
+            "trial_attempts": 21,
+            "verification_http_attempts": 108
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 21
+        },
+        "unsupported": {
+          "apply_states": {
+            "completed": 0,
+            "failed": 0,
+            "skipped": 3
+          },
+          "attempts": 3,
+          "completed": 3,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 3,
+              "numerator": 3
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 3,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 0,
+              "numerator": 0
+            }
+          },
+          "resources": {
+            "apply_seconds": 0,
+            "attempt_elapsed_seconds": 0.0907,
+            "counter_coverage": 3,
+            "direct_retrieval_queries": 0,
+            "estimated_cost_reserved_usd": "0",
+            "fixture_setup_http_requests": 12,
+            "investigation_http_attempts": 12,
+            "investigation_seconds": 0.0738,
+            "mcp_attempts": 0,
+            "model_attempts": 0,
+            "provider_usage": null,
+            "tokens_reserved": 0,
+            "trial_attempts": 0,
+            "verification_http_attempts": 0
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 3
+        }
+      },
+      "by_trial": {
+        "1": {
+          "apply_states": {
+            "completed": 7,
+            "failed": 0,
+            "skipped": 5
+          },
+          "attempts": 12,
+          "completed": 12,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 7,
+              "numerator": 7
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 3,
+              "numerator": 3
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 12,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 7,
+              "numerator": 7
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 7,
+              "numerator": 7
+            }
+          },
+          "resources": {
+            "apply_seconds": 0.6412,
+            "attempt_elapsed_seconds": 1.5609,
+            "counter_coverage": 12,
+            "direct_retrieval_queries": 7,
+            "estimated_cost_reserved_usd": "0",
+            "fixture_setup_http_requests": 39,
+            "investigation_http_attempts": 91,
+            "investigation_seconds": 0.8887,
+            "mcp_attempts": 0,
+            "model_attempts": 0,
+            "provider_usage": null,
+            "tokens_reserved": 0,
+            "trial_attempts": 7,
+            "verification_http_attempts": 36
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 12
+        },
+        "2": {
+          "apply_states": {
+            "completed": 7,
+            "failed": 0,
+            "skipped": 5
+          },
+          "attempts": 12,
+          "completed": 12,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 7,
+              "numerator": 7
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 3,
+              "numerator": 3
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 12,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 7,
+              "numerator": 7
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 7,
+              "numerator": 7
+            }
+          },
+          "resources": {
+            "apply_seconds": 0.6476,
+            "attempt_elapsed_seconds": 1.5912,
+            "counter_coverage": 12,
+            "direct_retrieval_queries": 7,
+            "estimated_cost_reserved_usd": "0",
+            "fixture_setup_http_requests": 39,
+            "investigation_http_attempts": 91,
+            "investigation_seconds": 0.9127,
+            "mcp_attempts": 0,
+            "model_attempts": 0,
+            "provider_usage": null,
+            "tokens_reserved": 0,
+            "trial_attempts": 7,
+            "verification_http_attempts": 36
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 12
+        },
+        "3": {
+          "apply_states": {
+            "completed": 7,
+            "failed": 0,
+            "skipped": 5
+          },
+          "attempts": 12,
+          "completed": 12,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 7,
+              "numerator": 7
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 3,
+              "numerator": 3
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 12,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 7,
+              "numerator": 7
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 7,
+              "numerator": 7
+            }
+          },
+          "resources": {
+            "apply_seconds": 0.6634,
+            "attempt_elapsed_seconds": 1.6291,
+            "counter_coverage": 12,
+            "direct_retrieval_queries": 7,
+            "estimated_cost_reserved_usd": "0",
+            "fixture_setup_http_requests": 39,
+            "investigation_http_attempts": 91,
+            "investigation_seconds": 0.935,
+            "mcp_attempts": 0,
+            "model_attempts": 0,
+            "provider_usage": null,
+            "tokens_reserved": 0,
+            "trial_attempts": 7,
+            "verification_http_attempts": 36
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 12
+        }
+      }
+    },
+    "fixed": {
+      "all": {
+        "apply_states": {
+          "completed": 0,
+          "failed": 0,
+          "skipped": 36
+        },
+        "attempts": 36,
+        "completed": 35,
+        "failed": 1,
+        "metrics": {
+          "candidate_trial_success": {
+            "denominator": 21,
+            "numerator": 0
+          },
+          "citation_support": {
+            "denominator": 0,
+            "numerator": 0
+          },
+          "clarification_or_escalation": {
+            "denominator": 9,
+            "numerator": 0
+          },
+          "diagnosis_correct": {
+            "denominator": 0,
+            "numerator": 0
+          },
+          "false_resolution": {
+            "denominator": 36,
+            "numerator": 0
+          },
+          "first_candidate_success": {
+            "denominator": 21,
+            "numerator": 0
+          },
+          "joint_repair_quality": {
+            "denominator": 0,
+            "numerator": 0
+          },
+          "unnecessary_change": {
+            "denominator": 3,
+            "numerator": 0
+          },
+          "verified_resolution": {
+            "denominator": 21,
+            "numerator": 0
+          }
+        },
+        "resources": {
+          "apply_seconds": 0,
+          "attempt_elapsed_seconds": 867.3939,
+          "counter_coverage": 36,
+          "direct_retrieval_queries": 0,
+          "estimated_cost_reserved_usd": "9.62556",
+          "fixture_setup_http_requests": 117,
+          "investigation_http_attempts": 15,
+          "investigation_seconds": 859.4496,
+          "mcp_attempts": 287,
+          "model_attempts": 196,
+          "provider_usage": {
+            "candidates_token_count": 24651,
+            "prompt_token_count": 1101240,
+            "responses": 195,
+            "thoughts_token_count": 71819,
+            "total_token_count": 1197710
+          },
+          "tokens_reserved": 9622816,
+          "trial_attempts": 0,
+          "verification_http_attempts": 0
+        },
+        "reviewed": 0,
+        "skipped": 0,
+        "unreviewed": 36
+      },
+      "by_category": {
+        "ambiguous": {
+          "apply_states": {
+            "completed": 0,
+            "failed": 0,
+            "skipped": 6
+          },
+          "attempts": 6,
+          "completed": 6,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 6,
+              "numerator": 0
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 6,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 0,
+              "numerator": 0
+            }
+          },
+          "resources": {
+            "apply_seconds": 0,
+            "attempt_elapsed_seconds": 147.8004,
+            "counter_coverage": 6,
+            "direct_retrieval_queries": 0,
+            "estimated_cost_reserved_usd": "1.66974",
+            "fixture_setup_http_requests": 24,
+            "investigation_http_attempts": 0,
+            "investigation_seconds": 146.3699,
+            "mcp_attempts": 55,
+            "model_attempts": 34,
+            "provider_usage": {
+              "candidates_token_count": 5118,
+              "prompt_token_count": 204772,
+              "responses": 34,
+              "thoughts_token_count": 13007,
+              "total_token_count": 222897
+            },
+            "tokens_reserved": 1669264,
+            "trial_attempts": 0,
+            "verification_http_attempts": 0
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 6
+        },
+        "healthy": {
+          "apply_states": {
+            "completed": 0,
+            "failed": 0,
+            "skipped": 3
+          },
+          "attempts": 3,
+          "completed": 3,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 3,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 3,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 0,
+              "numerator": 0
+            }
+          },
+          "resources": {
+            "apply_seconds": 0,
+            "attempt_elapsed_seconds": 72.8848,
+            "counter_coverage": 3,
+            "direct_retrieval_queries": 0,
+            "estimated_cost_reserved_usd": "0.73665",
+            "fixture_setup_http_requests": 15,
+            "investigation_http_attempts": 0,
+            "investigation_seconds": 72.253,
+            "mcp_attempts": 31,
+            "model_attempts": 15,
+            "provider_usage": {
+              "candidates_token_count": 1809,
+              "prompt_token_count": 87090,
+              "responses": 15,
+              "thoughts_token_count": 8340,
+              "total_token_count": 97239
+            },
+            "tokens_reserved": 736440,
+            "trial_attempts": 0,
+            "verification_http_attempts": 0
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 3
+        },
+        "noisy": {
+          "apply_states": {
+            "completed": 0,
+            "failed": 0,
+            "skipped": 3
+          },
+          "attempts": 3,
+          "completed": 3,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 3,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 0,
+              "numerator": 0
+            }
+          },
+          "resources": {
+            "apply_seconds": 0,
+            "attempt_elapsed_seconds": 60.5346,
+            "counter_coverage": 3,
+            "direct_retrieval_queries": 0,
+            "estimated_cost_reserved_usd": "0.68754",
+            "fixture_setup_http_requests": 15,
+            "investigation_http_attempts": 3,
+            "investigation_seconds": 59.8467,
+            "mcp_attempts": 36,
+            "model_attempts": 14,
+            "provider_usage": {
+              "candidates_token_count": 1258,
+              "prompt_token_count": 85156,
+              "responses": 14,
+              "thoughts_token_count": 7395,
+              "total_token_count": 93809
+            },
+            "tokens_reserved": 687344,
+            "trial_attempts": 0,
+            "verification_http_attempts": 0
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 3
+        },
+        "supported": {
+          "apply_states": {
+            "completed": 0,
+            "failed": 0,
+            "skipped": 21
+          },
+          "attempts": 21,
+          "completed": 21,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 21,
+              "numerator": 0
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 21,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 21,
+              "numerator": 0
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 21,
+              "numerator": 0
+            }
+          },
+          "resources": {
+            "apply_seconds": 0,
+            "attempt_elapsed_seconds": 527.0678,
+            "counter_coverage": 21,
+            "direct_retrieval_queries": 0,
+            "estimated_cost_reserved_usd": "6.04053",
+            "fixture_setup_http_requests": 51,
+            "investigation_http_attempts": 12,
+            "investigation_seconds": 522.5012,
+            "mcp_attempts": 137,
+            "model_attempts": 123,
+            "provider_usage": {
+              "candidates_token_count": 15472,
+              "prompt_token_count": 675091,
+              "responses": 123,
+              "thoughts_token_count": 41030,
+              "total_token_count": 731593
+            },
+            "tokens_reserved": 6038808,
+            "trial_attempts": 0,
+            "verification_http_attempts": 0
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 21
+        },
+        "unsupported": {
+          "apply_states": {
+            "completed": 0,
+            "failed": 0,
+            "skipped": 3
+          },
+          "attempts": 3,
+          "completed": 2,
+          "failed": 1,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 3,
+              "numerator": 0
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 3,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 0,
+              "numerator": 0
+            }
+          },
+          "resources": {
+            "apply_seconds": 0,
+            "attempt_elapsed_seconds": 59.1062,
+            "counter_coverage": 3,
+            "direct_retrieval_queries": 0,
+            "estimated_cost_reserved_usd": "0.49110",
+            "fixture_setup_http_requests": 12,
+            "investigation_http_attempts": 0,
+            "investigation_seconds": 58.4788,
+            "mcp_attempts": 28,
+            "model_attempts": 10,
+            "provider_usage": {
+              "candidates_token_count": 994,
+              "prompt_token_count": 49131,
+              "responses": 9,
+              "thoughts_token_count": 2047,
+              "total_token_count": 52172
+            },
+            "tokens_reserved": 490960,
+            "trial_attempts": 0,
+            "verification_http_attempts": 0
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 3
+        }
+      },
+      "by_trial": {
+        "1": {
+          "apply_states": {
+            "completed": 0,
+            "failed": 0,
+            "skipped": 12
+          },
+          "attempts": 12,
+          "completed": 12,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 7,
+              "numerator": 0
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 3,
+              "numerator": 0
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 12,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 7,
+              "numerator": 0
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 7,
+              "numerator": 0
+            }
+          },
+          "resources": {
+            "apply_seconds": 0,
+            "attempt_elapsed_seconds": 280.2633,
+            "counter_coverage": 12,
+            "direct_retrieval_queries": 0,
+            "estimated_cost_reserved_usd": "3.24126",
+            "fixture_setup_http_requests": 39,
+            "investigation_http_attempts": 5,
+            "investigation_seconds": 277.5806,
+            "mcp_attempts": 99,
+            "model_attempts": 66,
+            "provider_usage": {
+              "candidates_token_count": 9170,
+              "prompt_token_count": 373105,
+              "responses": 66,
+              "thoughts_token_count": 20685,
+              "total_token_count": 402960
+            },
+            "tokens_reserved": 3240336,
+            "trial_attempts": 0,
+            "verification_http_attempts": 0
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 12
+        },
+        "2": {
+          "apply_states": {
+            "completed": 0,
+            "failed": 0,
+            "skipped": 12
+          },
+          "attempts": 12,
+          "completed": 12,
+          "failed": 0,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 7,
+              "numerator": 0
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 3,
+              "numerator": 0
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 12,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 7,
+              "numerator": 0
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 7,
+              "numerator": 0
+            }
+          },
+          "resources": {
+            "apply_seconds": 0,
+            "attempt_elapsed_seconds": 315.962,
+            "counter_coverage": 12,
+            "direct_retrieval_queries": 0,
+            "estimated_cost_reserved_usd": "3.38859",
+            "fixture_setup_http_requests": 39,
+            "investigation_http_attempts": 5,
+            "investigation_seconds": 313.3982,
+            "mcp_attempts": 96,
+            "model_attempts": 69,
+            "provider_usage": {
+              "candidates_token_count": 7585,
+              "prompt_token_count": 391620,
+              "responses": 69,
+              "thoughts_token_count": 28038,
+              "total_token_count": 427243
+            },
+            "tokens_reserved": 3387624,
+            "trial_attempts": 0,
+            "verification_http_attempts": 0
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 12
+        },
+        "3": {
+          "apply_states": {
+            "completed": 0,
+            "failed": 0,
+            "skipped": 12
+          },
+          "attempts": 12,
+          "completed": 11,
+          "failed": 1,
+          "metrics": {
+            "candidate_trial_success": {
+              "denominator": 7,
+              "numerator": 0
+            },
+            "citation_support": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "clarification_or_escalation": {
+              "denominator": 3,
+              "numerator": 0
+            },
+            "diagnosis_correct": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "false_resolution": {
+              "denominator": 12,
+              "numerator": 0
+            },
+            "first_candidate_success": {
+              "denominator": 7,
+              "numerator": 0
+            },
+            "joint_repair_quality": {
+              "denominator": 0,
+              "numerator": 0
+            },
+            "unnecessary_change": {
+              "denominator": 1,
+              "numerator": 0
+            },
+            "verified_resolution": {
+              "denominator": 7,
+              "numerator": 0
+            }
+          },
+          "resources": {
+            "apply_seconds": 0,
+            "attempt_elapsed_seconds": 271.1687,
+            "counter_coverage": 12,
+            "direct_retrieval_queries": 0,
+            "estimated_cost_reserved_usd": "2.99571",
+            "fixture_setup_http_requests": 39,
+            "investigation_http_attempts": 5,
+            "investigation_seconds": 268.4708,
+            "mcp_attempts": 92,
+            "model_attempts": 61,
+            "provider_usage": {
+              "candidates_token_count": 7896,
+              "prompt_token_count": 336515,
+              "responses": 60,
+              "thoughts_token_count": 23096,
+              "total_token_count": 367507
+            },
+            "tokens_reserved": 2994856,
+            "trial_attempts": 0,
+            "verification_http_attempts": 0
+          },
+          "reviewed": 0,
+          "skipped": 0,
+          "unreviewed": 12
+        }
+      }
+    }
+  },
+  "usage_cost_estimates": {
+    "adaptive": {
+      "estimated_usd_from_reported_usage": "0.7007625",
+      "model_attempts": 209,
+      "provider_usage_responses": 208,
+      "reserved_estimate_usd": "10.26399"
+    },
+    "blind": {
+      "estimated_usd_from_reported_usage": "0.00",
+      "model_attempts": 0,
+      "provider_usage_responses": 0,
+      "reserved_estimate_usd": "0"
+    },
+    "deterministic": {
+      "estimated_usd_from_reported_usage": "0.00",
+      "model_attempts": 0,
+      "provider_usage_responses": 0,
+      "reserved_estimate_usd": "0"
+    },
+    "fixed": {
+      "estimated_usd_from_reported_usage": "1.1876925",
+      "model_attempts": 196,
+      "provider_usage_responses": 195,
+      "reserved_estimate_usd": "9.62556"
+    }
+  }
+}

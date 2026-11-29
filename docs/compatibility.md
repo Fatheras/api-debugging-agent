@@ -360,6 +360,27 @@ See the [comparison and scoring commands](../README.md#run-and-score-the-compari
 
 See the [benchmark report and reproduction commands](../eval/phase6-benchmark/REPORT.md).
 
+### Phase 6 live validation resume (2026-11-29)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| Fixed Vertex-to-verification validation | passed | At the 32,000 allowance, the targeted fixed replay reached `resolved_verified` in three Vertex calls with 16,819 provider tokens and passing saved and regression checks. The original fixed attempt had stopped before its fifth call at the input guard. |
+| Adaptive Vertex-to-verification validation | failed | Adaptive used four Vertex calls and 144,384 of the 150,000 reserved-token cap. The fifth call would require another 36,096 tokens. Provider usage was recorded for all four responses. |
+| Live held-out and human grading | not_run | The adaptive validation blocker left all 72 live held-out cells pending. Rescoring preserved the 72 offline records and the 0/72 held-out review coverage. |
+
+See the [validation resume report](../eval/phase6-benchmark/REPORT.md#live-validation-resume-at-32000).
+
+### Phase 6 completed live matrix (2026-11-29)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| Revised live validation | passed | At a 45,000 input allowance and 300,000-token run ceiling, adaptive and fixed each recorded `resolved_verified` and provider usage on `pg-query-key`. |
+| Held-out matrix and provenance | passed | Scored all 144 cells, including 72 new Vertex cells and the 72 original offline cells. Separate checkpoints retain their source and budget profiles. |
+| Live verified-resolution target | failed | Adaptive and fixed each verified **0/21** supported attempts and had **0/36** structured false resolutions. The dominant failures were the combined token/cost reservation guard and the serialized-input guard. |
+| Diagnosis and citation review | not_run | All 144 held-out results remain unreviewed. Joint repair quality has no reviewed denominator. |
+
+See the [benchmark report](../eval/phase6-benchmark/REPORT.md).
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in
