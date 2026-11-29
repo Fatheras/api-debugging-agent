@@ -392,6 +392,16 @@ See the [benchmark report](../eval/phase6-benchmark/REPORT.md).
 
 See the [admission investigation and validation commands](../eval/phase6-budget-admission/REPORT.md).
 
+### Phase 6 held-out follow-up after usage settlement (2026-11-29)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| Matched follow-up matrix and artifact scoring | passed | All 72 new Vertex cells were scored with 72 compatible offline cells. The original checkpoint, validation records, fixture definitions, and scoring rules remained intact. |
+| Live verified-resolution target | failed | Adaptive and fixed each verified **0/21** supported cells, with **0/36** structured false resolutions each. Combined token/cost refusals fell from 42 to zero. Input refusals rose from 17 to 53 at the unchanged input limit. |
+| Human diagnosis and citation review | not_run | All 144 combined attempts remain unreviewed. |
+
+See the [follow-up report and reproduction commands](../eval/phase6-follow-up/REPORT.md).
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in
