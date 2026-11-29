@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 from api_debugger.investigation_trial import Change
 from api_debugger.lab.cases import (
-    EventType, FixtureName, SavedIntegration, config_fingerprint, load_saved_integration,
+    SEEDS, EventType, FixtureName, SavedIntegration, config_fingerprint,
 )
 from api_debugger.lab.customer_client import EventSyncConfig, PaginationConfig
 from api_debugger.lab.observations import run_local_probe
@@ -114,10 +114,9 @@ class EvaluationFixture(SavedIntegration):
         return snapshot, request_count
 
 
-def build_fixture(recipe: FixtureRecipe, integration_ref: str) -> EvaluationFixture:
-    saved = load_saved_integration(integration_ref, recipe.family)
+def build_fixture(recipe: FixtureRecipe, integration_ref: str, *, seed: int | None = None) -> EvaluationFixture:
     return EvaluationFixture(
-        integration_ref, saved.fixture, saved.seed,
+        integration_ref, recipe.family, SEEDS[integration_ref] if seed is None else seed,
         EventSyncConfig(event_type=recipe.topic, pagination=recipe.pagination), recipe=recipe,
     )
 

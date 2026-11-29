@@ -336,6 +336,18 @@ See the [local worker recovery procedure](../README.md#recover-a-stopped-local-w
 
 See the [evaluation commands](../README.md#validate-and-run-the-phase-6-evaluation-suite).
 
+### Phase 6 scoring and comparison (2026-11-29)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| Scoped apply and verified scoring | passed | The two-case development comparison scheduled eight independent attempts. Adaptive, fixed, and deterministic each scored **1/1** for both verified resolution and candidate-trial success. Blind scored **0/1** in both under the same one-trial cap. Three disposable integrations advanced to sequence 2 and the original seeded integration stayed at its baseline. Trial-only evidence earned no verified credit. A mismatched revision or missing regression also earned no verified credit. |
+| Clarification and review | passed | Each workflow scored **1/1** for clarification and proposed no patch on the ambiguous case. False resolution was **0/2** for each workflow. All eight attempts remained unreviewed in the sample report. A fixture annotation exercised offline rescoring without supplying a human judgment for the sample. |
+| Matched retrieval comparison | passed | One pinned snapshot and 34 identical labeled queries per mode, with public scope and top five. On 28 answerable queries, hybrid macro recall was **100%** and keyword-only **96.4%**. Raw labeled evidence found was **30/30** and **29/30**, respectively. |
+| Focused offline batch | passed | **15 passed in 12.05s** on the seeded local PostgreSQL and loopback lab with the Gemini stub, including the legacy smoke path and stale baseline/tamper guards. Deterministic preflight, targeted Pyright, and `git diff --check` passed. |
+| Held-out, human review, and live provider | not_run | The three-trial held-out run, real diagnosis and citation annotations, and live Vertex execution remain pending. The development sample supports no release-quality estimate. |
+
+See the [comparison and scoring commands](../README.md#run-and-score-the-comparison).
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in

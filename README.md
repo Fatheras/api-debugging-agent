@@ -308,9 +308,69 @@ outcome, evidence and trial references, counters, and per-case checks.
 `candidate_ready_for_review` records a passing isolated trial.
 `resolved_verified` requires recorded post-apply verification. Suite
 execution reports `completed` when the selected runs return, with the
-individual expectation checks alongside each outcome. Release scoring,
-additional baselines, retrieval ablations, and repeated held-out runs are
-deferred.
+individual expectation checks alongside each outcome. Use the comparison
+command below for post-apply scoring.
+
+### Run and score the comparison
+
+`eval-run` records adaptive, fixed, deterministic, and blind attempts. It
+also runs hybrid and keyword-only retrieval against the same pinned corpus,
+public scope, top-five limit, and [34 labeled queries](eval/retrieval-queries.json).
+The deterministic baseline checks the saved configuration and tests mismatches
+against public contract values. The blind baseline tries one-field changes in
+the fixed order of selector, continuation field, cursor key, request cap, then
+event topic. Its finite candidate catalog uses the documented names, a few
+common alternatives, the seeded lab's one-to-three-page cap, and the two
+supported topics. Both baselines use the production patch policy, trial limit,
+and verifier.
+
+Opt in to apply with `--apply` and point `EVAL_DATABASE_URL` at a disposable
+local database with the execution migrations. Keep the corpus reader
+settings from the smoke setup. This example creates the evaluation database
+once.
+
+```bash
+docker compose exec -T postgres createdb -U checkpoint phase6_eval
+export EVAL_DATABASE_URL=postgresql://checkpoint:checkpoint-local@127.0.0.1:55432/phase6_eval
+OPERATOR_DATABASE_URL="$EVAL_DATABASE_URL" \
+  uv run --offline --frozen python -m api_debugger.cli db-migrate
+
+uv run --offline --frozen python -m api_debugger.cli eval-run --stub --apply \
+  --case pg-first-batch --case amb-event-wrong-kind --trials 1 --max-runs 8 \
+  > phase6-comparison.json
+```
+
+Each attempt gets a fresh integration and a separate operator scope.
+Eligible candidates go through persisted proposal review, approval, apply,
+and post-apply verification. The database keeps the evidence for inspection.
+Omit `--apply` to run through isolated trials and export trial-stage results
+without writing evaluation integration rows. Select cases or a split
+explicitly. The cap must cover four workflows per case per trial.
+`--trials 3` schedules independent attempts for a repeated comparison.
+
+Score a saved report offline, optionally with human review annotations.
+
+```bash
+uv run --offline --frozen python -m api_debugger.cli eval-score \
+  --report phase6-comparison.json --reviews phase6-reviews.json \
+  > phase6-scored.json
+```
+
+The review file is a JSON array. Each annotation has an `attempt_id`
+from the report, a `reviewer`, and Boolean `diagnosis_correct` and
+`citations_supported` judgments. Optional `claims_resolution` can flag
+a claim expressed in prose, and `notes` can explain the judgment.
+Omit `--reviews` to score the report as saved.
+
+Mechanical repair metrics use all scheduled supported attempts.
+First-candidate success requires a verified resolution from the first
+proposal. Verified credit requires a matching saved revision, operation,
+and passing outcome and regression checks. False resolution counts claims
+that lack that evidence. Clarification and escalation use the ambiguous
+and unsupported cases. Unnecessary changes count healthy cases with an
+attempted proposal or apply. Diagnosis, citation support, and joint repair
+quality use reviewed denominators. The report also counts unreviewed
+attempts and retains individual failures and skipped applies.
 
 ## Review, approve, and apply a tested candidate
 

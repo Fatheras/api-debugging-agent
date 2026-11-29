@@ -83,8 +83,9 @@ def wire_observations(contents: list[dict]) -> dict:
 class SmokeTransport:
     """Nonbillable transport with no access to the grader or candidate verifier."""
 
-    def __init__(self, public: PublicCase):
+    def __init__(self, public: PublicCase, integration_ref: str = INTEGRATION):
         self.public = public
+        self.integration_ref = integration_ref
 
     def decide(self, observations: dict) -> tuple[str, dict]:
         public = self.public
@@ -98,7 +99,7 @@ class SmokeTransport:
             return self.decide_suite(observations)
         context = observations.get("get_integration_context")
         if context is None:
-            return "get_integration_context", {"integration_ref": INTEGRATION}
+            return "get_integration_context", {"integration_ref": self.integration_ref}
         request = observations.get("get_request_details")
         if request is None:
             return "get_request_details", {
@@ -151,7 +152,7 @@ class SmokeTransport:
         public = self.public
         context = observations.get("get_integration_context")
         if not context:
-            return "get_integration_context", {"integration_ref": INTEGRATION}
+            return "get_integration_context", {"integration_ref": self.integration_ref}
         refs = context["evidence_refs"]
         request_refs = [ref for ref in refs if ":request:" in ref]
         delivery_refs = [ref for ref in refs if ":delivery:" in ref]
@@ -370,12 +371,12 @@ async def run_case(
     async with serve_loopback_mcp(app) as url:
         connection = InvestigationConnectionSettings(
             mcp_server_url=url, mcp_service_credential=SecretStr(token),
-            investigation_integration_ref=INTEGRATION, corpus_snapshot_id=corpus.snapshot_id,
+            investigation_integration_ref=saved.integration_ref, corpus_snapshot_id=corpus.snapshot_id,
             investigation_required_api_version=public.api_version, investigation_expected_event=public.intended_event,
         )
         client = model_client(settings) if live else model_client(
             settings, credentials=Credentials(token="nonbillable-smoke"),
-            transport=httpx.MockTransport(SmokeTransport(public)),
+            transport=httpx.MockTransport(SmokeTransport(public, saved.integration_ref)),
         )
         try:
             start = time.monotonic()
@@ -414,6 +415,14 @@ def validate_suite_cli() -> int:
     return 0
 
 
+def smoke_settings(*, live: bool, suite: bool) -> LiveProbeSettings:
+    if live:
+        return LiveProbeSettings.from_environment()
+    return demo_settings(max_model_turns=8 if suite else 5).model_copy(
+        update={"max_tool_calls": 6} if suite else {},
+    )
+
+
 def run_smoke_cli(
     *, live: bool, max_runs: int | None, case_ids: list[str] | None = None, split: Split | None = None,
 ) -> int:
@@ -432,9 +441,7 @@ def run_smoke_cli(
         return 1
     try:
         corpus_settings = CorpusReadSettings.from_environment()
-        settings = LiveProbeSettings.from_environment() if live else demo_settings(
-            max_model_turns=8 if suite else 5,
-        ).model_copy(update={"max_tool_calls": 6} if suite else {})
+        settings = smoke_settings(live=live, suite=suite is not None)
     except ValidationError as error:
         print(json.dumps({"error": "invalid_configuration", "fields": safe_validation_errors(error)}))
         return 1

@@ -83,6 +83,32 @@ def apply_durable_execution_migrations(url: SecretStr, *, include_corpus: bool =
     return {"status": "passed", "migrations_applied": applied}
 
 
+def insert_seeded_integration(
+    conn: psycopg.Connection[DictRow], saved: SavedIntegration, *,
+    authorized_scope: str, expected_event: EventType | None,
+) -> None:
+    """Insert a new sandbox integration and its first revision in the caller's transaction."""
+    config = Jsonb(saved.config.model_dump(mode="json"))
+    conn.execute(
+        """
+        INSERT INTO app.integrations (
+            integration_ref, authorized_scope, fixture, fixture_version, seed,
+            required_api_version, expected_event, config, config_seq, config_revision
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 1, %s)
+        """,
+        (saved.integration_ref, authorized_scope, saved.fixture, saved.fixture_version, saved.seed,
+         saved.config.pagination.api_version, expected_event, config, saved.revision),
+    )
+    conn.execute(
+        """
+        INSERT INTO app.integration_revisions
+        (integration_ref, config_seq, config_revision, fixture_version, config, source_operation_id)
+        VALUES (%s, 1, %s, %s, %s, NULL)
+        """,
+        (saved.integration_ref, saved.revision, saved.fixture_version, config),
+    )
+
+
 def seed_integration(
     url: SecretStr,
     integration_ref: str,
@@ -176,27 +202,7 @@ def seed_integration(
                         "reset": True,
                     }
 
-                rev1 = compute_revision(integration_ref, base.fixture_version, base.seed, base.config, seq=1)
-                conn.execute(
-                    """
-                    INSERT INTO app.integrations
-                    (integration_ref, authorized_scope, fixture, fixture_version, seed,
-                     required_api_version, expected_event, config, config_seq, config_revision)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 1, %s)
-                    """,
-                    (
-                        integration_ref, authorized_scope, fixture, base.fixture_version, base.seed,
-                        req_version, expected_event, Jsonb(config_dict), rev1,
-                    ),
-                )
-                conn.execute(
-                    """
-                    INSERT INTO app.integration_revisions
-                    (integration_ref, config_seq, config_revision, fixture_version, config, source_operation_id)
-                    VALUES (%s, 1, %s, %s, %s, NULL)
-                    """,
-                    (integration_ref, rev1, base.fixture_version, Jsonb(config_dict)),
-                )
+                insert_seeded_integration(conn, base, authorized_scope=authorized_scope, expected_event=expected_event)
                 return {
                     "status": "passed",
                     "integration_ref": integration_ref,
@@ -204,7 +210,7 @@ def seed_integration(
                     "fixture": fixture,
                     "fixture_version": base.fixture_version,
                     "config_seq": 1,
-                    "config_revision": rev1,
+                    "config_revision": base.revision,
                     "reused": False,
                 }
         except psycopg.errors.UndefinedTable:

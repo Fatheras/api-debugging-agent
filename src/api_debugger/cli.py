@@ -31,6 +31,19 @@ def main(argv: list[str] | None = None) -> int:
     selection = smoke.add_mutually_exclusive_group()
     selection.add_argument("--case", action="append", help="Run this suite case ID (repeat for multiple cases)")
     selection.add_argument("--split", choices=("development", "validation", "held-out"), help="Run an explicit suite split")
+    evaluation = commands.add_parser("eval-run", help="Run the scoped investigation and retrieval comparisons")
+    eval_mode = evaluation.add_mutually_exclusive_group(required=True)
+    eval_mode.add_argument("--stub", action="store_true")
+    eval_mode.add_argument("--live", action="store_true", help="Authorize bounded billable Gemini requests")
+    eval_selection = evaluation.add_mutually_exclusive_group(required=True)
+    eval_selection.add_argument("--case", action="append", help="Run this suite case ID (repeat for multiple cases)")
+    eval_selection.add_argument("--split", choices=("development", "validation", "held-out"))
+    evaluation.add_argument("--trials", type=int, choices=(1, 2, 3), default=1, help="Independent repeats per workflow")
+    evaluation.add_argument("--max-runs", type=int, required=True, help="Total cap across all four workflows")
+    evaluation.add_argument("--apply", action="store_true", help="Apply eligible candidates only in EVAL_DATABASE_URL")
+    score = commands.add_parser("eval-score", help="Recompute scores from saved evidence and optional human reviews")
+    score.add_argument("--report", type=Path, required=True)
+    score.add_argument("--reviews", type=Path)
     migrate = commands.add_parser("db-migrate", help="Apply PostgreSQL migrations using OPERATOR_DATABASE_URL")
     migrate.add_argument("--include-corpus", action="store_true", help="Also ensure the pgvector corpus migration")
     seed = commands.add_parser("seed-integration", help="Seed a lab integration using OPERATOR_DATABASE_URL")
@@ -108,6 +121,16 @@ def main(argv: list[str] | None = None) -> int:
         from api_debugger.phase4_smoke import run_smoke_cli
 
         return run_smoke_cli(live=args.live, max_runs=args.max_runs, case_ids=args.case, split=args.split)
+    if args.command == "eval-run":
+        from api_debugger.evaluation_run import run_evaluation_cli
+
+        return run_evaluation_cli(
+            live=args.live, apply=args.apply, ids=args.case, split=args.split, trials=args.trials, max_runs=args.max_runs,
+        )
+    if args.command == "eval-score":
+        from api_debugger.evaluation_run import score_evaluation_cli
+
+        return score_evaluation_cli(args.report, args.reviews)
     if args.command == "db-migrate":
         from api_debugger.review_cli import run_db_migrate_cli
 
