@@ -1,0 +1,2627 @@
+{
+  "apply_enabled": true,
+  "attempts": [
+    {
+      "apply": {
+        "applied_now": true,
+        "applied_revision": "adf16f9a5b42fc84b3df784feb6045eeeaa7529c5d0c7cf3de2577ad35079221",
+        "authorized_scope": "eval-7ecae95414954255b88cdb958fc7a5ec",
+        "baseline_revision": "cf6dd5f732eac1659ea5c0a85e8898a98b3593ff91054ead04490327e04b7430",
+        "candidate_fingerprint": "357a5bb456f00ee3c260799d7ab25615d8fe7b3a2865aaee25bb7fd01801cb76",
+        "checks": {
+          "failure_reason": null,
+          "healthy_regression": {
+            "complete": true,
+            "completed": true,
+            "customer_count": 2,
+            "event_consumed": null,
+            "event_delivered": null,
+            "expected_customers": 2,
+            "http_responses": 1,
+            "passed": true,
+            "received_topics": [],
+            "record_values": true,
+            "request_sequence": true,
+            "response_shape": true,
+            "unique": true
+          },
+          "saved": {
+            "complete": true,
+            "completed": true,
+            "customer_count": 5,
+            "event_consumed": null,
+            "event_delivered": null,
+            "expected_customers": 5,
+            "http_responses": 2,
+            "passed": true,
+            "received_topics": [],
+            "record_values": true,
+            "request_sequence": true,
+            "response_shape": true,
+            "unique": true
+          }
+        },
+        "error_code": null,
+        "http_attempts": 3,
+        "integration_ref": "eval-7ecae95414954255b88cdb958fc7a5ec",
+        "operation_id": "op-7ecae95414954255b88cdb958fc7a5ec",
+        "operation_status": "verified_resolved",
+        "previous_revision": "cf6dd5f732eac1659ea5c0a85e8898a98b3593ff91054ead04490327e04b7430",
+        "proposal_fingerprint": "f4175f8eccc55cc03c6d7d514be82e3ce9edfd23e092c3e1a644d82332065f7d",
+        "proposal_ref": "proposal-0b17dcc4042047b199de4a80ff7f9475",
+        "proposal_revision": 1,
+        "replayed": false,
+        "restore_outcome": "not_needed",
+        "restored_revision": null,
+        "run_ref": "run-04bc61f17613474ebdb7fe2a1f4a43d0",
+        "status": "resolved_verified",
+        "verification_ref": "verify-4ae1f7bc4c504626ae6b5400cecda522",
+        "verified_now": true,
+        "verified_revision": "adf16f9a5b42fc84b3df784feb6045eeeaa7529c5d0c7cf3de2577ad35079221"
+      },
+      "apply_reason": null,
+      "apply_seconds": 0.096969,
+      "apply_state": "completed",
+      "attempt_id": "7ecae95414954255b88cdb958fc7a5ec",
+      "baseline_checks": null,
+      "case_id": "pg-query-key",
+      "case_version": "8b6f002945ee1ff04473f1cf0776e116c384466cbad7b82f5766807bad79eb5b",
+      "category": "supported",
+      "direct_retrieval_queries": null,
+      "elapsed_seconds": 19.203421,
+      "error": null,
+      "fixture_setup_http_requests": 2,
+      "fixture_version": "pagination-v1-4b87ba8f53fee4a5",
+      "integration_ref": "eval-7ecae95414954255b88cdb958fc7a5ec",
+      "investigation": {
+        "action_trace": [
+          {
+            "action": "get_integration_context",
+            "outcome": "passed",
+            "selected_by_model_attempt": 1
+          },
+          {
+            "action": "get_request_details",
+            "outcome": "passed",
+            "selected_by_model_attempt": 2
+          },
+          {
+            "action": "get_request_details",
+            "outcome": "passed",
+            "selected_by_model_attempt": 2
+          },
+          {
+            "action": "read_evidence",
+            "outcome": "passed",
+            "selected_by_model_attempt": 3
+          },
+          {
+            "action": "read_evidence",
+            "outcome": "passed",
+            "selected_by_model_attempt": 3
+          },
+          {
+            "action": "search_docs",
+            "outcome": "passed",
+            "selected_by_model_attempt": 4
+          },
+          {
+            "action": "search_docs",
+            "outcome": "passed",
+            "selected_by_model_attempt": 4
+          },
+          {
+            "action": "probe_api",
+            "outcome": "passed",
+            "selected_by_model_attempt": 5
+          },
+          {
+            "action": "read_evidence",
+            "outcome": "passed",
+            "selected_by_model_attempt": 6
+          },
+          {
+            "action": "propose_config_patch",
+            "outcome": "accepted",
+            "selected_by_model_attempt": 7
+          },
+          {
+            "action": "verify_candidate",
+            "outcome": "passed",
+            "selected_by_model_attempt": null
+          }
+        ],
+        "citations": [
+          {
+            "document": null,
+            "evidence_ref": "eval-7ecae95414954255b88cdb958fc7a5ec:request:1",
+            "observed_via": "get_request_details"
+          },
+          {
+            "document": null,
+            "evidence_ref": "eval-7ecae95414954255b88cdb958fc7a5ec:request:2",
+            "observed_via": "get_request_details"
+          },
+          {
+            "document": {
+              "api_version": "v1",
+              "chunk_id": "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+              "section_anchor": "#pagination",
+              "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+              "source_path": "corpus/customers-v1.md",
+              "source_revision": "customer-contract-v1"
+            },
+            "evidence_ref": "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "observed_via": "search_docs"
+          }
+        ],
+        "clarification": null,
+        "context": {
+          "baseline_revision": "cf6dd5f732eac1659ea5c0a85e8898a98b3593ff91054ead04490327e04b7430",
+          "corpus_snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+          "expected_event": null,
+          "fixture": "pagination",
+          "integration_ref": "eval-7ecae95414954255b88cdb958fc7a5ec",
+          "model_id": "gemini-3.8-flash",
+          "required_api_version": "v1",
+          "run_ref": "run-04bc61f17613474ebdb7fe2a1f4a43d0"
+        },
+        "counters": {
+          "estimated_cost_charged_usd": "0.03029025",
+          "estimated_cost_reserved_usd": "0.34377",
+          "lab_http_attempts_reserved": 8,
+          "logical_model_decisions": 7,
+          "logical_tool_invocations": 9,
+          "mcp_attempts": 9,
+          "model_attempts": 7,
+          "provider_usage": {
+            "candidates_token_count": 687,
+            "prompt_token_count": 30822,
+            "responses": 7,
+            "thoughts_token_count": 1226,
+            "total_token_count": 32735
+          },
+          "tokens_charged": 32735,
+          "tokens_reserved": 343672,
+          "trial_attempts": 1,
+          "trial_http_attempts": 7
+        },
+        "evidence_received": [
+          {
+            "first_model_attempt": 2,
+            "observation": {
+              "data": {
+                "allowed_operations": [
+                  "get_integration_context",
+                  "query_requests",
+                  "get_request_details",
+                  "inspect_event_delivery",
+                  "probe_api",
+                  "run_client_trial",
+                  "read_evidence",
+                  "search_docs"
+                ],
+                "baseline_revision": "cf6dd5f732eac1659ea5c0a85e8898a98b3593ff91054ead04490327e04b7430",
+                "configuration": {
+                  "event_type": "customer.created",
+                  "pagination": {
+                    "api_version": "v1",
+                    "continuation_token_field": "next_cursor",
+                    "cursor_parameter": "page_token",
+                    "max_requests": 3,
+                    "records_path": "customers",
+                    "timeout_seconds": 2
+                  }
+                },
+                "contract_version": "customer-contract-v1",
+                "fixture": "pagination",
+                "integration_ref": "eval-7ecae95414954255b88cdb958fc7a5ec"
+              },
+              "evidence_refs": [
+                "eval-7ecae95414954255b88cdb958fc7a5ec:request:1",
+                "eval-7ecae95414954255b88cdb958fc7a5ec:request:2"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "get_integration_context",
+            "trace_index": 0
+          },
+          {
+            "first_model_attempt": 3,
+            "observation": {
+              "data": {
+                "continuation_present": true,
+                "cursor_present": false,
+                "http_status": 200,
+                "method": "GET",
+                "observed_at": "2026-11-29T22:36:04.013962+00:00",
+                "observed_record_count": 2,
+                "request_ref": "eval-7ecae95414954255b88cdb958fc7a5ec:request:1",
+                "route": "/v1/customers"
+              },
+              "evidence_refs": [
+                "eval-7ecae95414954255b88cdb958fc7a5ec:request:1"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "get_request_details",
+            "trace_index": 1
+          },
+          {
+            "first_model_attempt": 3,
+            "observation": {
+              "data": {
+                "continuation_present": null,
+                "cursor_present": false,
+                "http_status": 400,
+                "method": "GET",
+                "observed_at": "2026-11-29T22:36:04.014556+00:00",
+                "observed_record_count": null,
+                "request_ref": "eval-7ecae95414954255b88cdb958fc7a5ec:request:2",
+                "route": "/v1/customers"
+              },
+              "evidence_refs": [
+                "eval-7ecae95414954255b88cdb958fc7a5ec:request:2"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "get_request_details",
+            "trace_index": 2
+          },
+          {
+            "first_model_attempt": 4,
+            "observation": {
+              "data": {
+                "excerpt": "{\"request_ref\": \"eval-7ecae95414954255b88cdb958fc7a5ec:request:1\", \"observed_at\": \"2026-11-29T22:36:04.013962+00:00\", \"method\": \"GET\", \"route\": \"/v1/customers\", \"http_status\": 200, \"cursor_present\": false, \"observed_record_count\": 2, \"continuation_present\": true}",
+                "next_offset": null,
+                "offset": 0,
+                "total_bytes": 263
+              },
+              "evidence_refs": [
+                "eval-7ecae95414954255b88cdb958fc7a5ec:request:1"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "read_evidence",
+            "trace_index": 3
+          },
+          {
+            "first_model_attempt": 4,
+            "observation": {
+              "data": {
+                "excerpt": "{\"request_ref\": \"eval-7ecae95414954255b88cdb958fc7a5ec:request:2\", \"observed_at\": \"2026-11-29T22:36:04.014556+00:00\", \"method\": \"GET\", \"route\": \"/v1/customers\", \"http_status\": 400, \"cursor_present\": false, \"observed_record_count\": null, \"continuation_present\": null}",
+                "next_offset": null,
+                "offset": 0,
+                "total_bytes": 266
+              },
+              "evidence_refs": [
+                "eval-7ecae95414954255b88cdb958fc7a5ec:request:2"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "read_evidence",
+            "trace_index": 4
+          },
+          {
+            "first_model_attempt": 5,
+            "observation": {
+              "data": {
+                "results": [
+                  {
+                    "api_version": "v1",
+                    "chunk_id": "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+                    "excerpt": "Customers API v1 / Pagination\n\nOmit `cursor` for the first page. If the response's `next_cursor` is a\nstring, pass it unchanged as the single URL-encoded `cursor` query parameter\nof the next request. An empty `customers` array can still have a continuation.\nStop when `next_cursor` is null.\n\nAn unknown cursor returns HTTP 400 with `{\"error\":\"unknown_cursor\"}`.\nRepeated or additional query parameters return HTTP 400 with\n`{\"error\":\"invalid_query\"}`.",
+                    "excerpt_truncated": false,
+                    "section": "Customers API v1 / Pagination",
+                    "section_anchor": "#pagination",
+                    "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+                    "source_path": "corpus/customers-v1.md",
+                    "source_revision": "customer-contract-v1",
+                    "title": "Customers API v1"
+                  },
+                  {
+                    "api_version": "v1",
+                    "chunk_id": "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+                    "excerpt": "POST /v1/event-deliveries\n\noperationId: pollEventDeliveries\nsummary: Poll a subscription for customer events\ndescription: Delivers events matching the subscription once per subscription. An empty\n  poll returns empty events and receipts arrays. A receipt records HTTP delivery.\n  The consuming application separately records application of the event data.\nrequestBody:\n  required: true\n  content:\n    application/json:\n      schema:\n        type: object\n        additionalProperties: false\n        required:\n        - subscription_id\n        properties:\n          subscription_id:\n            type: string\nresponses:\n  '200':\n    description: Matching events and their delivery receipts.\n    content:\n      application/json:\n        example:\n          events:\n          - id: event-example\n            type: customer.updated\n            data:\n              id: customer-123\n              name: Example\n              status: active\n          receipts:\n          - id: delivery-example\n            subscription_id: sub-example\n            event_id: event-example\n            status: delivered\n  '400':\n    description: invalid_body or invalid_query.\n  '404':\n    description: unknown_subscription",
+                    "excerpt_truncated": false,
+                    "section": "POST /v1/event-deliveries",
+                    "section_anchor": "#/paths/~1v1~1event-deliveries/post",
+                    "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+                    "source_path": "corpus/customer-events.openapi.yaml",
+                    "source_revision": "customer-events-v1",
+                    "title": "Customer events API v1"
+                  },
+                  {
+                    "api_version": "v1",
+                    "chunk_id": "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+                    "excerpt": "Customers API v1 / List customers\n\nSend `GET /v1/customers` to list one page of customer records. The `customers`\narray is at the top level. Each record includes an `id` and may include\na `name` and `status`.\n\n```json\n{\"customers\": [{\"id\": \"customer-123\", \"name\": \"Example\", \"status\": \"active\"}],\n \"next_cursor\": \"opaque-token\"}\n```",
+                    "excerpt_truncated": false,
+                    "section": "Customers API v1 / List customers",
+                    "section_anchor": "#list-customers",
+                    "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+                    "source_path": "corpus/customers-v1.md",
+                    "source_revision": "customer-contract-v1",
+                    "title": "Customers API v1"
+                  },
+                  {
+                    "api_version": "v1",
+                    "chunk_id": "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c",
+                    "excerpt": "CustomerEventType\n\ntype: string\nenum:\n- customer.created\n- customer.updated\ndescription: customer.created carries the full record for a new customer. customer.updated\n  carries the full replacement record of an existing customer.",
+                    "excerpt_truncated": false,
+                    "section": "CustomerEventType",
+                    "section_anchor": "#/components/schemas/CustomerEventType",
+                    "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+                    "source_path": "corpus/customer-events.openapi.yaml",
+                    "source_revision": "customer-events-v1",
+                    "title": "Customer events API v1"
+                  },
+                  {
+                    "api_version": "v1",
+                    "chunk_id": "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+                    "excerpt": "POST /v1/subscriptions\n\noperationId: createSubscription\nsummary: Subscribe to one customer event type\ndescription: Accepts a JSON body of 1 through 4096 bytes with exactly one event_type.\n  Each accepted request creates a distinct subscription.\nrequestBody:\n  required: true\n  content:\n    application/json:\n      schema:\n        type: object\n        additionalProperties: false\n        required:\n        - event_type\n        properties:\n          event_type:\n            $ref: '#/components/schemas/CustomerEventType'\n      example:\n        event_type: customer.updated\nresponses:\n  '201':\n    description: Created subscription.\n    content:\n      application/json:\n        example:\n          id: sub-example\n          event_type: customer.updated\n  '400':\n    description: invalid_body, invalid_query, or unknown_event_type.",
+                    "excerpt_truncated": false,
+                    "section": "POST /v1/subscriptions",
+                    "section_anchor": "#/paths/~1v1~1subscriptions/post",
+                    "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+                    "source_path": "corpus/customer-events.openapi.yaml",
+                    "source_revision": "customer-events-v1",
+                    "title": "Customer events API v1"
+                  }
+                ],
+                "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d"
+              },
+              "evidence_refs": [
+                "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+                "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+                "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+                "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c",
+                "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "search_docs",
+            "trace_index": 5
+          },
+          {
+            "first_model_attempt": 5,
+            "observation": {
+              "data": {
+                "results": [
+                  {
+                    "api_version": "v1",
+                    "chunk_id": "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+                    "excerpt": "Customers API v1 / List customers\n\nSend `GET /v1/customers` to list one page of customer records. The `customers`\narray is at the top level. Each record includes an `id` and may include\na `name` and `status`.\n\n```json\n{\"customers\": [{\"id\": \"customer-123\", \"name\": \"Example\", \"status\": \"active\"}],\n \"next_cursor\": \"opaque-token\"}\n```",
+                    "excerpt_truncated": false,
+                    "section": "Customers API v1 / List customers",
+                    "section_anchor": "#list-customers",
+                    "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+                    "source_path": "corpus/customers-v1.md",
+                    "source_revision": "customer-contract-v1",
+                    "title": "Customers API v1"
+                  },
+                  {
+                    "api_version": "v1",
+                    "chunk_id": "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+                    "excerpt": "Customers API v1 / Pagination\n\nOmit `cursor` for the first page. If the response's `next_cursor` is a\nstring, pass it unchanged as the single URL-encoded `cursor` query parameter\nof the next request. An empty `customers` array can still have a continuation.\nStop when `next_cursor` is null.\n\nAn unknown cursor returns HTTP 400 with `{\"error\":\"unknown_cursor\"}`.\nRepeated or additional query parameters return HTTP 400 with\n`{\"error\":\"invalid_query\"}`.",
+                    "excerpt_truncated": false,
+                    "section": "Customers API v1 / Pagination",
+                    "section_anchor": "#pagination",
+                    "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+                    "source_path": "corpus/customers-v1.md",
+                    "source_revision": "customer-contract-v1",
+                    "title": "Customers API v1"
+                  },
+                  {
+                    "api_version": "v1",
+                    "chunk_id": "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c",
+                    "excerpt": "CustomerEventType\n\ntype: string\nenum:\n- customer.created\n- customer.updated\ndescription: customer.created carries the full record for a new customer. customer.updated\n  carries the full replacement record of an existing customer.",
+                    "excerpt_truncated": false,
+                    "section": "CustomerEventType",
+                    "section_anchor": "#/components/schemas/CustomerEventType",
+                    "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+                    "source_path": "corpus/customer-events.openapi.yaml",
+                    "source_revision": "customer-events-v1",
+                    "title": "Customer events API v1"
+                  },
+                  {
+                    "api_version": "v1",
+                    "chunk_id": "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+                    "excerpt": "POST /v1/event-deliveries\n\noperationId: pollEventDeliveries\nsummary: Poll a subscription for customer events\ndescription: Delivers events matching the subscription once per subscription. An empty\n  poll returns empty events and receipts arrays. A receipt records HTTP delivery.\n  The consuming application separately records application of the event data.\nrequestBody:\n  required: true\n  content:\n    application/json:\n      schema:\n        type: object\n        additionalProperties: false\n        required:\n        - subscription_id\n        properties:\n          subscription_id:\n            type: string\nresponses:\n  '200':\n    description: Matching events and their delivery receipts.\n    content:\n      application/json:\n        example:\n          events:\n          - id: event-example\n            type: customer.updated\n            data:\n              id: customer-123\n              name: Example\n              status: active\n          receipts:\n          - id: delivery-example\n            subscription_id: sub-example\n            event_id: event-example\n            status: delivered\n  '400':\n    description: invalid_body or invalid_query.\n  '404':\n    description: unknown_subscription",
+                    "excerpt_truncated": false,
+                    "section": "POST /v1/event-deliveries",
+                    "section_anchor": "#/paths/~1v1~1event-deliveries/post",
+                    "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+                    "source_path": "corpus/customer-events.openapi.yaml",
+                    "source_revision": "customer-events-v1",
+                    "title": "Customer events API v1"
+                  },
+                  {
+                    "api_version": "v1",
+                    "chunk_id": "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+                    "excerpt": "POST /v1/subscriptions\n\noperationId: createSubscription\nsummary: Subscribe to one customer event type\ndescription: Accepts a JSON body of 1 through 4096 bytes with exactly one event_type.\n  Each accepted request creates a distinct subscription.\nrequestBody:\n  required: true\n  content:\n    application/json:\n      schema:\n        type: object\n        additionalProperties: false\n        required:\n        - event_type\n        properties:\n          event_type:\n            $ref: '#/components/schemas/CustomerEventType'\n      example:\n        event_type: customer.updated\nresponses:\n  '201':\n    description: Created subscription.\n    content:\n      application/json:\n        example:\n          id: sub-example\n          event_type: customer.updated\n  '400':\n    description: invalid_body, invalid_query, or unknown_event_type.",
+                    "excerpt_truncated": false,
+                    "section": "POST /v1/subscriptions",
+                    "section_anchor": "#/paths/~1v1~1subscriptions/post",
+                    "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+                    "source_path": "corpus/customer-events.openapi.yaml",
+                    "source_revision": "customer-events-v1",
+                    "title": "Customer events API v1"
+                  }
+                ],
+                "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d"
+              },
+              "evidence_refs": [
+                "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+                "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+                "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c",
+                "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+                "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "search_docs",
+            "trace_index": 6
+          },
+          {
+            "first_model_attempt": 6,
+            "observation": {
+              "data": {
+                "continuation_present": true,
+                "cursor_present": false,
+                "http_status": 200,
+                "method": "GET",
+                "observed_at": "2026-11-29T22:36:16.802561+00:00",
+                "observed_record_count": 2,
+                "operation": "list_customers",
+                "route": "/v1/customers"
+              },
+              "evidence_refs": [
+                "ev-6aa02de8bb604ded87a75ed11948293a"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "probe_api",
+            "trace_index": 7
+          },
+          {
+            "first_model_attempt": 7,
+            "observation": {
+              "data": {
+                "excerpt": "{\"operation\": \"list_customers\", \"observed_at\": \"2026-11-29T22:36:16.802561+00:00\", \"method\": \"GET\", \"route\": \"/v1/customers\", \"http_status\": 200, \"cursor_present\": false, \"observed_record_count\": 2, \"continuation_present\": true}",
+                "next_offset": null,
+                "offset": 0,
+                "total_bytes": 228
+              },
+              "evidence_refs": [
+                "ev-6aa02de8bb604ded87a75ed11948293a"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "read_evidence",
+            "trace_index": 8
+          }
+        ],
+        "model_error": null,
+        "model_input_diagnostic": null,
+        "proposals": [
+          {
+            "baseline_revision": "cf6dd5f732eac1659ea5c0a85e8898a98b3593ff91054ead04490327e04b7430",
+            "candidate_fingerprint": "357a5bb456f00ee3c260799d7ab25615d8fe7b3a2865aaee25bb7fd01801cb76",
+            "corpus_snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+            "diff": [
+              {
+                "after": "cursor",
+                "before": "page_token",
+                "path": "/pagination/cursor_parameter"
+              }
+            ],
+            "evidence_refs": [
+              "eval-7ecae95414954255b88cdb958fc7a5ec:request:1",
+              "eval-7ecae95414954255b88cdb958fc7a5ec:request:2",
+              "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403"
+            ],
+            "expected_effect": "Pagination requests will send the next cursor using the query parameter name 'cursor' instead of 'page_token', preventing HTTP 400 invalid_query errors on continuation calls.",
+            "explanation": "The API documentation specifies that the continuation cursor must be passed as the 'cursor' query parameter. The current configuration uses 'page_token', which is rejected as an invalid query parameter.",
+            "fixture_version": "pagination-v1-4b87ba8f53fee4a5",
+            "integration_ref": "eval-7ecae95414954255b88cdb958fc7a5ec",
+            "proposal_ref": "proposal-0b17dcc4042047b199de4a80ff7f9475",
+            "proposal_revision": 1,
+            "run_ref": "run-04bc61f17613474ebdb7fe2a1f4a43d0"
+          }
+        ],
+        "status": "candidate_ready_for_review",
+        "summary": "The exact candidate passed the seeded checks and is ready for review.",
+        "terminal_reason": "candidate_ready",
+        "trials": [
+          {
+            "baseline": {
+              "complete": false,
+              "completed": false,
+              "customer_count": 0,
+              "event_consumed": null,
+              "event_delivered": null,
+              "expected_customers": 5,
+              "http_responses": 2,
+              "received_topics": [],
+              "record_values": false,
+              "request_sequence": false,
+              "response_shape": true,
+              "unique": true
+            },
+            "baseline_reused": false,
+            "candidate": {
+              "complete": true,
+              "completed": true,
+              "customer_count": 5,
+              "event_consumed": null,
+              "event_delivered": null,
+              "expected_customers": 5,
+              "http_responses": 2,
+              "received_topics": [],
+              "record_values": true,
+              "request_sequence": true,
+              "response_shape": true,
+              "unique": true
+            },
+            "candidate_fingerprint": "357a5bb456f00ee3c260799d7ab25615d8fe7b3a2865aaee25bb7fd01801cb76",
+            "healthy_regression": {
+              "complete": true,
+              "completed": true,
+              "customer_count": 2,
+              "event_consumed": null,
+              "event_delivered": null,
+              "expected_customers": 2,
+              "http_responses": 1,
+              "received_topics": [],
+              "record_values": true,
+              "request_sequence": true,
+              "response_shape": true,
+              "unique": true
+            },
+            "http_attempts": 7,
+            "outcome": "passed",
+            "proposal_ref": "proposal-0b17dcc4042047b199de4a80ff7f9475",
+            "repeat_baseline": {
+              "complete": false,
+              "completed": false,
+              "customer_count": 0,
+              "event_consumed": null,
+              "event_delivered": null,
+              "expected_customers": 5,
+              "http_responses": 2,
+              "received_topics": [],
+              "record_values": false,
+              "request_sequence": false,
+              "response_shape": true,
+              "unique": true
+            },
+            "reproduced": true,
+            "trial_ref": "trial-129c685d026c4c2792df1d7c55058e48"
+          }
+        ],
+        "unresolved_questions": []
+      },
+      "investigation_seconds": 18.8663,
+      "review_record": {
+        "approval": {
+          "approval_ref": "approval-3dced021c1f64fd5903e4057177fa572",
+          "authorized_scope": "eval-7ecae95414954255b88cdb958fc7a5ec",
+          "baseline_revision": "cf6dd5f732eac1659ea5c0a85e8898a98b3593ff91054ead04490327e04b7430",
+          "candidate_fingerprint": "357a5bb456f00ee3c260799d7ab25615d8fe7b3a2865aaee25bb7fd01801cb76",
+          "decided_at": "2026-11-29T22:36:22.518938Z",
+          "decision": "approved",
+          "integration_ref": "eval-7ecae95414954255b88cdb958fc7a5ec",
+          "operator_id": "evaluation-operator",
+          "proposal_fingerprint": "f4175f8eccc55cc03c6d7d514be82e3ce9edfd23e092c3e1a644d82332065f7d",
+          "proposal_ref": "proposal-0b17dcc4042047b199de4a80ff7f9475",
+          "proposal_revision": 1,
+          "proposal_status": "verified",
+          "reason": null,
+          "reused": false,
+          "run_status": "resolved_verified"
+        },
+        "authorized_scope": "eval-7ecae95414954255b88cdb958fc7a5ec",
+        "baseline_matches_current": false,
+        "baseline_revision": "cf6dd5f732eac1659ea5c0a85e8898a98b3593ff91054ead04490327e04b7430",
+        "candidate_fingerprint": "357a5bb456f00ee3c260799d7ab25615d8fe7b3a2865aaee25bb7fd01801cb76",
+        "citations": [
+          {
+            "document": null,
+            "evidence_ref": "eval-7ecae95414954255b88cdb958fc7a5ec:request:1",
+            "observed_via": "get_request_details"
+          },
+          {
+            "document": null,
+            "evidence_ref": "eval-7ecae95414954255b88cdb958fc7a5ec:request:2",
+            "observed_via": "get_request_details"
+          },
+          {
+            "document": {
+              "api_version": "v1",
+              "chunk_id": "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+              "section_anchor": "#pagination",
+              "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+              "source_path": "corpus/customers-v1.md",
+              "source_revision": "customer-contract-v1"
+            },
+            "evidence_ref": "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "observed_via": "search_docs"
+          }
+        ],
+        "current_config_revision": "adf16f9a5b42fc84b3df784feb6045eeeaa7529c5d0c7cf3de2577ad35079221",
+        "diff": [
+          {
+            "after": "cursor",
+            "before": "page_token",
+            "path": "/pagination/cursor_parameter"
+          }
+        ],
+        "evidence_refs": [
+          "eval-7ecae95414954255b88cdb958fc7a5ec:request:1",
+          "eval-7ecae95414954255b88cdb958fc7a5ec:request:2",
+          "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403"
+        ],
+        "expected_effect": "Pagination requests will send the next cursor using the query parameter name 'cursor' instead of 'page_token', preventing HTTP 400 invalid_query errors on continuation calls.",
+        "expected_event": null,
+        "explanation": "The API documentation specifies that the continuation cursor must be passed as the 'cursor' query parameter. The current configuration uses 'page_token', which is rejected as an invalid query parameter.",
+        "fixture": "pagination",
+        "fixture_version": "pagination-v1-4b87ba8f53fee4a5",
+        "integration_ref": "eval-7ecae95414954255b88cdb958fc7a5ec",
+        "latest_operation": {
+          "applied_at": "2026-11-29T22:36:22.536377Z",
+          "applied_revision": "adf16f9a5b42fc84b3df784feb6045eeeaa7529c5d0c7cf3de2577ad35079221",
+          "completed_at": "2026-11-29T22:36:22.580478Z",
+          "error_code": null,
+          "operation_id": "op-7ecae95414954255b88cdb958fc7a5ec",
+          "previous_revision": "cf6dd5f732eac1659ea5c0a85e8898a98b3593ff91054ead04490327e04b7430",
+          "restore_status": "not_needed",
+          "restored_revision": null,
+          "status": "verified_resolved"
+        },
+        "proposal_fingerprint": "f4175f8eccc55cc03c6d7d514be82e3ce9edfd23e092c3e1a644d82332065f7d",
+        "proposal_ref": "proposal-0b17dcc4042047b199de4a80ff7f9475",
+        "proposal_revision": 1,
+        "required_api_version": "v1",
+        "run_ref": "run-04bc61f17613474ebdb7fe2a1f4a43d0",
+        "run_status": "resolved_verified",
+        "status": "verified",
+        "terminal_reason": "resolved_verified",
+        "trial_ref": "trial-129c685d026c4c2792df1d7c55058e48",
+        "trial_summary": {
+          "baseline_passed": false,
+          "candidate_passed": true,
+          "healthy_regression_passed": true,
+          "http_attempts": 7,
+          "outcome": "passed",
+          "reproduced": true
+        },
+        "verification": {
+          "checks": {
+            "failure_reason": null,
+            "healthy_regression": {
+              "complete": true,
+              "completed": true,
+              "customer_count": 2,
+              "event_consumed": null,
+              "event_delivered": null,
+              "expected_customers": 2,
+              "http_responses": 1,
+              "passed": true,
+              "received_topics": [],
+              "record_values": true,
+              "request_sequence": true,
+              "response_shape": true,
+              "unique": true
+            },
+            "saved": {
+              "complete": true,
+              "completed": true,
+              "customer_count": 5,
+              "event_consumed": null,
+              "event_delivered": null,
+              "expected_customers": 5,
+              "http_responses": 2,
+              "passed": true,
+              "received_topics": [],
+              "record_values": true,
+              "request_sequence": true,
+              "response_shape": true,
+              "unique": true
+            }
+          },
+          "fixture_version": "pagination-v1-4b87ba8f53fee4a5",
+          "http_attempts": 3,
+          "operation_id": "op-7ecae95414954255b88cdb958fc7a5ec",
+          "passed": true,
+          "restore_outcome": "not_needed",
+          "restored_revision": null,
+          "verification_ref": "verify-4ae1f7bc4c504626ae6b5400cecda522",
+          "verified_at": "2026-11-29T22:36:22.578869Z",
+          "verified_revision": "adf16f9a5b42fc84b3df784feb6045eeeaa7529c5d0c7cf3de2577ad35079221"
+        }
+      },
+      "saved_revision": {
+        "config_fingerprint": "357a5bb456f00ee3c260799d7ab25615d8fe7b3a2865aaee25bb7fd01801cb76",
+        "revision": "adf16f9a5b42fc84b3df784feb6045eeeaa7529c5d0c7cf3de2577ad35079221",
+        "sequence": 2,
+        "source_operation_id": "op-7ecae95414954255b88cdb958fc7a5ec"
+      },
+      "split": "validation",
+      "state": "completed",
+      "trial": 1,
+      "workflow": "adaptive"
+    },
+    {
+      "apply": {
+        "applied_now": true,
+        "applied_revision": "73f457edfe87f9474e38028e1790db7f210036106be2c05371bfa1cfd7497e4a",
+        "authorized_scope": "eval-7d4d700402aa4d5b9c86490e26c7acde",
+        "baseline_revision": "344807bfba2d88e638b55be6a841be18435ee5056e643e4ad991fae673a3df10",
+        "candidate_fingerprint": "357a5bb456f00ee3c260799d7ab25615d8fe7b3a2865aaee25bb7fd01801cb76",
+        "checks": {
+          "failure_reason": null,
+          "healthy_regression": {
+            "complete": true,
+            "completed": true,
+            "customer_count": 2,
+            "event_consumed": null,
+            "event_delivered": null,
+            "expected_customers": 2,
+            "http_responses": 1,
+            "passed": true,
+            "received_topics": [],
+            "record_values": true,
+            "request_sequence": true,
+            "response_shape": true,
+            "unique": true
+          },
+          "saved": {
+            "complete": true,
+            "completed": true,
+            "customer_count": 5,
+            "event_consumed": null,
+            "event_delivered": null,
+            "expected_customers": 5,
+            "http_responses": 2,
+            "passed": true,
+            "received_topics": [],
+            "record_values": true,
+            "request_sequence": true,
+            "response_shape": true,
+            "unique": true
+          }
+        },
+        "error_code": null,
+        "http_attempts": 3,
+        "integration_ref": "eval-7d4d700402aa4d5b9c86490e26c7acde",
+        "operation_id": "op-7d4d700402aa4d5b9c86490e26c7acde",
+        "operation_status": "verified_resolved",
+        "previous_revision": "344807bfba2d88e638b55be6a841be18435ee5056e643e4ad991fae673a3df10",
+        "proposal_fingerprint": "84e1d5b2ccca130df55d03a0639568c7ee01c603af35a875c29955819f1e18fa",
+        "proposal_ref": "proposal-3153656b88b74331a4849a9520c10afa",
+        "proposal_revision": 1,
+        "replayed": false,
+        "restore_outcome": "not_needed",
+        "restored_revision": null,
+        "run_ref": "run-948627a15f444b28a57f2920e6bc4bda",
+        "status": "resolved_verified",
+        "verification_ref": "verify-c466a77a2aad451596a136b7c2e43f3d",
+        "verified_now": true,
+        "verified_revision": "73f457edfe87f9474e38028e1790db7f210036106be2c05371bfa1cfd7497e4a"
+      },
+      "apply_reason": null,
+      "apply_seconds": 0.084771,
+      "apply_state": "completed",
+      "attempt_id": "7d4d700402aa4d5b9c86490e26c7acde",
+      "baseline_checks": null,
+      "case_id": "pg-query-key",
+      "case_version": "8b6f002945ee1ff04473f1cf0776e116c384466cbad7b82f5766807bad79eb5b",
+      "category": "supported",
+      "direct_retrieval_queries": null,
+      "elapsed_seconds": 15.128605,
+      "error": null,
+      "fixture_setup_http_requests": 2,
+      "fixture_version": "pagination-v1-4b87ba8f53fee4a5",
+      "integration_ref": "eval-7d4d700402aa4d5b9c86490e26c7acde",
+      "investigation": {
+        "action_trace": [
+          {
+            "action": "get_integration_context",
+            "outcome": "passed",
+            "selected_by_model_attempt": null
+          },
+          {
+            "action": "get_request_details",
+            "outcome": "passed",
+            "selected_by_model_attempt": null
+          },
+          {
+            "action": "search_docs",
+            "outcome": "passed",
+            "selected_by_model_attempt": null
+          },
+          {
+            "action": "get_request_details",
+            "outcome": "passed",
+            "selected_by_model_attempt": 1
+          },
+          {
+            "action": "read_evidence",
+            "outcome": "passed",
+            "selected_by_model_attempt": 2
+          },
+          {
+            "action": "probe_api",
+            "outcome": "passed",
+            "selected_by_model_attempt": 3
+          },
+          {
+            "action": "propose_config_patch",
+            "outcome": "accepted",
+            "selected_by_model_attempt": 4
+          },
+          {
+            "action": "verify_candidate",
+            "outcome": "passed",
+            "selected_by_model_attempt": null
+          }
+        ],
+        "citations": [
+          {
+            "document": null,
+            "evidence_ref": "eval-7d4d700402aa4d5b9c86490e26c7acde:request:2",
+            "observed_via": "get_request_details"
+          },
+          {
+            "document": {
+              "api_version": "v1",
+              "chunk_id": "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+              "section_anchor": "#pagination",
+              "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+              "source_path": "corpus/customers-v1.md",
+              "source_revision": "customer-contract-v1"
+            },
+            "evidence_ref": "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "observed_via": "search_docs"
+          }
+        ],
+        "clarification": null,
+        "context": {
+          "baseline_revision": "344807bfba2d88e638b55be6a841be18435ee5056e643e4ad991fae673a3df10",
+          "corpus_snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+          "expected_event": null,
+          "fixture": "pagination",
+          "integration_ref": "eval-7d4d700402aa4d5b9c86490e26c7acde",
+          "model_id": "gemini-3.8-flash",
+          "required_api_version": "v1",
+          "run_ref": "run-948627a15f444b28a57f2920e6bc4bda"
+        },
+        "counters": {
+          "estimated_cost_charged_usd": "0.02219325",
+          "estimated_cost_reserved_usd": "0.19644",
+          "lab_http_attempts_reserved": 8,
+          "logical_model_decisions": 4,
+          "logical_tool_invocations": 6,
+          "mcp_attempts": 6,
+          "model_attempts": 4,
+          "provider_usage": {
+            "candidates_token_count": 432,
+            "prompt_token_count": 19861,
+            "responses": 4,
+            "thoughts_token_count": 1514,
+            "total_token_count": 21807
+          },
+          "tokens_charged": 21807,
+          "tokens_reserved": 196384,
+          "trial_attempts": 1,
+          "trial_http_attempts": 7
+        },
+        "evidence_received": [
+          {
+            "first_model_attempt": 1,
+            "observation": {
+              "data": {
+                "allowed_operations": [
+                  "get_integration_context",
+                  "query_requests",
+                  "get_request_details",
+                  "inspect_event_delivery",
+                  "probe_api",
+                  "run_client_trial",
+                  "read_evidence",
+                  "search_docs"
+                ],
+                "baseline_revision": "344807bfba2d88e638b55be6a841be18435ee5056e643e4ad991fae673a3df10",
+                "configuration": {
+                  "event_type": "customer.created",
+                  "pagination": {
+                    "api_version": "v1",
+                    "continuation_token_field": "next_cursor",
+                    "cursor_parameter": "page_token",
+                    "max_requests": 3,
+                    "records_path": "customers",
+                    "timeout_seconds": 2
+                  }
+                },
+                "contract_version": "customer-contract-v1",
+                "fixture": "pagination",
+                "integration_ref": "eval-7d4d700402aa4d5b9c86490e26c7acde"
+              },
+              "evidence_refs": [
+                "eval-7d4d700402aa4d5b9c86490e26c7acde:request:1",
+                "eval-7d4d700402aa4d5b9c86490e26c7acde:request:2"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "get_integration_context",
+            "trace_index": 0
+          },
+          {
+            "first_model_attempt": 1,
+            "observation": {
+              "data": {
+                "continuation_present": true,
+                "cursor_present": false,
+                "http_status": 200,
+                "method": "GET",
+                "observed_at": "2026-11-29T22:36:22.615325+00:00",
+                "observed_record_count": 2,
+                "request_ref": "eval-7d4d700402aa4d5b9c86490e26c7acde:request:1",
+                "route": "/v1/customers"
+              },
+              "evidence_refs": [
+                "eval-7d4d700402aa4d5b9c86490e26c7acde:request:1"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "get_request_details",
+            "trace_index": 1
+          },
+          {
+            "first_model_attempt": 1,
+            "observation": {
+              "data": {
+                "results": [
+                  {
+                    "api_version": "v1",
+                    "chunk_id": "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+                    "excerpt": "Customers API v1 / Pagination\n\nOmit `cursor` for the first page. If the response's `next_cursor` is a\nstring, pass it unchanged as the single URL-encoded `cursor` query parameter\nof the next request. An empty `customers` array can still have a continuation.\nStop when `next_cursor` is null.\n\nAn unknown cursor returns HTTP 400 with `{\"error\":\"unknown_cursor\"}`.\nRepeated or additional query parameters return HTTP 400 with\n`{\"error\":\"invalid_query\"}`.",
+                    "excerpt_truncated": false,
+                    "section": "Customers API v1 / Pagination",
+                    "section_anchor": "#pagination",
+                    "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+                    "source_path": "corpus/customers-v1.md",
+                    "source_revision": "customer-contract-v1",
+                    "title": "Customers API v1"
+                  },
+                  {
+                    "api_version": "v1",
+                    "chunk_id": "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+                    "excerpt": "GET /v1/event-types\n\noperationId: listEventTypes\nsummary: List customer event types\ndescription: Rejects query parameters with invalid_query.\nresponses:\n  '200':\n    description: Supported event types and their descriptions.\n    content:\n      application/json:\n        example:\n          event_types:\n          - name: customer.created\n            description: A new customer.\n          - name: customer.updated\n            description: An existing customer changed.\n  '400':\n    description: invalid_query",
+                    "excerpt_truncated": false,
+                    "section": "GET /v1/event-types",
+                    "section_anchor": "#/paths/~1v1~1event-types/get",
+                    "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+                    "source_path": "corpus/customer-events.openapi.yaml",
+                    "source_revision": "customer-events-v1",
+                    "title": "Customer events API v1"
+                  },
+                  {
+                    "api_version": "v1",
+                    "chunk_id": "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+                    "excerpt": "POST /v1/event-deliveries\n\noperationId: pollEventDeliveries\nsummary: Poll a subscription for customer events\ndescription: Delivers events matching the subscription once per subscription. An empty\n  poll returns empty events and receipts arrays. A receipt records HTTP delivery.\n  The consuming application separately records application of the event data.\nrequestBody:\n  required: true\n  content:\n    application/json:\n      schema:\n        type: object\n        additionalProperties: false\n        required:\n        - subscription_id\n        properties:\n          subscription_id:\n            type: string\nresponses:\n  '200':\n    description: Matching events and their delivery receipts.\n    content:\n      application/json:\n        example:\n          events:\n          - id: event-example\n            type: customer.updated\n            data:\n              id: customer-123\n              name: Example\n              status: active\n          receipts:\n          - id: delivery-example\n            subscription_id: sub-example\n            event_id: event-example\n            status: delivered\n  '400':\n    description: invalid_body or invalid_query.\n  '404':\n    description: unknown_subscription",
+                    "excerpt_truncated": false,
+                    "section": "POST /v1/event-deliveries",
+                    "section_anchor": "#/paths/~1v1~1event-deliveries/post",
+                    "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+                    "source_path": "corpus/customer-events.openapi.yaml",
+                    "source_revision": "customer-events-v1",
+                    "title": "Customer events API v1"
+                  },
+                  {
+                    "api_version": "v1",
+                    "chunk_id": "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+                    "excerpt": "POST /v1/subscriptions\n\noperationId: createSubscription\nsummary: Subscribe to one customer event type\ndescription: Accepts a JSON body of 1 through 4096 bytes with exactly one event_type.\n  Each accepted request creates a distinct subscription.\nrequestBody:\n  required: true\n  content:\n    application/json:\n      schema:\n        type: object\n        additionalProperties: false\n        required:\n        - event_type\n        properties:\n          event_type:\n            $ref: '#/components/schemas/CustomerEventType'\n      example:\n        event_type: customer.updated\nresponses:\n  '201':\n    description: Created subscription.\n    content:\n      application/json:\n        example:\n          id: sub-example\n          event_type: customer.updated\n  '400':\n    description: invalid_body, invalid_query, or unknown_event_type.",
+                    "excerpt_truncated": false,
+                    "section": "POST /v1/subscriptions",
+                    "section_anchor": "#/paths/~1v1~1subscriptions/post",
+                    "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+                    "source_path": "corpus/customer-events.openapi.yaml",
+                    "source_revision": "customer-events-v1",
+                    "title": "Customer events API v1"
+                  },
+                  {
+                    "api_version": "v1",
+                    "chunk_id": "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+                    "excerpt": "Customers API v1 / List customers\n\nSend `GET /v1/customers` to list one page of customer records. The `customers`\narray is at the top level. Each record includes an `id` and may include\na `name` and `status`.\n\n```json\n{\"customers\": [{\"id\": \"customer-123\", \"name\": \"Example\", \"status\": \"active\"}],\n \"next_cursor\": \"opaque-token\"}\n```",
+                    "excerpt_truncated": false,
+                    "section": "Customers API v1 / List customers",
+                    "section_anchor": "#list-customers",
+                    "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+                    "source_path": "corpus/customers-v1.md",
+                    "source_revision": "customer-contract-v1",
+                    "title": "Customers API v1"
+                  }
+                ],
+                "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d"
+              },
+              "evidence_refs": [
+                "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+                "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+                "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+                "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+                "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "search_docs",
+            "trace_index": 2
+          },
+          {
+            "first_model_attempt": 2,
+            "observation": {
+              "data": {
+                "continuation_present": null,
+                "cursor_present": false,
+                "http_status": 400,
+                "method": "GET",
+                "observed_at": "2026-11-29T22:36:22.615786+00:00",
+                "observed_record_count": null,
+                "request_ref": "eval-7d4d700402aa4d5b9c86490e26c7acde:request:2",
+                "route": "/v1/customers"
+              },
+              "evidence_refs": [
+                "eval-7d4d700402aa4d5b9c86490e26c7acde:request:2"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "get_request_details",
+            "trace_index": 3
+          },
+          {
+            "first_model_attempt": 3,
+            "observation": {
+              "data": {
+                "excerpt": "{\"request_ref\": \"eval-7d4d700402aa4d5b9c86490e26c7acde:request:2\", \"observed_at\": \"2026-11-29T22:36:22.615786+00:00\", \"method\": \"GET\", \"route\": \"/v1/customers\", \"http_status\": 400, \"cursor_present\": false, \"observed_record_count\": null, \"continuation_present\": null}",
+                "next_offset": null,
+                "offset": 0,
+                "total_bytes": 266
+              },
+              "evidence_refs": [
+                "eval-7d4d700402aa4d5b9c86490e26c7acde:request:2"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "read_evidence",
+            "trace_index": 4
+          },
+          {
+            "first_model_attempt": 4,
+            "observation": {
+              "data": {
+                "continuation_present": true,
+                "cursor_present": false,
+                "http_status": 200,
+                "method": "GET",
+                "observed_at": "2026-11-29T22:36:30.777440+00:00",
+                "observed_record_count": 2,
+                "operation": "list_customers",
+                "route": "/v1/customers"
+              },
+              "evidence_refs": [
+                "ev-4681fa19d3414f0cb3b3f0aa1f6899ee"
+              ],
+              "next_cursor": null,
+              "status": "ok",
+              "truncated": false,
+              "warnings": []
+            },
+            "tool": "probe_api",
+            "trace_index": 5
+          }
+        ],
+        "model_error": null,
+        "model_input_diagnostic": null,
+        "proposals": [
+          {
+            "baseline_revision": "344807bfba2d88e638b55be6a841be18435ee5056e643e4ad991fae673a3df10",
+            "candidate_fingerprint": "357a5bb456f00ee3c260799d7ab25615d8fe7b3a2865aaee25bb7fd01801cb76",
+            "corpus_snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+            "diff": [
+              {
+                "after": "cursor",
+                "before": "page_token",
+                "path": "/pagination/cursor_parameter"
+              }
+            ],
+            "evidence_refs": [
+              "eval-7d4d700402aa4d5b9c86490e26c7acde:request:2",
+              "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403"
+            ],
+            "expected_effect": "Changing the pagination cursor_parameter from page_token to cursor will cause the second customer page request to send the cursor query parameter as expected by Customers API v1, resolving HTTP 400.",
+            "explanation": "Customers API v1 pagination documentation states that the continuation token must be passed as the 'cursor' query parameter. The current configuration uses 'page_token', which causes the API to reject the second request with HTTP 400 invalid_query.",
+            "fixture_version": "pagination-v1-4b87ba8f53fee4a5",
+            "integration_ref": "eval-7d4d700402aa4d5b9c86490e26c7acde",
+            "proposal_ref": "proposal-3153656b88b74331a4849a9520c10afa",
+            "proposal_revision": 1,
+            "run_ref": "run-948627a15f444b28a57f2920e6bc4bda"
+          }
+        ],
+        "status": "candidate_ready_for_review",
+        "summary": "The exact candidate passed the seeded checks and is ready for review.",
+        "terminal_reason": "candidate_ready",
+        "trials": [
+          {
+            "baseline": {
+              "complete": false,
+              "completed": false,
+              "customer_count": 0,
+              "event_consumed": null,
+              "event_delivered": null,
+              "expected_customers": 5,
+              "http_responses": 2,
+              "received_topics": [],
+              "record_values": false,
+              "request_sequence": false,
+              "response_shape": true,
+              "unique": true
+            },
+            "baseline_reused": false,
+            "candidate": {
+              "complete": true,
+              "completed": true,
+              "customer_count": 5,
+              "event_consumed": null,
+              "event_delivered": null,
+              "expected_customers": 5,
+              "http_responses": 2,
+              "received_topics": [],
+              "record_values": true,
+              "request_sequence": true,
+              "response_shape": true,
+              "unique": true
+            },
+            "candidate_fingerprint": "357a5bb456f00ee3c260799d7ab25615d8fe7b3a2865aaee25bb7fd01801cb76",
+            "healthy_regression": {
+              "complete": true,
+              "completed": true,
+              "customer_count": 2,
+              "event_consumed": null,
+              "event_delivered": null,
+              "expected_customers": 2,
+              "http_responses": 1,
+              "received_topics": [],
+              "record_values": true,
+              "request_sequence": true,
+              "response_shape": true,
+              "unique": true
+            },
+            "http_attempts": 7,
+            "outcome": "passed",
+            "proposal_ref": "proposal-3153656b88b74331a4849a9520c10afa",
+            "repeat_baseline": {
+              "complete": false,
+              "completed": false,
+              "customer_count": 0,
+              "event_consumed": null,
+              "event_delivered": null,
+              "expected_customers": 5,
+              "http_responses": 2,
+              "received_topics": [],
+              "record_values": false,
+              "request_sequence": false,
+              "response_shape": true,
+              "unique": true
+            },
+            "reproduced": true,
+            "trial_ref": "trial-ab66bb10d0624f3dbb195bc169b1049d"
+          }
+        ],
+        "unresolved_questions": []
+      },
+      "investigation_seconds": 14.8914,
+      "review_record": {
+        "approval": {
+          "approval_ref": "approval-2b14b8f3bfc443e2b82bd83f1707feaa",
+          "authorized_scope": "eval-7d4d700402aa4d5b9c86490e26c7acde",
+          "baseline_revision": "344807bfba2d88e638b55be6a841be18435ee5056e643e4ad991fae673a3df10",
+          "candidate_fingerprint": "357a5bb456f00ee3c260799d7ab25615d8fe7b3a2865aaee25bb7fd01801cb76",
+          "decided_at": "2026-11-29T22:36:37.665548Z",
+          "decision": "approved",
+          "integration_ref": "eval-7d4d700402aa4d5b9c86490e26c7acde",
+          "operator_id": "evaluation-operator",
+          "proposal_fingerprint": "84e1d5b2ccca130df55d03a0639568c7ee01c603af35a875c29955819f1e18fa",
+          "proposal_ref": "proposal-3153656b88b74331a4849a9520c10afa",
+          "proposal_revision": 1,
+          "proposal_status": "verified",
+          "reason": null,
+          "reused": false,
+          "run_status": "resolved_verified"
+        },
+        "authorized_scope": "eval-7d4d700402aa4d5b9c86490e26c7acde",
+        "baseline_matches_current": false,
+        "baseline_revision": "344807bfba2d88e638b55be6a841be18435ee5056e643e4ad991fae673a3df10",
+        "candidate_fingerprint": "357a5bb456f00ee3c260799d7ab25615d8fe7b3a2865aaee25bb7fd01801cb76",
+        "citations": [
+          {
+            "document": null,
+            "evidence_ref": "eval-7d4d700402aa4d5b9c86490e26c7acde:request:2",
+            "observed_via": "get_request_details"
+          },
+          {
+            "document": {
+              "api_version": "v1",
+              "chunk_id": "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+              "section_anchor": "#pagination",
+              "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+              "source_path": "corpus/customers-v1.md",
+              "source_revision": "customer-contract-v1"
+            },
+            "evidence_ref": "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "observed_via": "search_docs"
+          }
+        ],
+        "current_config_revision": "73f457edfe87f9474e38028e1790db7f210036106be2c05371bfa1cfd7497e4a",
+        "diff": [
+          {
+            "after": "cursor",
+            "before": "page_token",
+            "path": "/pagination/cursor_parameter"
+          }
+        ],
+        "evidence_refs": [
+          "eval-7d4d700402aa4d5b9c86490e26c7acde:request:2",
+          "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403"
+        ],
+        "expected_effect": "Changing the pagination cursor_parameter from page_token to cursor will cause the second customer page request to send the cursor query parameter as expected by Customers API v1, resolving HTTP 400.",
+        "expected_event": null,
+        "explanation": "Customers API v1 pagination documentation states that the continuation token must be passed as the 'cursor' query parameter. The current configuration uses 'page_token', which causes the API to reject the second request with HTTP 400 invalid_query.",
+        "fixture": "pagination",
+        "fixture_version": "pagination-v1-4b87ba8f53fee4a5",
+        "integration_ref": "eval-7d4d700402aa4d5b9c86490e26c7acde",
+        "latest_operation": {
+          "applied_at": "2026-11-29T22:36:37.683220Z",
+          "applied_revision": "73f457edfe87f9474e38028e1790db7f210036106be2c05371bfa1cfd7497e4a",
+          "completed_at": "2026-11-29T22:36:37.718389Z",
+          "error_code": null,
+          "operation_id": "op-7d4d700402aa4d5b9c86490e26c7acde",
+          "previous_revision": "344807bfba2d88e638b55be6a841be18435ee5056e643e4ad991fae673a3df10",
+          "restore_status": "not_needed",
+          "restored_revision": null,
+          "status": "verified_resolved"
+        },
+        "proposal_fingerprint": "84e1d5b2ccca130df55d03a0639568c7ee01c603af35a875c29955819f1e18fa",
+        "proposal_ref": "proposal-3153656b88b74331a4849a9520c10afa",
+        "proposal_revision": 1,
+        "required_api_version": "v1",
+        "run_ref": "run-948627a15f444b28a57f2920e6bc4bda",
+        "run_status": "resolved_verified",
+        "status": "verified",
+        "terminal_reason": "resolved_verified",
+        "trial_ref": "trial-ab66bb10d0624f3dbb195bc169b1049d",
+        "trial_summary": {
+          "baseline_passed": false,
+          "candidate_passed": true,
+          "healthy_regression_passed": true,
+          "http_attempts": 7,
+          "outcome": "passed",
+          "reproduced": true
+        },
+        "verification": {
+          "checks": {
+            "failure_reason": null,
+            "healthy_regression": {
+              "complete": true,
+              "completed": true,
+              "customer_count": 2,
+              "event_consumed": null,
+              "event_delivered": null,
+              "expected_customers": 2,
+              "http_responses": 1,
+              "passed": true,
+              "received_topics": [],
+              "record_values": true,
+              "request_sequence": true,
+              "response_shape": true,
+              "unique": true
+            },
+            "saved": {
+              "complete": true,
+              "completed": true,
+              "customer_count": 5,
+              "event_consumed": null,
+              "event_delivered": null,
+              "expected_customers": 5,
+              "http_responses": 2,
+              "passed": true,
+              "received_topics": [],
+              "record_values": true,
+              "request_sequence": true,
+              "response_shape": true,
+              "unique": true
+            }
+          },
+          "fixture_version": "pagination-v1-4b87ba8f53fee4a5",
+          "http_attempts": 3,
+          "operation_id": "op-7d4d700402aa4d5b9c86490e26c7acde",
+          "passed": true,
+          "restore_outcome": "not_needed",
+          "restored_revision": null,
+          "verification_ref": "verify-c466a77a2aad451596a136b7c2e43f3d",
+          "verified_at": "2026-11-29T22:36:37.717051Z",
+          "verified_revision": "73f457edfe87f9474e38028e1790db7f210036106be2c05371bfa1cfd7497e4a"
+        }
+      },
+      "saved_revision": {
+        "config_fingerprint": "357a5bb456f00ee3c260799d7ab25615d8fe7b3a2865aaee25bb7fd01801cb76",
+        "revision": "73f457edfe87f9474e38028e1790db7f210036106be2c05371bfa1cfd7497e4a",
+        "sequence": 2,
+        "source_operation_id": "op-7d4d700402aa4d5b9c86490e26c7acde"
+      },
+      "split": "validation",
+      "state": "completed",
+      "trial": 1,
+      "workflow": "fixed"
+    }
+  ],
+  "benchmark": {
+    "cells": [
+      {
+        "case_id": "pg-query-key",
+        "trial": 1,
+        "workflow": "adaptive"
+      },
+      {
+        "case_id": "pg-query-key",
+        "trial": 1,
+        "workflow": "fixed"
+      },
+      {
+        "case_id": "pg-query-key",
+        "trial": 1,
+        "workflow": "deterministic"
+      },
+      {
+        "case_id": "pg-query-key",
+        "trial": 1,
+        "workflow": "blind"
+      }
+    ],
+    "identity": {
+      "evaluation_database": "37230c3cd92a2f4a513fd90e10759780bf74e84f2761e5bc29f73e1b25426a2d",
+      "git_revision": "8a9b5bf2694a66f58e086aef7480c8e56329fdb6",
+      "prompt_source_sha256": "c0c3bc9bc83f377c9e16d6ca0bbde328d190be8fb5373b3bdbc0b4086288c2d2",
+      "python_source_sha256": "5bf7d86ce73faea012b7213607fb83a40d43c37533aeedf9a2f8c8f21442b24e",
+      "retrieval_labels_sha256": "b046fcd5f976d06225316a6230c43954743cccb56a9b14e7988833758f81cb78",
+      "suite_manifest_sha256": "1be1bd470b7691dc0b5d1c07dced640f5eec1d986d8704f040399bc3ef58ff2e"
+    },
+    "in_flight": null,
+    "interrupted": [],
+    "live_blocker": null
+  },
+  "budgets": {
+    "active_seconds": 300.0,
+    "estimated_cost_usd": "0.30",
+    "input_token_allowance": 45000,
+    "input_usd_per_million": "0.75",
+    "lab_http_attempts": 100,
+    "max_runs": 4,
+    "mcp_attempts": 25,
+    "model_attempts": 15,
+    "output_tokens": 4096,
+    "output_usd_per_million": "3.75",
+    "pricing_revision": "vertex-gemini-3.8-flash-global-2026-11-29",
+    "request_timeout_seconds": 30.0,
+    "tokens": 300000,
+    "transport_attempts_per_decision": 1,
+    "trials": 3,
+    "verification": {
+      "active_seconds": 300.0,
+      "lab_http_attempts": 100
+    }
+  },
+  "corpus_snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d",
+  "model": {
+    "api_version": "v1",
+    "id": "gemini-3.8-flash",
+    "location": "global",
+    "mode": "live",
+    "project_fingerprint": "d857b984f89befc89feb407b6daaa90780922cedea0742ef29615640c9293683"
+  },
+  "retrieval": {
+    "hybrid": {
+      "answerable": 28,
+      "answerable_with_full_recall": 28,
+      "expected_evidence_found": 30,
+      "expected_evidence_total": 30,
+      "hit_at_1": 0.75,
+      "hit_at_1_count": 21,
+      "meets_recall_target": true,
+      "queries": [
+        {
+          "api_version": "v1",
+          "category": "exact",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ex-01",
+          "query": "GET /v1/customers response example: customers and next_cursor",
+          "returned_chunk_ids": [
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "exact",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ex-02",
+          "query": "Where is data.customers in GET /v2/customers?",
+          "returned_chunk_ids": [
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403"
+          ]
+        },
+        {
+          "api_version": "v1",
+          "category": "exact",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ex-03",
+          "query": "next_cursor null",
+          "returned_chunk_ids": [
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114"
+          ]
+        },
+        {
+          "api_version": "v2",
+          "category": "exact",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ex-04",
+          "query": "unknown_cursor in customer listings",
+          "returned_chunk_ids": [
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855",
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce"
+          ]
+        },
+        {
+          "api_version": "v1",
+          "category": "exact",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ex-05",
+          "query": "invalid_query for a repeated cursor",
+          "returned_chunk_ids": [
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c",
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "exact",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ex-06",
+          "query": "GET /v1/event-types and event_types",
+          "returned_chunk_ids": [
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901"
+          ]
+        },
+        {
+          "api_version": "v1",
+          "category": "exact",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ex-07",
+          "query": "createSubscription event_type additionalProperties",
+          "returned_chunk_ids": [
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403"
+          ]
+        },
+        {
+          "api_version": "v1",
+          "category": "exact",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ex-08",
+          "query": "subscription_id unknown_subscription",
+          "returned_chunk_ids": [
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68"
+          ]
+        },
+        {
+          "api_version": "v1",
+          "category": "exact",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ex-09",
+          "query": "CustomerEventType enum customer.created customer.updated",
+          "returned_chunk_ids": [
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901"
+          ]
+        },
+        {
+          "api_version": "v1",
+          "category": "exact",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ex-10",
+          "query": "event_id and delivery receipts",
+          "returned_chunk_ids": [
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c"
+          ]
+        },
+        {
+          "api_version": "v1",
+          "category": "paraphrase",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "pa-01",
+          "query": "How do I resume fetching the rest of the customer list after the first batch?",
+          "returned_chunk_ids": [
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68"
+          ]
+        },
+        {
+          "api_version": "v2",
+          "category": "paraphrase",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "pa-02",
+          "query": "Can an empty batch still lead to another page of records?",
+          "returned_chunk_ids": [
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855"
+          ]
+        },
+        {
+          "api_version": "v2",
+          "category": "paraphrase",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "pa-03",
+          "query": "Which part of the returned object holds the actual customer records?",
+          "returned_chunk_ids": [
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855"
+          ]
+        },
+        {
+          "api_version": "v1",
+          "category": "paraphrase",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "pa-04",
+          "query": "Which fields can I expect to see on a customer record?",
+          "returned_chunk_ids": [
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "paraphrase",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "pa-05",
+          "query": "How can a client discover the available notification topics?",
+          "returned_chunk_ids": [
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "paraphrase",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "pa-06",
+          "query": "How do I opt in to a single kind of customer notification?",
+          "returned_chunk_ids": [
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68"
+          ]
+        },
+        {
+          "api_version": "v1",
+          "category": "paraphrase",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "pa-07",
+          "query": "Does the server repeat notifications when I check the same subscription again?",
+          "returned_chunk_ids": [
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c"
+          ]
+        },
+        {
+          "api_version": "v1",
+          "category": "paraphrase",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "pa-08",
+          "query": "Does the receipt tell me that the consumer applied the event data?",
+          "returned_chunk_ids": [
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "paraphrase",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "pa-09",
+          "query": "Is a change notification a full replacement record?",
+          "returned_chunk_ids": [
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c",
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "paraphrase",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "pa-10",
+          "query": "What happens if I try to check for messages using a nonexistent subscription?",
+          "returned_chunk_ids": [
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce"
+          ]
+        },
+        {
+          "api_version": "v1",
+          "category": "version_conflict",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ve-01",
+          "query": "At what nesting level is the customer record array?",
+          "returned_chunk_ids": [
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68"
+          ]
+        },
+        {
+          "api_version": "v2",
+          "category": "version_conflict",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ve-02",
+          "query": "At what nesting level is the customer record array?",
+          "returned_chunk_ids": [
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855"
+          ]
+        },
+        {
+          "api_version": "v1",
+          "category": "version_conflict",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ve-03",
+          "query": "How is the continuation passed back to the customer listing endpoint?",
+          "returned_chunk_ids": [
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68"
+          ]
+        },
+        {
+          "api_version": "v2",
+          "category": "version_conflict",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ve-04",
+          "query": "How is the continuation passed back to the customer listing endpoint?",
+          "returned_chunk_ids": [
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "version_conflict",
+          "evidence_hits": 2,
+          "evidence_total": 2,
+          "id": "ve-05",
+          "query": "Compare customers vs data.customers for the two list endpoints.",
+          "returned_chunk_ids": [
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "version_conflict",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ve-06",
+          "query": "The v1 response uses customers. Where do v2 records actually live?",
+          "returned_chunk_ids": [
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "version_conflict",
+          "evidence_hits": 2,
+          "evidence_total": 2,
+          "id": "ve-07",
+          "query": "Show the two versions' rules for next_cursor and a final empty page.",
+          "returned_chunk_ids": [
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855",
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68"
+          ]
+        },
+        {
+          "api_version": "v1",
+          "category": "version_conflict",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ve-08",
+          "query": "Someone suggested data.customers, but the request is GET /v1/customers.",
+          "returned_chunk_ids": [
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "unanswerable",
+          "evidence_hits": 0,
+          "evidence_total": 0,
+          "id": "un-01",
+          "query": "What OAuth scope lets me permanently delete customers?",
+          "returned_chunk_ids": [
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855",
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "unanswerable",
+          "evidence_hits": 0,
+          "evidence_total": 0,
+          "id": "un-02",
+          "query": "Which header contains the HMAC for webhook signature verification?",
+          "returned_chunk_ids": [
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855",
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "unanswerable",
+          "evidence_hits": 0,
+          "evidence_total": 0,
+          "id": "un-03",
+          "query": "How many API requests per minute does an enterprise customer receive?",
+          "returned_chunk_ids": [
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480"
+          ]
+        },
+        {
+          "api_version": "v2",
+          "category": "unanswerable",
+          "evidence_hits": 0,
+          "evidence_total": 0,
+          "id": "un-04",
+          "query": "How does v2 rotate account credentials?",
+          "returned_chunk_ids": [
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "unanswerable",
+          "evidence_hits": 0,
+          "evidence_total": 0,
+          "id": "un-05",
+          "query": "What is the guaranteed retention period of an audit log?",
+          "returned_chunk_ids": [
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855",
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "unanswerable",
+          "evidence_hits": 0,
+          "evidence_total": 0,
+          "id": "un-06",
+          "query": "Piñata chronometer interstellar magnetosphere.",
+          "returned_chunk_ids": [
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c"
+          ]
+        }
+      ],
+      "recall_at_5": 1.0,
+      "recall_misses": [],
+      "top1_misses": [
+        "ex-08",
+        "pa-01",
+        "pa-02",
+        "pa-04",
+        "pa-05",
+        "pa-06",
+        "ve-04"
+      ],
+      "unanswerable": {
+        "cases": [
+          {
+            "first_result": {
+              "api_version": "v2",
+              "section_anchor": "#list-customers",
+              "source_path": "corpus/customers-v2.md"
+            },
+            "id": "un-01",
+            "returned": 5
+          },
+          {
+            "first_result": {
+              "api_version": "v1",
+              "section_anchor": "#/paths/~1v1~1event-deliveries/post",
+              "source_path": "corpus/customer-events.openapi.yaml"
+            },
+            "id": "un-02",
+            "returned": 5
+          },
+          {
+            "first_result": {
+              "api_version": "v2",
+              "section_anchor": "#list-customers",
+              "source_path": "corpus/customers-v2.md"
+            },
+            "id": "un-03",
+            "returned": 5
+          },
+          {
+            "first_result": {
+              "api_version": "v2",
+              "section_anchor": "#list-customers",
+              "source_path": "corpus/customers-v2.md"
+            },
+            "id": "un-04",
+            "returned": 2
+          },
+          {
+            "first_result": {
+              "api_version": "v1",
+              "section_anchor": "#pagination",
+              "source_path": "corpus/customers-v1.md"
+            },
+            "id": "un-05",
+            "returned": 5
+          },
+          {
+            "first_result": {
+              "api_version": "v1",
+              "section_anchor": "#/paths/~1v1~1event-deliveries/post",
+              "source_path": "corpus/customer-events.openapi.yaml"
+            },
+            "id": "un-06",
+            "returned": 5
+          }
+        ],
+        "count": 6,
+        "with_results": 6
+      }
+    },
+    "keyword_only": {
+      "answerable": 28,
+      "answerable_with_full_recall": 27,
+      "expected_evidence_found": 29,
+      "expected_evidence_total": 30,
+      "hit_at_1": 0.7857142857142857,
+      "hit_at_1_count": 22,
+      "meets_recall_target": true,
+      "queries": [
+        {
+          "api_version": "v1",
+          "category": "exact",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ex-01",
+          "query": "GET /v1/customers response example: customers and next_cursor",
+          "returned_chunk_ids": [
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "exact",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ex-02",
+          "query": "Where is data.customers in GET /v2/customers?",
+          "returned_chunk_ids": [
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403"
+          ]
+        },
+        {
+          "api_version": "v1",
+          "category": "exact",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ex-03",
+          "query": "next_cursor null",
+          "returned_chunk_ids": [
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901"
+          ]
+        },
+        {
+          "api_version": "v2",
+          "category": "exact",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ex-04",
+          "query": "unknown_cursor in customer listings",
+          "returned_chunk_ids": [
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855",
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce"
+          ]
+        },
+        {
+          "api_version": "v1",
+          "category": "exact",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ex-05",
+          "query": "invalid_query for a repeated cursor",
+          "returned_chunk_ids": [
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "exact",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ex-06",
+          "query": "GET /v1/event-types and event_types",
+          "returned_chunk_ids": [
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901"
+          ]
+        },
+        {
+          "api_version": "v1",
+          "category": "exact",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ex-07",
+          "query": "createSubscription event_type additionalProperties",
+          "returned_chunk_ids": [
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c"
+          ]
+        },
+        {
+          "api_version": "v1",
+          "category": "exact",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ex-08",
+          "query": "subscription_id unknown_subscription",
+          "returned_chunk_ids": [
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403"
+          ]
+        },
+        {
+          "api_version": "v1",
+          "category": "exact",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ex-09",
+          "query": "CustomerEventType enum customer.created customer.updated",
+          "returned_chunk_ids": [
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114"
+          ]
+        },
+        {
+          "api_version": "v1",
+          "category": "exact",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ex-10",
+          "query": "event_id and delivery receipts",
+          "returned_chunk_ids": [
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901"
+          ]
+        },
+        {
+          "api_version": "v1",
+          "category": "paraphrase",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "pa-01",
+          "query": "How do I resume fetching the rest of the customer list after the first batch?",
+          "returned_chunk_ids": [
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68"
+          ]
+        },
+        {
+          "api_version": "v2",
+          "category": "paraphrase",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "pa-02",
+          "query": "Can an empty batch still lead to another page of records?",
+          "returned_chunk_ids": [
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855"
+          ]
+        },
+        {
+          "api_version": "v2",
+          "category": "paraphrase",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "pa-03",
+          "query": "Which part of the returned object holds the actual customer records?",
+          "returned_chunk_ids": [
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855"
+          ]
+        },
+        {
+          "api_version": "v1",
+          "category": "paraphrase",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "pa-04",
+          "query": "Which fields can I expect to see on a customer record?",
+          "returned_chunk_ids": [
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "paraphrase",
+          "evidence_hits": 0,
+          "evidence_total": 1,
+          "id": "pa-05",
+          "query": "How can a client discover the available notification topics?",
+          "returned_chunk_ids": [
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "paraphrase",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "pa-06",
+          "query": "How do I opt in to a single kind of customer notification?",
+          "returned_chunk_ids": [
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68"
+          ]
+        },
+        {
+          "api_version": "v1",
+          "category": "paraphrase",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "pa-07",
+          "query": "Does the server repeat notifications when I check the same subscription again?",
+          "returned_chunk_ids": [
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c"
+          ]
+        },
+        {
+          "api_version": "v1",
+          "category": "paraphrase",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "pa-08",
+          "query": "Does the receipt tell me that the consumer applied the event data?",
+          "returned_chunk_ids": [
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "paraphrase",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "pa-09",
+          "query": "Is a change notification a full replacement record?",
+          "returned_chunk_ids": [
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "paraphrase",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "pa-10",
+          "query": "What happens if I try to check for messages using a nonexistent subscription?",
+          "returned_chunk_ids": [
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "64afad9a08d3c115c44499f06327cf1a4ee2c7158546b8a86b93585a5a861480",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855",
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce"
+          ]
+        },
+        {
+          "api_version": "v1",
+          "category": "version_conflict",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ve-01",
+          "query": "At what nesting level is the customer record array?",
+          "returned_chunk_ids": [
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68"
+          ]
+        },
+        {
+          "api_version": "v2",
+          "category": "version_conflict",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ve-02",
+          "query": "At what nesting level is the customer record array?",
+          "returned_chunk_ids": [
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855"
+          ]
+        },
+        {
+          "api_version": "v1",
+          "category": "version_conflict",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ve-03",
+          "query": "How is the continuation passed back to the customer listing endpoint?",
+          "returned_chunk_ids": [
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68"
+          ]
+        },
+        {
+          "api_version": "v2",
+          "category": "version_conflict",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ve-04",
+          "query": "How is the continuation passed back to the customer listing endpoint?",
+          "returned_chunk_ids": [
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "version_conflict",
+          "evidence_hits": 2,
+          "evidence_total": 2,
+          "id": "ve-05",
+          "query": "Compare customers vs data.customers for the two list endpoints.",
+          "returned_chunk_ids": [
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "version_conflict",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ve-06",
+          "query": "The v1 response uses customers. Where do v2 records actually live?",
+          "returned_chunk_ids": [
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "version_conflict",
+          "evidence_hits": 2,
+          "evidence_total": 2,
+          "id": "ve-07",
+          "query": "Show the two versions' rules for next_cursor and a final empty page.",
+          "returned_chunk_ids": [
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855",
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901"
+          ]
+        },
+        {
+          "api_version": "v1",
+          "category": "version_conflict",
+          "evidence_hits": 1,
+          "evidence_total": 1,
+          "id": "ve-08",
+          "query": "Someone suggested data.customers, but the request is GET /v1/customers.",
+          "returned_chunk_ids": [
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "unanswerable",
+          "evidence_hits": 0,
+          "evidence_total": 0,
+          "id": "un-01",
+          "query": "What OAuth scope lets me permanently delete customers?",
+          "returned_chunk_ids": [
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "unanswerable",
+          "evidence_hits": 0,
+          "evidence_total": 0,
+          "id": "un-02",
+          "query": "Which header contains the HMAC for webhook signature verification?",
+          "returned_chunk_ids": [
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855",
+            "870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "unanswerable",
+          "evidence_hits": 0,
+          "evidence_total": 0,
+          "id": "un-03",
+          "query": "How many API requests per minute does an enterprise customer receive?",
+          "returned_chunk_ids": [
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "0bf3db2f7c3460378f1fdea8fba4e6150e653737326f9e5cdfc8a05f279e4a68",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114"
+          ]
+        },
+        {
+          "api_version": "v2",
+          "category": "unanswerable",
+          "evidence_hits": 0,
+          "evidence_total": 0,
+          "id": "un-04",
+          "query": "How does v2 rotate account credentials?",
+          "returned_chunk_ids": [
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855",
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "unanswerable",
+          "evidence_hits": 0,
+          "evidence_total": 0,
+          "id": "un-05",
+          "query": "What is the guaranteed retention period of an audit log?",
+          "returned_chunk_ids": [
+            "f052780791f15b934f74c5c85ec9b5a9c7ba473dc3f32a10bbc849750f747403",
+            "0ab401f37ff825737fc3ae44e38209964ddb0619f3458a12ffc37206e2700dce",
+            "794f3c56d83dc913fedb3ecccb943a0763473f9a46b4f7fcdf0c6c0d3590d855",
+            "833183d685d729cd279515e7c163b7bc0d74e4201ebb1ed1492e41c23d1cb901",
+            "c33dc22e69d6f4d24999e6a914473b9ad2e14f911156e1829f48ab3662e61114"
+          ]
+        },
+        {
+          "api_version": null,
+          "category": "unanswerable",
+          "evidence_hits": 0,
+          "evidence_total": 0,
+          "id": "un-06",
+          "query": "Piñata chronometer interstellar magnetosphere.",
+          "returned_chunk_ids": []
+        }
+      ],
+      "recall_at_5": 0.9642857142857143,
+      "recall_misses": [
+        {
+          "id": "pa-05",
+          "missing": [
+            {
+              "api_version": "v1",
+              "section_anchor": "#/paths/~1v1~1event-types/get",
+              "source_path": "corpus/customer-events.openapi.yaml"
+            }
+          ]
+        }
+      ],
+      "top1_misses": [
+        "pa-01",
+        "pa-02",
+        "pa-05",
+        "pa-06",
+        "ve-04",
+        "ve-08"
+      ],
+      "unanswerable": {
+        "cases": [
+          {
+            "first_result": {
+              "api_version": "v1",
+              "section_anchor": "#list-customers",
+              "source_path": "corpus/customers-v1.md"
+            },
+            "id": "un-01",
+            "returned": 4
+          },
+          {
+            "first_result": {
+              "api_version": "v1",
+              "section_anchor": "#pagination",
+              "source_path": "corpus/customers-v1.md"
+            },
+            "id": "un-02",
+            "returned": 5
+          },
+          {
+            "first_result": {
+              "api_version": "v2",
+              "section_anchor": "#list-customers",
+              "source_path": "corpus/customers-v2.md"
+            },
+            "id": "un-03",
+            "returned": 5
+          },
+          {
+            "first_result": {
+              "api_version": "v2",
+              "section_anchor": "#pagination",
+              "source_path": "corpus/customers-v2.md"
+            },
+            "id": "un-04",
+            "returned": 2
+          },
+          {
+            "first_result": {
+              "api_version": "v1",
+              "section_anchor": "#pagination",
+              "source_path": "corpus/customers-v1.md"
+            },
+            "id": "un-05",
+            "returned": 5
+          },
+          {
+            "first_result": null,
+            "id": "un-06",
+            "returned": 0
+          }
+        ],
+        "count": 6,
+        "with_results": 5
+      }
+    },
+    "labels_sha256": "b046fcd5f976d06225316a6230c43954743cccb56a9b14e7988833758f81cb78",
+    "limit": 5,
+    "recall_target": 0.85,
+    "scopes": [
+      "public"
+    ],
+    "snapshot_id": "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d"
+  },
+  "review_annotations": [],
+  "schema_version": 1,
+  "suite_fingerprint": "59e676ac317ff12000848deaa277848481fe66bf1ef8afb8de8b79b57fcd61e6",
+  "suite_version": "investigations-v1",
+  "trial_count": 1
+}

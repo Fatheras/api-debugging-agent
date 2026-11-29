@@ -381,6 +381,17 @@ See the [validation resume report](../eval/phase6-benchmark/REPORT.md#live-valid
 
 See the [benchmark report](../eval/phase6-benchmark/REPORT.md).
 
+### Live model budget admission (2026-11-29)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| Local settlement and diagnostics | passed | Four known stub responses released enough headroom for a fifth call under the original token ceiling. Missing and incomplete usage kept the full charge, repeat settlement did not release it twice, and an oversized request wrote a numeric diagnostic before dispatch. |
+| Phase 0 durable accounting and restart regressions | passed | PostgreSQL recorded completion and settlement together, kept failed and unknown attempts fully charged, and ignored duplicate completion. Eleven focused accounting and checkpoint tests passed after the final type-only edits. |
+| Bounded Vertex validation | passed | The existing 45,000/300,000/$0.30 profile was used on `pg-query-key` once per workflow. Adaptive recorded 7 calls and 32,735 charged tokens. Fixed recorded 4 calls and 21,807 charged tokens. Both reached `resolved_verified`. |
+| Held-out benchmark rerun | not_run | The original 144-cell benchmark was preserved. |
+
+See the [admission investigation and validation commands](../eval/phase6-budget-admission/REPORT.md).
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in

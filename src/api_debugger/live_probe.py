@@ -1,7 +1,7 @@
 """Bounded manual Phase 0 probe. No durable accounting or restart guarantee."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import base64
 import json
 import time
@@ -18,6 +18,7 @@ from mcp.server.fastmcp.tools import Tool
 from mcp.server.fastmcp.utilities.func_metadata import ArgModelBase
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from api_debugger.accounting import estimated_token_cost, reported_usage_charge
 from api_debugger.config import LiveProbeSettings
 from api_debugger.lab.customer_api import CustomerAPI
 from api_debugger.mcp_transport import serve_loopback_mcp
@@ -26,6 +27,22 @@ from api_debugger.observation_payload import envelope
 
 class ProbeFailure(Exception):
     """No raw provider, tool, credential or transport error may reach the CLI."""
+
+
+class ModelInputDiagnostic(BaseModel):
+    estimate: int
+    unit: Literal["serialized_utf8_bytes"] = "serialized_utf8_bytes"
+    limit: int
+    remaining_model_attempts: int
+    remaining_tokens: int
+    remaining_cost_usd: Decimal
+    remaining_active_seconds: float
+
+
+class InputAllowanceExceeded(ProbeFailure):
+    def __init__(self, diagnostic: ModelInputDiagnostic):
+        super().__init__("input_allowance_exceeded")
+        self.diagnostic = diagnostic
 
 
 def pack_content(content: types.Content) -> str:
@@ -72,13 +89,16 @@ class LocalAttemptLimits:
         self.server_invocations = 0
         self.tokens = 0
         self.cost = Decimal(0)
+        self.tokens_charged = 0
+        self.cost_charged = Decimal(0)
+        self._unsettled_model_attempts: set[int] = set()
         self.per_request_tokens = (
             settings.probe_input_token_allowance + settings.max_model_output_tokens
         )
-        self.per_request_cost = (
-            settings.probe_input_token_allowance * settings.probe_input_usd_per_million
-            + settings.max_model_output_tokens * settings.probe_output_usd_per_million
-        ) / Decimal(1_000_000)
+        self.per_request_cost = estimated_token_cost(
+            settings.probe_input_token_allowance, settings.max_model_output_tokens,
+            settings.probe_input_usd_per_million, settings.probe_output_usd_per_million,
+        )
 
     def remaining_timeout(self) -> float:
         remaining = self.deadline - time.monotonic()
@@ -86,20 +106,45 @@ class LocalAttemptLimits:
             raise ProbeFailure("deadline_exhausted")
         return min(remaining, self.settings.probe_request_timeout_seconds)
 
-    def reserve_model(self, contents):
+    def reserve_model(self, contents) -> int:
         self.remaining_timeout()
-        # UTF-8 serialized bytes conservatively bound text/signature input tokens
-        # for this tiny probe; reject oversized history before the send.
+        # UTF-8 serialized bytes conservatively bound text/signature input tokens.
         size = len(json.dumps([c.model_dump(mode="json") for c in contents]).encode())
         if size > self.settings.probe_input_token_allowance:
-            raise ProbeFailure("input_allowance_exceeded")
+            raise InputAllowanceExceeded(ModelInputDiagnostic(
+                estimate=size, limit=self.settings.probe_input_token_allowance,
+                remaining_model_attempts=self.model_request_limit - self.model_requests,
+                remaining_tokens=self.settings.max_run_tokens - self.tokens_charged,
+                remaining_cost_usd=self.settings.max_estimated_run_cost - self.cost_charged,
+                remaining_active_seconds=max(0, self.deadline - time.monotonic()),
+            ))
         if (self.model_requests >= self.model_request_limit
-                or self.tokens + self.per_request_tokens > self.settings.max_run_tokens
-                or self.cost + self.per_request_cost > self.settings.max_estimated_run_cost):
+                or self.tokens_charged + self.per_request_tokens > self.settings.max_run_tokens
+                or self.cost_charged + self.per_request_cost > self.settings.max_estimated_run_cost):
             raise ProbeFailure("probe_budget_exhausted")
         self.model_requests += 1
         self.tokens += self.per_request_tokens
         self.cost += self.per_request_cost
+        self.tokens_charged += self.per_request_tokens
+        self.cost_charged += self.per_request_cost
+        self._unsettled_model_attempts.add(self.model_requests)
+        if self.persist is not None:
+            self.persist(self)
+        return self.model_requests
+
+    def settle_model(self, attempt: int, usage: Mapping[str, object] | None) -> None:
+        if attempt not in self._unsettled_model_attempts:
+            return
+        charge = reported_usage_charge(
+            usage, input_allowance=self.settings.probe_input_token_allowance,
+            reserved_tokens=self.per_request_tokens, reserved_cost=self.per_request_cost,
+            input_rate=self.settings.probe_input_usd_per_million, output_rate=self.settings.probe_output_usd_per_million,
+        )
+        if charge is None:
+            return
+        self._unsettled_model_attempts.remove(attempt)
+        self.tokens_charged -= self.per_request_tokens - charge.tokens
+        self.cost_charged -= self.per_request_cost - charge.cost
         if self.persist is not None:
             self.persist(self)
 
@@ -317,8 +362,9 @@ async def generate_once(client, settings, limits, contents, config, *, accountin
     material = contents + [types.Content(parts=[types.Part(text=config.model_dump_json())])]
     timeout = settings.probe_request_timeout_seconds
     saved = None
+    local_attempt = None
     if accounting is None:
-        limits.reserve_model(material)
+        local_attempt = limits.reserve_model(material)
         timeout = limits.remaining_timeout()
     else:
         if config.automatic_continuation is not False or not config.automatic_function_calling.disable:
@@ -339,15 +385,17 @@ async def generate_once(client, settings, limits, contents, config, *, accountin
             await accounting.complete(attempt_id, "failed")
         # Timeouts/transport errors/cancellation retain their unknown outcome.
         raise
-    if accounting is not None:
-        await accounting.complete(attempt_id, "succeeded", response.usage_metadata.model_dump(mode="json")
-                                  if response.usage_metadata else None)
     usage = response.usage_metadata
+    metadata = usage.model_dump(mode="json") if usage is not None else None
+    if accounting is not None:
+        await accounting.complete(attempt_id, "succeeded", metadata)
     if usage and (
         (usage.prompt_token_count or 0) > (saved["input_allowance"] if saved else settings.probe_input_token_allowance)
         or (usage.total_token_count or 0) > (saved["input_allowance"] + saved["output_allowance"] if saved else limits.per_request_tokens)
     ):
         raise ProbeFailure("reported_usage_exceeded_reservation")
+    if local_attempt is not None:
+        limits.settle_model(local_attempt, metadata)
     return response
 
 

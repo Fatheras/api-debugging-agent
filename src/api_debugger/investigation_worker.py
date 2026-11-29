@@ -200,6 +200,7 @@ RESERVATION_FIELDS = {
     "lab_http_attempts_reserved": "lab_requests", "trial_attempts": "trials",
     "trial_http_attempts": "trial_http_attempts", "tokens_reserved": "tokens",
     "estimated_cost_reserved_usd": "cost",
+    "tokens_charged": "tokens_charged", "estimated_cost_charged_usd": "cost_charged",
 }
 
 
@@ -224,6 +225,9 @@ def _remaining_limits(
     limits = LocalAttemptLimits(budget, persist=persist)
     limits.deadline = time.monotonic() + run["remaining_active_seconds"]
     counters = Counters.model_validate(run["reservations"] or run["report"].get("counters", {}))
+    counters.tokens_charged = counters.tokens_reserved if counters.tokens_charged is None else counters.tokens_charged
+    if counters.estimated_cost_charged_usd is None:
+        counters.estimated_cost_charged_usd = counters.estimated_cost_reserved_usd
     for field, attr in RESERVATION_FIELDS.items():
         setattr(limits, attr, getattr(counters, field))
     return limits

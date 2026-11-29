@@ -217,7 +217,11 @@ Pass `--live` in place of `--demo` to authorize Gemini requests for an arbitrary
 symptom. Set the verified target, ADC, pricing and explicit budget variables
 described in the [Gemini probe setup](docs/live-probe.md), adjusting caps for the
 number of turns and tool calls you intend to allow. The CLI uses process-local
-reservations with one transport attempt per decision. MCP discovery verifies
+reservations with one transport attempt per decision. Completed calls with
+usable provider usage release unused token and cost allowance. Reports
+keep cumulative reservations and charged amounts separately. An input-size
+refusal reports the serialized byte estimate, its limit, and the remaining
+model allowance. MCP discovery verifies
 the configured integration and snapshot before inference. Model and MCP calls
 use the smaller of the per-request timeout and remaining active time. The
 authenticated MCP server controls which corpus scopes are searchable.

@@ -115,6 +115,7 @@ def evidence_call():
         ("clarify", [DemoTransport.call("ask_user", {
             "question": "Which event should be consumed?", "missing_fact": "Intended event type",
         }, "clarify")], "clarification_requested", 1, 0),
+        ("input_ceiling", [], "budget_exhausted", 0, 0),
         ("model_ceiling", [evidence_call()], "budget_exhausted", 1, 1),
         ("mcp_ceiling", [evidence_call(), DemoTransport.call(
             "read_evidence", {"evidence_ref": "another-receipt"}, "second",
@@ -141,6 +142,9 @@ def test_control_actions_and_pre_dispatch_limits(case, calls, reason, expected_m
         max_model_turns=1 if case == "model_ceiling" else 3, max_tool_calls=2 if case == "repeat" else 1,
         max_active_seconds=0.5 if case.endswith("_deadline") else 30,
     )
+
+    if case == "input_ceiling":
+        settings = settings.model_copy(update={"probe_input_token_allowance": 1})
 
     async def wait_for_deadline():
         try:
@@ -194,6 +198,15 @@ def test_control_actions_and_pre_dispatch_limits(case, calls, reason, expected_m
     if case == "clarify":
         assert report.status == "clarification_required"
         assert report.clarification.missing_fact == "Intended event type"
+    elif case == "input_ceiling":
+        assert report.model_error == "input_allowance_exceeded"
+        assert report.model_input_diagnostic is not None
+        diagnostic = report.model_input_diagnostic
+        assert diagnostic.estimate > diagnostic.limit == 1
+        assert diagnostic.unit == "serialized_utf8_bytes"
+        assert diagnostic.remaining_tokens == settings.max_run_tokens
+        assert "Events are missing" not in diagnostic.model_dump_json()
+        assert report.counters.tokens_reserved == report.counters.tokens_charged == 0
     elif case.endswith("_deadline"):
         assert report.status == "partial"
         assert cancelled == [case]

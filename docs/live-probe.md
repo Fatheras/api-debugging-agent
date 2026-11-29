@@ -43,8 +43,10 @@ allowing an experiment, and reserves each attempt before dispatch. It refuses
 insufficient time, token, or cost allowances. Serialized UTF-8 history and config
 size are checked against the input allowance before each send. This is a deliberately
 conservative size estimate for this tiny text/tool probe, not a provider tokenizer.
-Reported over-allowance usage stops continuation. Reservations are retained on
-success, failure, or unknown outcome; there is no local retry or refund.
+Reported over-allowance usage stops continuation. Successful calls with
+usable prompt and total counts settle against reported tokens and the
+configured rates. Failed, unknown, incomplete, and inconsistent usage
+keeps the full reservation. The round-trip probe dispatches once per turn.
 
 Hard limits are two physical GenerateContent requests, one MCP tool invocation,
 and one lab HTTP request, even when environment ceilings are larger. SDK retries,

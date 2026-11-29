@@ -24,7 +24,10 @@ from api_debugger.investigation_trial import (
 )
 from api_debugger.lab.cases import EventType, FixtureName, SavedIntegration, config_fingerprint, load_saved_integration
 from api_debugger.lab.customer_client import EventSyncConfig
-from api_debugger.live_probe import LocalAttemptLimits, ProbeFailure, generate_once, pack_content, unpack_content
+from api_debugger.live_probe import (
+    InputAllowanceExceeded, LocalAttemptLimits, ModelInputDiagnostic, ProbeFailure,
+    generate_once, pack_content, unpack_content,
+)
 from api_debugger.observation_payload import INVESTIGATION_SCOPE_META, scrub_payload, scrub_text
 from api_debugger.probe_diagnostics import error_code
 from api_debugger.schema_bridge import (
@@ -108,6 +111,8 @@ class Counters(BaseModel):
     tokens_reserved: int = 0
     provider_usage: dict[str, int] | None = None
     estimated_cost_reserved_usd: Decimal = Decimal(0)
+    tokens_charged: int | None = None
+    estimated_cost_charged_usd: Decimal | None = None
 
 
 class TraceEntry(BaseModel):
@@ -136,6 +141,7 @@ class InvestigationReport(BaseModel):
     status: Literal["diagnosed", "partial", "clarification_required", "candidate_ready_for_review"]
     terminal_reason: TerminalReason
     model_error: str | None = None
+    model_input_diagnostic: ModelInputDiagnostic | None = None
     context: RunContext
     counters: Counters
     action_trace: list[TraceEntry]
@@ -164,6 +170,7 @@ class InvestigationState(TypedDict):
     action_trace: list[TraceEntry]
     terminal_reason: TerminalReason | None
     model_error: NotRequired[str]
+    model_input_diagnostic: NotRequired[dict[str, Any]]
     accepted_action: AskUser | FinishInvestigation | None
     proposals: NotRequired[dict[str, Proposal]]
     trials: NotRequired[list[TrialResult]]
@@ -192,8 +199,10 @@ def build_report(state: InvestigationState) -> InvestigationReport:
     reason = state["terminal_reason"]
     assert reason is not None
     action = state["accepted_action"]
+    diagnostic = state.get("model_input_diagnostic")
     report = InvestigationReport(
         status="partial", terminal_reason=reason, context=state["context"], model_error=state.get("model_error"),
+        model_input_diagnostic=ModelInputDiagnostic.model_validate(diagnostic) if diagnostic else None,
         counters=state["counters"], action_trace=state["action_trace"],
         citations=list(state["evidence"].values()), summary=PARTIAL_SUMMARIES.get(reason, ""),
         proposals=list(state.get("proposals", {}).values()), trials=state.get("trials", []),
@@ -422,6 +431,7 @@ def investigation_graph(
             lab_http_attempts_reserved=limits.lab_requests,
             trial_attempts=limits.trials, trial_http_attempts=limits.trial_http_attempts,
             tokens_reserved=limits.tokens, estimated_cost_reserved_usd=limits.cost,
+            tokens_charged=limits.tokens_charged, estimated_cost_charged_usd=limits.cost_charged,
             provider_usage=state["counters"].provider_usage,
         )
 
@@ -441,6 +451,8 @@ def investigation_graph(
             reason = "deadline_exhausted" if error.args == ("deadline_exhausted",) else "budget_exhausted"
             code = error_code(error)
             update["model_error"] = reason if code == "unexpected_error" else code
+            if isinstance(error, InputAllowanceExceeded):
+                update["model_input_diagnostic"] = error.diagnostic.model_dump(mode="json")
         except TimeoutError:
             reason = "deadline_exhausted" if time.monotonic() >= limits.deadline else "model_failed"
             update["model_error"] = "timeout"

@@ -67,6 +67,8 @@ def test_durable_model_accounting(checkpoint_database, case):
                 with pytest.raises(AttemptAlreadyReserved):
                     await generate_with_durable_retry(client, ceilings, store, [], config, first_attempt_id=first_id)
                 assert len(requests) == 2
+                # Completion remains idempotent even if a repeated callback has different usage.
+                await store.complete(visible_ids[-1], "succeeded", {"prompt_token_count": 1, "total_token_count": 1})
                 # Independent checks prove that tokens, cost, and the saved
                 # deadline can each refuse a send while attempt slots remain.
                 for overrides, expected in [
@@ -107,7 +109,7 @@ def test_durable_model_accounting(checkpoint_database, case):
         rows = conn.execute("SELECT attempt_id, outcome, reserved_tokens, reserved_cost, usage FROM app.probe_model_attempts WHERE run_id=%s ORDER BY reserved_at", (run_id,)).fetchall()
         totals = conn.execute("SELECT used_attempts, used_tokens, used_cost FROM app.probe_model_runs WHERE run_id=%s", (run_id,)).fetchone()
     assert after == before  # ceilings and deadline were not reset by a fresh process.
-    assert totals == (2 if retry else 1, before[1], before[2])
+    assert totals == ((2, 17015, Decimal("0.021035")) if retry else (1, before[1], before[2]))
     assert [r[1] for r in rows] == (["failed", "succeeded"] if retry else ["unknown"])
     if retry:
         assert rows[1][4]["total_token_count"] == 15
