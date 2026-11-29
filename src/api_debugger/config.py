@@ -173,11 +173,16 @@ class OperatorAuthSettings(ExecutionDatabaseSettings):
         return self
 
 
-class InvestigationConnectionSettings(LocalDependencySettings):
-    """Explicit run scope matched against authenticated MCP discovery."""
+class InvestigationMCPSettings(LocalDependencySettings):
+    """Authenticated MCP connection shared by manual and durable investigations."""
 
     mcp_server_url: Identifier = Field()
     mcp_service_credential: SecretStr = Field()
+
+
+class InvestigationConnectionSettings(InvestigationMCPSettings):
+    """Explicit run scope matched against authenticated MCP discovery."""
+
     investigation_integration_ref: Identifier
     corpus_snapshot_id: SnapshotID
     investigation_expected_event: EventType | None = None

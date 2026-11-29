@@ -61,6 +61,18 @@ def main(argv: list[str] | None = None) -> int:
     review_apply.add_argument("--integration", default=None)
     review_apply.add_argument("--baseline-revision", default=None)
     review_apply.add_argument("--candidate-fingerprint", default=None)
+    runs = commands.add_parser("runs", help="Manage queued local investigations")
+    run_sub = runs.add_subparsers(dest="run_command", required=True)
+    enqueue = run_sub.add_parser("enqueue", help="Queue a seeded webhook investigation")
+    enqueue.add_argument("--demo", action="store_true", required=True, help="Use the nonbillable Gemini stub")
+    enqueue.add_argument("symptom")
+    status = run_sub.add_parser("status", help="Show a run, its wait state, and job history")
+    status.add_argument("--run-ref", required=True)
+    reply = run_sub.add_parser("reply", help="Answer the current event clarification")
+    reply.add_argument("--run-ref", required=True)
+    reply.add_argument("--question-id", required=True)
+    reply.add_argument("--event", required=True, choices=("customer.created", "customer.updated"))
+    run_sub.add_parser("work-once", help="Claim and execute at most one local investigation job")
     preflight = commands.add_parser("preflight")
     preflight.add_argument("--component", choices=("lab", "worker"), required=True)
     preflight.add_argument("--mode", choices=("deterministic", "live"), required=True)
@@ -95,6 +107,10 @@ def main(argv: list[str] | None = None) -> int:
             args.integration, args.fixture, scope=args.scope,
             expected_event=args.expected_event, required_version=args.required_version, reset=args.reset,
         )
+    if args.command == "runs":
+        from api_debugger.review_cli import run_queue_cli
+
+        return run_queue_cli(args)
     if args.command == "review":
         from api_debugger.review_cli import (
             run_review_apply_cli, run_review_decision_cli, run_review_list_cli,

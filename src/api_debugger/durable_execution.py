@@ -1,11 +1,12 @@
 """Durable proposal review, guarded application, and post-apply verification."""
 
 from collections.abc import Callable
+from contextlib import nullcontext
 from datetime import datetime
 from hmac import compare_digest
 import re
 from typing import Any, Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 from psycopg.rows import DictRow
@@ -19,6 +20,7 @@ from api_debugger.investigation_trial import (
     AppliedChange, EvidenceRef, Proposal, ProposalRejected, RunChecks, Text, TrialResult,
     VerificationLimits, reconstruct_candidate_from_diff, verify_run,
 )
+from api_debugger.job_queue import queue_review_resume
 from api_debugger.lab.cases import EventType, SavedIntegration, compute_revision, config_fingerprint
 from api_debugger.lab.customer_client import EventSyncConfig
 from api_debugger.live_probe import ProbeFailure
@@ -327,13 +329,15 @@ def _validate_candidate_report(report: InvestigationReport) -> tuple[Proposal, T
 def submit_candidate_for_review(
     report: InvestigationReport,
     settings: ExecutionDatabaseSettings,
+    *, worker_connection: psycopg.Connection[DictRow] | None = None,
 ) -> ReviewSubmissionResult:
     """Persist a tested Phase 4 candidate_ready_for_review result for operator review."""
     proposal, trial = _validate_candidate_report(report)
     ctx = report.context
     assert ctx.required_api_version is not None
 
-    with execution_connection(settings.database_url) as conn, conn.transaction():
+    connection = execution_connection(settings.database_url) if worker_connection is None else nullcontext(worker_connection)
+    with connection as conn, conn.transaction():
         integration = conn.execute(
             "SELECT * FROM app.integrations WHERE integration_ref = %s FOR UPDATE",
             (proposal.integration_ref,),
@@ -410,24 +414,45 @@ def submit_candidate_for_review(
         if config_fingerprint(candidate.model_dump(mode="json")) != proposal.candidate_fingerprint:
             raise ExecutionError("CANDIDATE_FINGERPRINT_MISMATCH")
 
-        if conn.execute("SELECT 1 FROM app.runs WHERE run_ref = %s FOR UPDATE", (ctx.run_ref,)).fetchone() is not None:
+        existing_run = conn.execute(
+            "SELECT * FROM app.runs WHERE run_ref = %s FOR UPDATE", (ctx.run_ref,),
+        ).fetchone()
+        if worker_connection is not None:
+            if (
+                existing_run is None or existing_run["status"] != "running"
+                or existing_run["integration_ref"] != ctx.integration_ref
+                or existing_run["authorized_scope"] != scope
+                or existing_run["corpus_snapshot_id"] != ctx.corpus_snapshot_id
+                or existing_run["baseline_revision"] != ctx.baseline_revision
+            ):
+                raise ExecutionError("RUN_CONFLICT")
+            conn.execute(
+                """
+                UPDATE app.runs SET expected_event = %s, status = %s, terminal_reason = %s,
+                    summary = %s, diagnosis_explanation = %s, report = %s, updated_at = clock_timestamp()
+                WHERE run_ref = %s
+                """,
+                (intended_event, report.status, report.terminal_reason, report.summary,
+                 proposal.explanation, Jsonb(report.model_dump(mode="json", exclude_none=True)), ctx.run_ref),
+            )
+        elif existing_run is not None:
             raise ExecutionError("RUN_CONFLICT")
-
-        conn.execute(
-            """
-            INSERT INTO app.runs (
-                run_ref, integration_ref, authorized_scope, corpus_snapshot_id, model_id,
-                fixture, baseline_revision, required_api_version, expected_event,
-                status, terminal_reason, summary, diagnosis_explanation, report
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            """,
-            (
-                ctx.run_ref, proposal.integration_ref, scope, ctx.corpus_snapshot_id, ctx.model_id,
-                integration["fixture"], proposal.baseline_revision, ctx.required_api_version,
-                intended_event, report.status, report.terminal_reason, report.summary,
-                proposal.explanation, Jsonb(report.model_dump(mode="json", exclude_none=True)),
-            ),
-        )
+        else:
+            conn.execute(
+                """
+                INSERT INTO app.runs (
+                    run_ref, integration_ref, authorized_scope, corpus_snapshot_id, model_id,
+                    fixture, baseline_revision, required_api_version, expected_event,
+                    status, terminal_reason, summary, diagnosis_explanation, report
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    ctx.run_ref, proposal.integration_ref, scope, ctx.corpus_snapshot_id, ctx.model_id,
+                    integration["fixture"], proposal.baseline_revision, ctx.required_api_version,
+                    intended_event, report.status, report.terminal_reason, report.summary,
+                    proposal.explanation, Jsonb(report.model_dump(mode="json", exclude_none=True)),
+                ),
+            )
         citations_json = [
             item.model_dump(mode="json", exclude_none=True)
             for item in report.citations if item.evidence_ref in set(proposal.evidence_refs)
@@ -718,16 +743,25 @@ def record_proposal_decision(
         ).fetchone()
         assert run_row is not None and int_row is not None
 
+        durable = conn.execute(
+            "SELECT 1 FROM app.investigation_threads WHERE run_ref = %s", (prop_row["run_ref"],),
+        ).fetchone() is not None
+
         existing = conn.execute(
             "SELECT * FROM app.approvals WHERE proposal_ref = %s AND proposal_revision = %s FOR UPDATE",
             (proposal_ref, proposal_revision),
         ).fetchone()
         if existing is not None:
-            if existing["decision"] == decision:
+            if existing["decision"] == decision and (
+                not durable or (existing["operator_id"] == principal.operator_id and existing["reason"] == cleaned_reason)
+            ):
                 return _approval_from_row(
                     existing, proposal_status=prop_row["status"], run_status=run_row["status"], reused=True,
                 )
             raise ExecutionError("PROPOSAL_ALREADY_DECIDED")
+
+        if durable and run_row["status"] != "candidate_ready_for_review":
+            raise ExecutionError("STALE_REVIEW")
 
         if proposal_fingerprint_from_row(prop_row) != prop_row["proposal_fingerprint"]:
             raise ExecutionError("PROPOSAL_FINGERPRINT_MISMATCH")
@@ -748,6 +782,8 @@ def record_proposal_decision(
                 "summary = %s, updated_at = clock_timestamp() WHERE run_ref = %s",
                 (prop_row["explanation"], prop_row["run_ref"]),
             )
+            if durable:
+                queue_review_resume(conn, prop_row["run_ref"], approval_ref, approved=False)
             return ApprovalRecord(
                 approval_ref=approval_ref, proposal_ref=proposal_ref, proposal_revision=proposal_revision,
                 proposal_fingerprint=prop_row["proposal_fingerprint"],
@@ -755,7 +791,7 @@ def record_proposal_decision(
                 baseline_revision=prop_row["baseline_revision"], integration_ref=prop_row["integration_ref"],
                 authorized_scope=prop_row["authorized_scope"], decision="rejected",
                 operator_id=principal.operator_id, reason=cleaned_reason, decided_at=decided_at,
-                proposal_status="rejected", run_status="diagnosed", reused=False,
+                proposal_status="rejected", run_status="queued" if durable else "diagnosed", reused=False,
             )
 
         if prop_row["status"] == "rejected":
@@ -793,6 +829,8 @@ def record_proposal_decision(
                         "WHERE proposal_ref = %s AND proposal_revision = %s",
                         (proposal_ref, proposal_revision),
                     )
+                    if durable:
+                        queue_review_resume(conn, prop_row["run_ref"], approval_ref, approved=True)
                     return ApprovalRecord(
                         approval_ref=approval_ref, proposal_ref=proposal_ref, proposal_revision=proposal_revision,
                         proposal_fingerprint=prop_row["proposal_fingerprint"],
@@ -801,7 +839,7 @@ def record_proposal_decision(
                         integration_ref=prop_row["integration_ref"],
                         authorized_scope=prop_row["authorized_scope"], decision="approved",
                         operator_id=principal.operator_id, reason=cleaned_reason, decided_at=decided_at,
-                        proposal_status="approved", run_status=run_row["status"], reused=False,
+                        proposal_status="approved", run_status="queued" if durable else run_row["status"], reused=False,
                     )
     assert error_to_raise is not None
     raise ExecutionError(error_to_raise)
@@ -946,8 +984,22 @@ def _persist_operation_intent_tx(
     integration_ref: str | None,
     expected_baseline_revision: str | None,
     expected_candidate_fingerprint: str | None,
+    worker_claim_id: UUID | None,
 ) -> tuple[str, str, str, ApplyOutcome | None]:
     with execution_connection(settings.database_url) as conn, conn.transaction():
+        def require_worker_claim(run_ref: str) -> None:
+            if conn.execute(
+                "SELECT 1 FROM app.investigation_threads WHERE run_ref = %s", (run_ref,),
+            ).fetchone() is not None and conn.execute(
+                """
+                SELECT 1 FROM app.jobs j JOIN app.approvals a USING (approval_ref)
+                WHERE j.run_ref = %s AND j.operation_id = %s AND j.claim_id = %s AND j.status = 'claimed'
+                  AND a.proposal_ref = %s AND a.proposal_revision = %s AND a.decision = 'approved'
+                """,
+                (run_ref, op_id, worker_claim_id, proposal_ref, proposal_revision),
+            ).fetchone() is None:
+                raise ExecutionError("WORKER_APPLY_REQUIRED")
+
         existing_op = conn.execute(
             "SELECT * FROM app.operations WHERE operation_id = %s FOR UPDATE", (op_id,),
         ).fetchone()
@@ -966,6 +1018,7 @@ def _persist_operation_intent_tx(
             replayed = _replayed_outcome(existing_op)
             if replayed is not None:
                 return existing_op["status"], existing_op["integration_ref"], existing_op["authorized_scope"], replayed
+            require_worker_claim(existing_op["run_ref"])
             return existing_op["status"], existing_op["integration_ref"], existing_op["authorized_scope"], None
 
         prop_row = conn.execute(
@@ -976,6 +1029,7 @@ def _persist_operation_intent_tx(
             raise ExecutionError("NOT_FOUND")
         if prop_row["authorized_scope"] not in principal.allowed_scopes:
             raise ExecutionError("NOT_AUTHORIZED")
+        require_worker_claim(prop_row["run_ref"])
         if integration_ref is not None and integration_ref != prop_row["integration_ref"]:
             raise ExecutionError("INTEGRATION_MISMATCH")
         int_row = conn.execute(
@@ -1296,6 +1350,7 @@ def apply_approved_proposal(
     credential: SecretStr,
     settings: OperatorAuthSettings,
     verify_fn: VerifierFn | None = None,
+    worker_claim_id: UUID | None = None,
 ) -> ApplyOutcome:
     """Persist operation intent, atomically apply approved config, and verify over loopback HTTP."""
     principal = authenticate_operator(credential, settings)
@@ -1305,7 +1360,7 @@ def apply_approved_proposal(
 
     op_status, target_integration_ref, target_scope, replayed = _persist_operation_intent_tx(
         settings, principal, op_id, proposal_ref, proposal_revision,
-        integration_ref, expected_baseline_revision, expected_candidate_fingerprint,
+        integration_ref, expected_baseline_revision, expected_candidate_fingerprint, worker_claim_id,
     )
     if replayed is not None:
         return replayed

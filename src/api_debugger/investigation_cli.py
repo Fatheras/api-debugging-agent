@@ -23,34 +23,22 @@ DEMO_SYMPTOM = "Customer updates are missing from the sync. The integration shou
 class DemoTransport:
     """Script only the model decisions, using results from the preceding request."""
 
-    def __init__(self):
-        self.turn = 0
-
     def __call__(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         contents = body["contents"]
-        self.turn += 1
-        if self.turn == 1:
-            if contents[0]["parts"][0]["text"] != DEMO_SYMPTOM:
-                parts = [self.call("ask_user", {
-                    "question": "What should the integration do when the symptom occurs?",
-                    "missing_fact": "Expected integration behavior",
-                }, "clarify")]
-            else:
-                parts = [self.call("get_integration_context", {"integration_ref": "lab-demo"}, "context")]
-                parts[0]["thoughtSignature"] = "AP-A"
-        elif self.turn == 2:
-            previous = self.responses(contents)["context"]
-            delivery_ref = next(ref for ref in previous["evidence_refs"] if ":delivery:" in ref)
-            self.baseline_revision = previous["data"]["baseline_revision"]
+        previous = self.responses(contents)
+        clarified = any(part.get("text") == "Clarification: customer.updated"
+                        for content in contents[1:] for part in content["parts"])
+        if "context" in previous:
+            context = previous["context"]
+            delivery_ref = next(ref for ref in context["evidence_refs"] if ":delivery:" in ref)
             parts = [
                 self.call("inspect_event_delivery", {"delivery_ref": delivery_ref}, "delivery"),
                 self.call("search_docs", {
                     "api_version": "v1", "query": "pollEventDeliveries matching events subscription delivery receipt",
                 }, "docs"),
             ]
-        elif self.turn == 3:
-            previous = self.responses(contents)
+        elif "delivery" in previous and "docs" in previous:
             delivery = previous["delivery"]
             docs = previous["docs"]
             subscription = delivery["data"]["subscription"]["event_type"]
@@ -58,7 +46,7 @@ class DemoTransport:
                        and "matching the subscription" in hit["excerpt"])
             refs = [delivery["evidence_refs"][0], hit["chunk_id"]]
             parts = [self.call("propose_config_patch", {
-                "base_config_revision": self.baseline_revision,
+                "base_config_revision": self.responses(contents[:-2])["context"]["data"]["baseline_revision"],
                 "changes": [{"path": "/event_type", "value": "customer.updated"}],
                 "explanation": (
                     f"The observed subscription is for {subscription}. The v1 delivery contract "
@@ -67,8 +55,21 @@ class DemoTransport:
                 "evidence_refs": refs,
                 "expected_effect": "The subscribed customer update is delivered and applied to the imported record.",
             }, "proposal")]
+        elif contents[0]["parts"][0]["text"] == DEMO_SYMPTOM or clarified:
+            parts = [self.call("get_integration_context", {"integration_ref": "lab-demo"}, "context")]
+            parts[0]["thoughtSignature"] = "AP-A"
+        elif "clarify" in previous:
+            parts = [self.call("finish_investigation", {
+                "outcome_proposal": "insufficient_evidence",
+                "explanation": "The seeded demo only investigates missing customer updates.",
+                "evidence_refs": [],
+            }, "finish")]
         else:
-            raise AssertionError("unexpected demo turn")
+            parts = [self.call("ask_user", {
+                "question": "Which customer event should this integration consume?",
+                "missing_fact": "Intended customer event topic",
+                "allowed_choices": ["customer.created", "customer.updated"],
+            }, "clarify")]
         return httpx.Response(200, json={"candidates": [{
             "content": {"role": "model", "parts": parts}, "finishReason": "STOP",
         }]})
@@ -80,18 +81,18 @@ class DemoTransport:
     @staticmethod
     def responses(contents: list[dict]) -> dict:
         return {
-            response["id"]: response["response"]["observation"]
+            response["id"]: response["response"].get("observation", {})
             for part in contents[-1]["parts"] if (response := part.get("functionResponse"))
         }
 
 
-def demo_settings() -> LiveProbeSettings:
+def demo_settings(*, max_model_turns: int = 3) -> LiveProbeSettings:
     return LiveProbeSettings(
         agent_model_id="scripted-gemini", agent_model_api_version="v1",
         google_cloud_project="local-demo", google_cloud_location="global",
         langgraph_strict_msgpack="true",
-        max_model_turns=3, max_tool_calls=3, max_trials=1, max_lab_http_requests=18,
-        max_run_tokens=150_000, max_model_output_tokens=1_024, max_attempts_per_request=1,
+        max_model_turns=max_model_turns, max_tool_calls=3, max_trials=1, max_lab_http_requests=18,
+        max_run_tokens=50_000 * max_model_turns, max_model_output_tokens=1_024, max_attempts_per_request=1,
         max_active_seconds=30, max_estimated_run_cost=Decimal("0.50"),
         probe_request_timeout_seconds=5, probe_input_token_allowance=48_000,
         probe_input_usd_per_million=Decimal("1"), probe_output_usd_per_million=Decimal("5"),

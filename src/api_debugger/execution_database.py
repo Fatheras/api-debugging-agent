@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Literal, LiteralString, cast
 
 import psycopg
-from psycopg.conninfo import conninfo_to_dict
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
 from pydantic import SecretStr
@@ -27,8 +27,7 @@ class ExecutionError(RuntimeError):
         self.code = code
 
 
-@contextmanager
-def execution_connection(url: SecretStr, *, read_only: bool = False) -> Iterator[psycopg.Connection[DictRow]]:
+def local_execution_conninfo(url: SecretStr, *, search_path: str = "pg_catalog,app,public") -> str:
     dsn = url.get_secret_value()
     try:
         options = conninfo_to_dict(dsn)
@@ -39,19 +38,22 @@ def execution_connection(url: SecretStr, *, read_only: bool = False) -> Iterator
             or not options.get("user") or not options.get("dbname")):
         raise ExecutionError("INVALID_DATABASE_URL")
 
+    return make_conninfo(
+        dsn, hostaddr="::1" if host == "::1" else "127.0.0.1",
+        connect_timeout=3, options=f"-c search_path={search_path}",
+    )
+
+
+@contextmanager
+def execution_connection(url: SecretStr, *, read_only: bool = False) -> Iterator[psycopg.Connection[DictRow]]:
     try:
         conn = psycopg.Connection[DictRow].connect(
-            dsn,
-            hostaddr="::1" if host == "::1" else "127.0.0.1",
-            autocommit=True,
-            connect_timeout=3,
-            row_factory=dict_row,
+            local_execution_conninfo(url), autocommit=True, row_factory=dict_row,
         )
     except psycopg.Error:
         raise ExecutionError("DATABASE_UNAVAILABLE") from None
 
     with conn:
-        conn.execute("SET search_path TO pg_catalog, app, public")
         if read_only:
             conn.execute("SET default_transaction_read_only TO on")
             conn.execute("SET statement_timeout TO '3000ms'")
@@ -75,9 +77,9 @@ def apply_durable_execution_migrations(url: SecretStr, *, include_corpus: bool =
             corpus_sql = MIGRATIONS_DIR / "002-corpus.sql"
             conn.execute(cast(LiteralString, corpus_sql.read_text()))
             applied.append(corpus_sql.name)
-        durable_sql = MIGRATIONS_DIR / "003-durable-execution.sql"
-        conn.execute(cast(LiteralString, durable_sql.read_text()))
-        applied.append(durable_sql.name)
+        for name in ("003-durable-execution.sql", "004-investigation-queue.sql"):
+            conn.execute(cast(LiteralString, (MIGRATIONS_DIR / name).read_text()))
+            applied.append(name)
     return {"status": "passed", "migrations_applied": applied}
 
 

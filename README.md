@@ -327,3 +327,43 @@ Use `review reject --proposal-ref ...` to close a proposal while preserving the
 diagnosis. If post-application loopback verification fails, the failure is
 persisted and the previous config is restored as a new revision only when a
 compare-and-swap confirms the applied revision is still current.
+
+## Run the webhook investigation with a local worker
+
+Use the PostgreSQL, corpus, seed, and authenticated `serve-mcp` setup above.
+Run `db-migrate --include-corpus` again on an existing local database to add
+the queue tables. In the worker shell, keep the same database URL, operator
+credential, and MCP URL and credential. Set
+`INVESTIGATION_INTEGRATION_REF=lab-demo` and export the indexed
+`CORPUS_SNAPSHOT_ID`. Clear the event setting to exercise clarification.
+
+```bash
+export LANGGRAPH_STRICT_MSGPACK=true
+unset INVESTIGATION_EXPECTED_EVENT
+uv run --offline --frozen python -m api_debugger.cli runs enqueue --demo \
+  'A customer event is missing from the sync.'
+# Set RUN_REF to the run_ref printed by enqueue.
+uv run --offline --frozen python -m api_debugger.cli runs work-once
+uv run --offline --frozen python -m api_debugger.cli runs status --run-ref "$RUN_REF"
+# Set QUESTION_ID to the question_id printed by status.
+uv run --offline --frozen python -m api_debugger.cli runs reply \
+  --run-ref "$RUN_REF" --question-id "$QUESTION_ID" --event customer.updated
+uv run --offline --frozen python -m api_debugger.cli runs work-once
+# Set PROPOSAL_REF to report.proposals[0].proposal_ref in the worker output.
+uv run --offline --frozen python -m api_debugger.cli review show \
+  --proposal-ref "$PROPOSAL_REF" --proposal-revision 1
+uv run --offline --frozen python -m api_debugger.cli review approve \
+  --proposal-ref "$PROPOSAL_REF" --proposal-revision 1
+uv run --offline --frozen python -m api_debugger.cli runs work-once
+uv run --offline --frozen python -m api_debugger.cli runs status --run-ref "$RUN_REF"
+```
+
+Each `work-once` invocation uses its own worker and claims at most one job.
+The first two invocations save a checkpoint and return
+`clarification_required` and `candidate_ready_for_review`. The final one
+uses the stored decision and operation ID, then records
+`resolved_verified` after loopback verification. Use `review reject` in
+place of `review approve` to end with the stored diagnosis on the next
+worker invocation. Repeating the same reply or decision reuses its record.
+An unfinished claim stays `claimed` after a worker exits. Confirmed-stop
+reconciliation is deferred.

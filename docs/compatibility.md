@@ -298,6 +298,20 @@ Frozen targeted pytest over `test_phase4_smoke.py`, `test_investigation.py`,
 | Focused local Postgres and loopback integration checks | passed | `tests/integration/test_durable_execution.py`, `test_investigation.py`, `test_investigation_trials.py`, and `test_observation_mcp.py` reported **37 passed**; `git diff --check` exited 0. |
 | Live Vertex probes, full adaptive-vs-fixed eval, and Phase 5 next-slice items | not_run | Kept out of this slice by scope. Worker scheduling (`SKIP LOCKED`), graph interrupt/resume, confirmed-stop worker recovery, and restricted runtime SQL roles/grants remain `not_run`. |
 
+### Phase 5 queued webhook investigation (2026-11-29)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| PostgreSQL queue and local worker | passed | A locked queued row was skipped, the claim and worker IDs committed before execution, the active-job unique index rejected a second job for a claimed run, and a fresh connection left prior claims parked. An overlapping worker could not acquire the local worker slot. |
+| Clarification, review, and fresh-process resume | passed | Three separate `runs work-once` processes used one PostgreSQL LangGraph thread. The nonbillable Gemini stub paused for a webhook event topic. A stored reply of `customer.updated` resumed through a passing trial and paused for review. The report retained the original action trace, corpus snapshot, citations, and cumulative allowance use. The clarification and review commands reused identical submissions and refused stale or conflicting inputs. |
+| Approved apply and rejected diagnosis | passed | Approval queued one job with a preassigned operation ID. The worker reached `resolved_verified` and the saved config advanced once from sequence 1 (`customer.created`) to sequence 2 (`customer.updated`). Rejection resumed to `diagnosed`, preserved the report, and left sequence 1 intact. |
+| Focused regression batch and reruns | passed | The frozen offline pytest batch over the worker, durable execution and review, checkpoint restart, and investigation modules reported **29 passed, 2 failed**. Both failures came from the stub expecting an MCP observation in the clarification response. After correction and checkpoint validation updates, the final rerun of both failed worker cases reported **2 passed in 37.18s**. Pyright reported **0 errors, 0 warnings, 0 informations** for the affected modules. |
+| Phase 0 PostgreSQL checkpoint restart probe | passed | The three existing stubbed probe cases passed in the same batch, including the confirmed-stop history round trip and the two provider-error cases. |
+| Offline preflight and whitespace | passed | Deterministic lab preflight exited 0 on Python 3.13.18. Optional dependency and live checks were `not_run`. `git diff --check` exited 0. |
+| Confirmed-stop worker reconciliation, full evals, and live Vertex | not_run | The queue leaves unfinished claims parked. The existing Phase 0 restart probe covers its own controlled checkpoint scenario. |
+
+See the [worker commands](../README.md#run-the-webhook-investigation-with-a-local-worker).
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in

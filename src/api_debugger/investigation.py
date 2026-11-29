@@ -11,7 +11,9 @@ from typing import Any, Literal, NotRequired, TypedDict, cast
 from uuid import uuid4
 
 from google.genai import Client, types
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import interrupt
 from mcp import ClientSession
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -193,7 +195,7 @@ def build_report(state: InvestigationState) -> InvestigationReport:
     if reason == "candidate_ready":
         report.status = "candidate_ready_for_review"
         report.summary = "The exact candidate passed the seeded checks and is ready for review."
-        proposal = state["proposals"][report.trials[-1].proposal_ref]
+        proposal = state.get("proposals", {})[report.trials[-1].proposal_ref]
         report.citations = [state["evidence"][ref] for ref in proposal.evidence_refs]
     elif isinstance(action, AskUser):
         report.status = "clarification_required"
@@ -355,18 +357,21 @@ def patch_declaration() -> types.FunctionDeclaration:
 
 
 def investigation_graph(
-    session: ClientSession, catalog: ToolCatalog, client: Client, settings: LiveProbeSettings,
+    session: ClientSession | None, catalog: ToolCatalog | None, client: Client | None, settings: LiveProbeSettings,
     limits: LocalAttemptLimits, context: RunContext, credential: str, saved: SavedIntegration | None = None,
     *, fixed_evidence: FixedEvidencePlan | None = None,
     load_integration: Callable[[str, FixtureName], SavedIntegration] = load_saved_integration,
+    checkpointer: BaseCheckpointSaver | None = None,
 ):
     patch_tools = [patch_declaration()] if saved else []
-    patch_instruction = ""
-    if saved:
-        patch_instruction = (
-            f" Use propose_config_patch to test an exact diff against baseline revision {context.baseline_revision}. "
-            f"The required API version is {context.required_api_version}. "
-            f"The explicit intended event topic is {context.expected_event or 'unspecified'}. "
+
+    def patch_instruction(ctx: RunContext) -> str:
+        if saved is None:
+            return ""
+        return (
+            f" Use propose_config_patch to test an exact diff against baseline revision {ctx.baseline_revision}. "
+            f"The required API version is {ctx.required_api_version}. "
+            f"The explicit intended event topic is {ctx.expected_event or 'unspecified'}. "
             "For an event investigation with unspecified intent, use ask_user. Cite observed lab evidence and "
             "versioned documentation. Use failed checks to revise the candidate while budget remains."
         )
@@ -384,10 +389,9 @@ def investigation_graph(
             + "Report hypotheses as such. Finish with observed evidence_refs supporting your diagnosis, or "
             "report insufficient evidence. If user intent is missing, ask for a specific missing fact. "
             "The backend tests proposals in a synthetic lab and returns a passing candidate for review."
-            + patch_instruction
         ),
         tools=[types.Tool(function_declarations=[
-            *(catalog.declarations if fixed_evidence is None else ()),
+            *(catalog.declarations if catalog is not None and fixed_evidence is None else ()),
             *patch_tools,
             *(types.FunctionDeclaration(name=name, description=action.__doc__,
                                         parameters_json_schema=action.model_json_schema())
@@ -412,12 +416,16 @@ def investigation_graph(
         )
 
     async def model_turn(state: InvestigationState):
+        assert client is not None and isinstance(config.system_instruction, str)
+        turn_config = config.model_copy(update={
+            "system_instruction": config.system_instruction + patch_instruction(state["context"]),
+        })
         before = limits.model_requests
         content = None
         update: dict[str, Any] = {}
         try:
             response = await generate_once(
-                client, settings, limits, [unpack_content(item) for item in state["provider_history"]], config,
+                client, settings, limits, [unpack_content(item) for item in state["provider_history"]], turn_config,
             )
         except ProbeFailure as error:
             reason = "deadline_exhausted" if error.args == ("deadline_exhausted",) else "budget_exhausted"
@@ -440,14 +448,15 @@ def investigation_graph(
         return update | {"terminal_reason": reason, "counters": update.get("counters", counters(state))}
 
     async def gather_fixed_evidence(state: InvestigationState):
-        assert fixed_evidence is not None
+        assert fixed_evidence is not None and session is not None and catalog is not None
+        bound_session, bound_catalog = session, catalog
         ledger = state["evidence"].copy()
         trace = state["action_trace"].copy()
         receipts = []
 
         async def collect(name: str, arguments: dict[str, Any]):
             call = types.FunctionCall(name=name, args=arguments)
-            result, observed, reason = await dispatch_mcp(session, catalog, limits, context, call, ledger, credential)
+            result, observed, reason = await dispatch_mcp(bound_session, bound_catalog, limits, context, call, ledger, credential)
             if result["status"] == "passed":
                 receipts.append(EvidenceReceipt(tool=name, trace_index=len(trace), observation=result["observation"]))
                 ledger.update((item.evidence_ref, item) for item in observed)
@@ -476,6 +485,8 @@ def investigation_graph(
         }
 
     async def dispatch(state: InvestigationState):
+        assert session is not None and catalog is not None
+        context = state["context"]
         content = unpack_content(state["provider_history"][-1])
         ledger = state["evidence"].copy()
         previous = state["previous_actions"].copy()
@@ -568,9 +579,10 @@ def investigation_graph(
         return update
 
     async def trial_node(state: InvestigationState):
-        pending = state["pending_trial"]
+        context = state["context"]
+        pending = state.get("pending_trial")
         assert pending is not None and saved is not None and context.required_api_version is not None
-        proposal = state["proposals"][pending.proposal_ref]
+        proposal = state.get("proposals", {})[pending.proposal_ref]
         result: dict[str, Any]
         terminal: TerminalReason | None = None
         updates: dict[str, Any] = {"pending_trial": None}
@@ -614,6 +626,28 @@ def investigation_graph(
             "terminal_reason": terminal,
         }
 
+    def clarify(state: InvestigationState):
+        question = state["accepted_action"]
+        assert isinstance(question, AskUser)
+        event = interrupt(question.model_dump(mode="json"))
+        history = state["provider_history"]
+        # Attach the answer to the last user turn, preserving all tool responses
+        # and their association with the preceding model function calls.
+        user = unpack_content(history[-1])
+        user.parts = [*(user.parts or ()), types.Part(text=f"Clarification: {event}")]
+        return {
+            "provider_history": [*history[:-1], pack_content(user)],
+            "context": state["context"].model_copy(update={"expected_event": event}),
+            "terminal_reason": None,
+            "accepted_action": None,
+        }
+
+    def review(state: InvestigationState):
+        trial = state.get("trials", [])[-1]
+        proposal = state.get("proposals", {})[trial.proposal_ref]
+        interrupt({"proposal_ref": proposal.proposal_ref, "proposal_revision": proposal.proposal_revision})
+        return {}
+
     graph = StateGraph(InvestigationState)
     graph.add_node("model", model_turn)
     graph.add_node("dispatch", dispatch)
@@ -628,13 +662,43 @@ def investigation_graph(
         )
     graph.add_conditional_edges("model", lambda state: END if state["terminal_reason"] else "dispatch", [END, "dispatch"])
     def route_dispatch(state: InvestigationState):
+        if checkpointer is not None and state["terminal_reason"] == "clarification_requested":
+            return "clarify"
         if state["terminal_reason"]:
             return END
         return "trial" if state.get("pending_trial") else "model"
 
-    graph.add_conditional_edges("dispatch", route_dispatch, [END, "trial", "model"])
-    graph.add_conditional_edges("trial", lambda state: END if state["terminal_reason"] else "model", [END, "model"])
-    return graph.compile()
+    def route_trial(state: InvestigationState):
+        if checkpointer is not None and state["terminal_reason"] == "candidate_ready":
+            return "review"
+        return END if state["terminal_reason"] else "model"
+
+    dispatch_routes = [END, "trial", "model"]
+    trial_routes = [END, "model"]
+    if checkpointer is not None:
+        graph.add_node("clarify", clarify)
+        graph.add_node("review", review)
+        graph.add_edge("clarify", "model")
+        graph.add_edge("review", END)
+        dispatch_routes.append("clarify")
+        trial_routes.append("review")
+    graph.add_conditional_edges("dispatch", route_dispatch, dispatch_routes)
+    graph.add_conditional_edges("trial", route_trial, trial_routes)
+    return graph.compile(checkpointer=checkpointer)
+
+
+def initial_investigation_state(goal: str, context: RunContext) -> InvestigationState:
+    return {
+        "user_goal": goal, "context": context,
+        "provider_history": [pack_content(types.Content(role="user", parts=[types.Part(text=goal)]))],
+        "evidence": {}, "previous_actions": {}, "counters": Counters(),
+        "action_trace": [], "terminal_reason": None, "accepted_action": None,
+    }
+
+
+def investigation_binding(catalog: ToolCatalog) -> AuthenticatedBinding:
+    metadata = (catalog.tools["get_integration_context"].meta or {}).get(INVESTIGATION_SCOPE_META)
+    return AuthenticatedBinding.model_validate(metadata)
 
 
 async def investigate(
@@ -652,12 +716,7 @@ async def investigate(
         corpus_snapshot_id=connection.corpus_snapshot_id, model_id=settings.agent_model_id,
         expected_event=connection.investigation_expected_event,
     )
-    state: InvestigationState = {
-        "user_goal": goal, "context": context,
-        "provider_history": [pack_content(types.Content(role="user", parts=[types.Part(text=goal)]))],
-        "evidence": {}, "previous_actions": {}, "counters": Counters(),
-        "action_trace": [], "terminal_reason": None, "accepted_action": None,
-    }
+    state = initial_investigation_state(goal, context)
     if record_evidence:
         state["evidence_received"] = []
     limits = LocalAttemptLimits(settings)
@@ -675,8 +734,7 @@ async def investigate(
             )
             return build_report(state)
         try:
-            metadata = (catalog.tools["get_integration_context"].meta or {}).get(INVESTIGATION_SCOPE_META)
-            binding = AuthenticatedBinding.model_validate(metadata)
+            binding = investigation_binding(catalog)
             saved = load_integration(context.integration_ref, binding.fixture)
             if (binding.integration_ref != context.integration_ref
                     or binding.corpus_snapshot_id != context.corpus_snapshot_id

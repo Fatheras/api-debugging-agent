@@ -1,5 +1,6 @@
 """Operator and migration CLI commands for durable proposal review and execution."""
 
+from argparse import Namespace
 from collections.abc import Callable
 import json
 from pathlib import Path
@@ -140,5 +141,30 @@ def run_review_apply_cli(
             credential=credential, settings=settings,
         )
         return outcome.model_dump_json(exclude_none=True), int(outcome.status != "resolved_verified")
+
+    return _run_json_cli(action)
+
+
+def run_queue_cli(args: Namespace) -> int:
+    from api_debugger.config import InvestigationConnectionSettings
+    from api_debugger.durable_execution import authenticate_operator
+    from api_debugger.investigation_worker import (
+        enqueue_investigation, investigation_status, run_one_job, submit_clarification,
+    )
+
+    def action() -> tuple[str, int]:
+        settings, credential = _operator_context()
+        principal = authenticate_operator(credential, settings)
+        if args.run_command == "enqueue":
+            connection = InvestigationConnectionSettings.from_environment()
+            run_ref = enqueue_investigation(args.symptom, connection, settings, principal)
+            result = {"status": "queued", "run_ref": run_ref, "thread_id": run_ref}
+        elif args.run_command == "status":
+            result = investigation_status(args.run_ref, settings, principal)
+        elif args.run_command == "reply":
+            result = submit_clarification(args.run_ref, args.question_id, args.event, settings, principal)
+        else:
+            result = run_one_job(settings, credential)
+        return json.dumps(result, default=str, sort_keys=True), 0
 
     return _run_json_cli(action)
