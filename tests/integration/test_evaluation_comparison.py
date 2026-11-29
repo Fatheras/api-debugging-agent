@@ -2,6 +2,7 @@
 
 import json
 
+import httpx
 import psycopg
 from pydantic import SecretStr
 import pytest
@@ -13,6 +14,7 @@ from api_debugger.evaluation_run import EvaluationReport
 from api_debugger.evaluation_scoring import score_attempt
 from api_debugger.evaluation_suite import load_suite
 from api_debugger.execution_database import ExecutionError, seed_integration
+from api_debugger.phase4_smoke import SmokeTransport
 from test_durable_execution import PRIMARY_OP_TOKEN, _setup_execution_db
 
 pytestmark = pytest.mark.integration
@@ -25,6 +27,16 @@ def test_scoped_verified_comparison(checkpoint_database, monkeypatch, capsys, tm
     monkeypatch.setenv("CORPUS_READ_DATABASE_URL", checkpoint_database)
     monkeypatch.setenv("CORPUS_SNAPSHOT_ID", snapshot)
     monkeypatch.setenv("EVAL_DATABASE_URL", checkpoint_database)
+    script = SmokeTransport.__call__
+
+    def with_usage(self, request):
+        payload = script(self, request).json()
+        payload["usageMetadata"] = {
+            "promptTokenCount": 30, "candidatesTokenCount": 5, "thoughtsTokenCount": 2, "totalTokenCount": 37,
+        }
+        return httpx.Response(200, json=payload)
+
+    monkeypatch.setattr(SmokeTransport, "__call__", with_usage)
     # This fixture already has the pinned offline embedding cache and local PostgreSQL.
     command = [
         "eval-run", "--stub", "--apply", "--case", "pg-first-batch",
@@ -65,6 +77,12 @@ def test_scoped_verified_comparison(checkpoint_database, monkeypatch, capsys, tm
             assert repair.investigation.trials[0].outcome == "failed" and repair.saved_revision.sequence == 1
 
     adaptive = rows["pg-first-batch", "adaptive"]
+    usage = adaptive.investigation.counters.provider_usage
+    turns = adaptive.investigation.counters.model_attempts
+    assert usage == {
+        "responses": turns, "prompt_token_count": 30 * turns, "candidates_token_count": 5 * turns,
+        "thoughts_token_count": 2 * turns, "total_token_count": 37 * turns,
+    }
     case, = load_suite().select(ids=["pg-first-batch"])
     trial_only = adaptive.model_copy(update={"apply": None, "review_record": None, "saved_revision": None})
     scores = score_attempt(trial_only, case, None)

@@ -41,9 +41,15 @@ def main(argv: list[str] | None = None) -> int:
     evaluation.add_argument("--trials", type=int, choices=(1, 2, 3), default=1, help="Independent repeats per workflow")
     evaluation.add_argument("--max-runs", type=int, required=True, help="Total cap across all four workflows")
     evaluation.add_argument("--apply", action="store_true", help="Apply eligible candidates only in EVAL_DATABASE_URL")
+    evaluation.add_argument(
+        "--workflow", action="append", choices=("adaptive", "fixed", "deterministic", "blind"),
+        help="Run only this workflow in the planned matrix (repeat for more)",
+    )
+    evaluation.add_argument("--checkpoint", type=Path, help="Save each matrix cell and resume from this JSON file")
     score = commands.add_parser("eval-score", help="Recompute scores from saved evidence and optional human reviews")
     score.add_argument("--report", type=Path, required=True)
     score.add_argument("--reviews", type=Path)
+    score.add_argument("--review-packet", type=Path, help="Write evidence and annotation drafts for unreviewed attempts")
     migrate = commands.add_parser("db-migrate", help="Apply PostgreSQL migrations using OPERATOR_DATABASE_URL")
     migrate.add_argument("--include-corpus", action="store_true", help="Also ensure the pgvector corpus migration")
     seed = commands.add_parser("seed-integration", help="Seed a lab integration using OPERATOR_DATABASE_URL")
@@ -126,11 +132,12 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_evaluation_cli(
             live=args.live, apply=args.apply, ids=args.case, split=args.split, trials=args.trials, max_runs=args.max_runs,
+            workflows=args.workflow, checkpoint=args.checkpoint,
         )
     if args.command == "eval-score":
         from api_debugger.evaluation_run import score_evaluation_cli
 
-        return score_evaluation_cli(args.report, args.reviews)
+        return score_evaluation_cli(args.report, args.reviews, packet_path=args.review_packet)
     if args.command == "db-migrate":
         from api_debugger.review_cli import run_db_migrate_cli
 

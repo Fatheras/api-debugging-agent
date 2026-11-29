@@ -348,6 +348,18 @@ See the [evaluation commands](../README.md#validate-and-run-the-phase-6-evaluati
 
 See the [comparison and scoring commands](../README.md#run-and-score-the-comparison).
 
+### Phase 6 held-out benchmark (2026-11-29)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| Live configuration, access, and usage | passed | The configured Vertex profile passed configuration preflight. Adaptive validation received two real Vertex responses and recorded 3,740 provider tokens. |
+| Live validation through saved-config verification | failed | `pg-query-key` hit `input_allowance_exceeded` at the 16,000 input allowance before adaptive's third provider request and before fixed's first. Both stopped before a candidate trial or apply. |
+| Offline held-out baseline matrix | passed | The same configured ceilings were used for 72 independently seeded attempts. On 21 supported attempts each, deterministic verified **21/21** and blind verified **15/21**. Both recorded **0/36** false resolutions. |
+| Resume, scoring, and retrieval | passed | The focused offline batch reported **2 passed**. Matched retrieval on 28 answerable queries had **100%** hybrid and **96.4%** keyword-only query-averaged recall@5, with **30/30** and **29/30** evidence labels found. Deterministic preflight, targeted Pyright, and `git diff --check` passed. |
+| Live held-out and human grading | not_run | The validation blocker left 36 adaptive and 36 fixed held-out cells untouched. No human annotations were supplied. The 72 recorded held-out reports are in the review packet. |
+
+See the [benchmark report and reproduction commands](../eval/phase6-benchmark/REPORT.md).
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in

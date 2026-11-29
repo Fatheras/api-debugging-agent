@@ -1,0 +1,13 @@
+# Source from the repository root. The target project is read from the local gcloud profile.
+export GOOGLE_CLOUD_PROJECT="$(gcloud config get-value project)"
+export AGENT_MODEL_ID=gemini-3.8-flash GOOGLE_CLOUD_LOCATION=global AGENT_MODEL_API_VERSION=v1
+export PROBE_INPUT_USD_PER_MILLION=0.75 PROBE_OUTPUT_USD_PER_MILLION=3.75
+export PROBE_PRICING_REVISION=vertex-gemini-3.8-flash-global-2026-11-29
+export MAX_MODEL_TURNS=15 MAX_TOOL_CALLS=25 MAX_TRIALS=3 MAX_LAB_HTTP_REQUESTS=100
+export MAX_ATTEMPTS_PER_REQUEST=3 MAX_ACTIVE_SECONDS=300
+export MAX_RUN_TOKENS=150000 MAX_MODEL_OUTPUT_TOKENS=4096 MAX_ESTIMATED_RUN_COST=0.30
+export PROBE_INPUT_TOKEN_ALLOWANCE=16000 PROBE_REQUEST_TIMEOUT_SECONDS=30
+export LANGGRAPH_STRICT_MSGPACK=true
+export CORPUS_READ_DATABASE_URL=postgresql://checkpoint:checkpoint-local@127.0.0.1:55432/checkpoint_probe
+export CORPUS_SNAPSHOT_ID=0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d
+export EVAL_DATABASE_URL=postgresql://checkpoint:checkpoint-local@127.0.0.1:55432/phase6_benchmark

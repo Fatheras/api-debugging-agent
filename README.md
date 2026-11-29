@@ -372,6 +372,15 @@ attempted proposal or apply. Diagnosis, citation support, and joint repair
 quality use reviewed denominators. The report also counts unreviewed
 attempts and retains individual failures and skipped applies.
 
+Use `--checkpoint PATH` to save a benchmark cell before dispatch and its
+result on completion. Reusing the path continues missing cells with the same
+source, corpus, suite, model profile, and budgets. Use repeated
+`--workflow` filters to execute part of the planned matrix. A cell with
+an interrupted dispatch remains visible as unknown. `eval-score --review-packet`
+exports evidence and annotation drafts. The [Phase 6 benchmark
+report](eval/phase6-benchmark/REPORT.md) records the observed results and
+the live validation blocker.
+
 ## Review, approve, and apply a tested candidate
 
 Apply `deploy/postgres/003-durable-execution.sql` (or run `db-migrate` with

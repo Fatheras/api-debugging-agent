@@ -182,6 +182,28 @@ def score_attempts(
             raise ValueError("case version mismatch")
         scores[attempt.attempt_id] = score_attempt(attempt, case, reviews.get(attempt.attempt_id))
 
+    def resources(rows: tuple[Attempt, ...]) -> dict:
+        counters = [a.investigation.counters for a in rows if a.investigation]
+        provider = Counter()
+        for counts in counters:
+            provider.update(counts.provider_usage or {})
+        return {
+            "counter_coverage": len(counters),
+            "attempt_elapsed_seconds": round(sum(a.elapsed_seconds for a in rows), 4),
+            "investigation_seconds": round(sum(a.investigation_seconds or 0 for a in rows), 4),
+            "apply_seconds": round(sum(a.apply_seconds or 0 for a in rows), 4),
+            "model_attempts": sum(c.model_attempts for c in counters),
+            "mcp_attempts": sum(c.mcp_attempts for c in counters),
+            "trial_attempts": sum(c.trial_attempts for c in counters),
+            "investigation_http_attempts": sum(c.lab_http_attempts_reserved for c in counters),
+            "verification_http_attempts": sum(a.apply.http_attempts for a in rows if a.apply),
+            "fixture_setup_http_requests": sum(a.fixture_setup_http_requests or 0 for a in rows),
+            "direct_retrieval_queries": sum(a.direct_retrieval_queries or 0 for a in rows),
+            "tokens_reserved": sum(c.tokens_reserved for c in counters),
+            "estimated_cost_reserved_usd": str(sum(c.estimated_cost_reserved_usd for c in counters)),
+            "provider_usage": dict(provider) if provider else None,
+        }
+
     def summarize(rows: Iterable[Attempt]) -> dict:
         rows = tuple(rows)
         states = Counter(row.state for row in rows)
@@ -194,6 +216,7 @@ def score_attempts(
         return {
             "attempts": len(rows), "completed": states["completed"], "failed": states["failed"],
             "skipped": states["skipped"], "reviewed": reviewed, "unreviewed": len(rows) - reviewed,
+            "resources": resources(rows),
             "apply_states": {state: sum(row.apply_state == state for row in rows)
                              for state in ("completed", "failed", "skipped")},
             "metrics": {
@@ -206,6 +229,10 @@ def score_attempts(
         "summary": {
             workflow: {
                 "all": summarize(selected),
+                "by_trial": {
+                    str(trial): summarize(row for row in selected if row.trial == trial)
+                    for trial in sorted({row.trial for row in selected})
+                },
                 "by_category": {
                     category: summarize(row for row in selected if row.category == category)
                     for category in sorted({row.category for row in selected})
