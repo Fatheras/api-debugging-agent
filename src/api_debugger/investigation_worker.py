@@ -1,17 +1,18 @@
 """PostgreSQL-backed execution of the seeded, nonbillable investigation."""
 
 import asyncio
+from collections.abc import Callable
 from contextlib import AsyncExitStack
 import time
 from typing import cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from google.oauth2.credentials import Credentials
 import httpx
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
-from langgraph.types import Command
+from langgraph.types import Command, StateSnapshot
 from psycopg import Connection
 from psycopg.rows import DictRow
 from psycopg.types.json import Jsonb
@@ -21,7 +22,7 @@ from api_debugger.config import (
     InvestigationConnectionSettings, InvestigationMCPSettings, LiveProbeSettings, OperatorAuthSettings,
 )
 from api_debugger.durable_execution import (
-    OperatorPrincipal, apply_approved_proposal, authenticate_operator, submit_candidate_for_review,
+    ApplyOutcome, OperatorPrincipal, apply_approved_proposal, authenticate_operator, submit_candidate_for_review,
 )
 from api_debugger.execution_database import (
     ExecutionError, execution_connection, load_db_integration_readonly, local_execution_conninfo,
@@ -33,7 +34,7 @@ from api_debugger.investigation import (
 )
 from api_debugger.investigation_cli import DemoTransport, demo_settings
 from api_debugger.investigation_trial import BaselineEvidence, Proposal, TrialResult
-from api_debugger.job_queue import claim_job, complete_job, local_worker_slot
+from api_debugger.job_queue import claim_job, complete_job, local_worker_slot, recovery_record, requeue_confirmed_claim
 from api_debugger.lab.cases import EventType
 from api_debugger.live_probe import LocalAttemptLimits, model_client
 from api_debugger.observation_payload import scrub_text
@@ -97,7 +98,7 @@ def _run_row(
     conn: Connection[DictRow], run_ref: str, principal: OperatorPrincipal, *, lock: bool = False,
 ) -> DictRow:
     query = """
-        SELECT r.*, t.goal, t.budget, t.remaining_active_seconds, t.question_id
+        SELECT r.*, t.goal, t.budget, t.remaining_active_seconds, t.question_id, t.reservations
         FROM app.runs r JOIN app.investigation_threads t USING (run_ref)
         WHERE r.run_ref = %s
     """
@@ -116,7 +117,7 @@ def investigation_status(
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         run = _run_row(conn, run_ref, principal)
         jobs = conn.execute(
-            "SELECT job_id, kind, status, worker_id, claim_id, operation_id FROM app.jobs "
+            "SELECT job_id, kind, status, worker_id, worker_pid, claim_id, claimed_at, operation_id, recovery_error FROM app.jobs "
             "WHERE run_ref = %s ORDER BY queued_at, job_id",
             (run_ref,),
         ).fetchall()
@@ -125,8 +126,10 @@ def investigation_status(
             "WHERE j.run_ref = %s AND o.final_result IS NOT NULL",
             (run_ref,),
         ).fetchone()
+    recovery_error = next((job["recovery_error"] for job in jobs if job["recovery_error"]), None)
     return {
-        "run_ref": run_ref, "thread_id": run_ref, "status": run["status"], "question_id": run["question_id"],
+        "run_ref": run_ref, "thread_id": run_ref,
+        "status": "recovery_required" if recovery_error else run["status"], "question_id": run["question_id"],
         "terminal_reason": run["terminal_reason"], "summary": run["summary"], "report": run["report"],
         "remaining_active_seconds": run["remaining_active_seconds"], "jobs": jobs,
         "apply_outcome": operation["final_result"] if operation else None,
@@ -165,25 +168,163 @@ def submit_clarification(
     return {"run_ref": run_ref, "job_id": job_id, "reused": False}
 
 
-def _remaining_limits(run: DictRow, budget: LiveProbeSettings) -> LocalAttemptLimits:
-    limits = LocalAttemptLimits(budget)
+def recover_investigation(
+    run_ref: str, claim: str, settings: OperatorAuthSettings, principal: OperatorPrincipal,
+    *, confirmed_stopped: bool,
+) -> dict:
+    if not confirmed_stopped:
+        raise ExecutionError("STOP_CONFIRMATION_REQUIRED")
+    try:
+        claim_id = UUID(claim)
+    except ValueError:
+        raise ExecutionError("INVALID_CLAIM_ID") from None
+    with execution_connection(settings.database_url) as conn:
+        _run_row(conn, run_ref, principal)
+        recorded = recovery_record(conn, run_ref, claim_id)
+        if recorded is not None:
+            return {"status": "queued", "run_ref": run_ref, **recorded, "reused": True}
+        with local_worker_slot(conn) as acquired:
+            if not acquired:
+                raise ExecutionError("WORKER_BUSY")
+            with conn.transaction():
+                _run_row(conn, run_ref, principal, lock=True)
+                recorded = recovery_record(conn, run_ref, claim_id)
+                result = recorded if recorded is not None else requeue_confirmed_claim(
+                    conn, run_ref, claim_id, principal.operator_id,
+                )
+    return {"status": "queued", "run_ref": run_ref, **result, "reused": recorded is not None}
+
+
+RESERVATION_FIELDS = {
+    "model_attempts": "model_requests", "mcp_attempts": "tool_calls",
+    "lab_http_attempts_reserved": "lab_requests", "trial_attempts": "trials",
+    "trial_http_attempts": "trial_http_attempts", "tokens_reserved": "tokens",
+    "estimated_cost_reserved_usd": "cost",
+}
+
+
+def _physical_counters(limits: LocalAttemptLimits) -> dict:
+    return {field: getattr(limits, attr) for field, attr in RESERVATION_FIELDS.items()}
+
+
+def _remaining_limits(
+    conn: Connection[DictRow], job: DictRow, run: DictRow, budget: LiveProbeSettings,
+) -> LocalAttemptLimits:
+    def persist(current: LocalAttemptLimits) -> None:
+        payload = Counters(**_physical_counters(current)).model_dump(mode="json", include=set(RESERVATION_FIELDS))
+        if conn.execute(
+            """
+            UPDATE app.investigation_threads t SET reservations = %s FROM app.jobs j
+            WHERE t.run_ref = j.run_ref AND j.job_id = %s AND j.claim_id = %s AND j.status = 'claimed'
+            """,
+            (Jsonb(payload), job["job_id"], job["claim_id"]),
+        ).rowcount != 1:
+            raise ExecutionError("INVALID_JOB_CLAIM")
+
+    limits = LocalAttemptLimits(budget, persist=persist)
     limits.deadline = time.monotonic() + run["remaining_active_seconds"]
-    if run["report"]:
-        counters = InvestigationReport.model_validate(run["report"]).counters
-        limits.model_requests = counters.model_attempts
-        limits.tool_calls = counters.mcp_attempts
-        limits.lab_requests = counters.lab_http_attempts_reserved
-        limits.trials = counters.trial_attempts
-        limits.trial_http_attempts = counters.trial_http_attempts
-        limits.tokens = counters.tokens_reserved
-        limits.cost = counters.estimated_cost_reserved_usd
+    counters = Counters.model_validate(run["reservations"] or run["report"].get("counters", {}))
+    for field, attr in RESERVATION_FIELDS.items():
+        setattr(limits, attr, getattr(counters, field))
     return limits
+
+
+def _checkpoint_input(
+    before: StateSnapshot, run: DictRow, job: DictRow, approval: DictRow | None, *, recovered: bool,
+) -> tuple[bool, InvestigationState | Command | None]:
+    """Decide whether to invoke or publish what is already checkpointed."""
+    context = RunContext.model_validate(run)
+    if not before.values:
+        if job["kind"] != "start":
+            raise ExecutionError("CHECKPOINT_MISMATCH")
+        return True, initial_investigation_state(run["goal"], context)
+    saved_context: RunContext = before.values["context"]
+    for pin in ("run_ref", "integration_ref", "corpus_snapshot_id", "fixture", "baseline_revision", "model_id"):
+        if getattr(saved_context, pin) != getattr(context, pin):
+            raise ExecutionError("CHECKPOINT_MISMATCH")
+    if approval is not None and before.next == ("review",) and len(before.interrupts) == 1:
+        if before.interrupts[0].value != {key: approval[key] for key in ("proposal_ref", "proposal_revision")}:
+            raise ExecutionError("CHECKPOINT_MISMATCH")
+        return True, Command(resume=approval["decision"])
+    if job["kind"] == "clarification" and before.next == ("clarify",) and len(before.interrupts) == 1:
+        if before.interrupts[0].id == job["question_id"]:
+            return True, Command(resume=job["reply"])
+    if not recovered:
+        raise ExecutionError("CHECKPOINT_MISMATCH")
+    if approval is not None:
+        # The approval was already consumed, or its resume write is pending.
+        if before.interrupts or before.next not in ((), ("review",)):
+            raise ExecutionError("CHECKPOINT_MISMATCH")
+    elif job["kind"] == "clarification" and saved_context.expected_event != job["reply"]:
+        if before.interrupts or before.next != ("clarify",):
+            raise ExecutionError("CHECKPOINT_MISMATCH")
+    if before.interrupts or not before.next:
+        return False, None
+    return True, None
+
+
+def _assert_known_operation(
+    conn: Connection[DictRow], job: DictRow, run: DictRow, approval: DictRow, *, legacy: bool,
+) -> DictRow | None:
+    operation_id = job["operation_id"]
+    op = conn.execute("SELECT * FROM app.operations WHERE operation_id = %s", (operation_id,)).fetchone()
+    revisions = conn.execute(
+        "SELECT integration_ref, config_seq, config_revision, config FROM app.integration_revisions "
+        "WHERE source_operation_id = %s", (operation_id,),
+    ).fetchall()
+    verified = conn.execute(
+        "SELECT * FROM app.verification_results WHERE operation_id = %s", (operation_id,),
+    ).fetchone()
+    proposal = conn.execute(
+        "SELECT status FROM app.proposals WHERE proposal_ref = %s AND proposal_revision = %s",
+        (approval["proposal_ref"], approval["proposal_revision"]),
+    ).fetchone()
+    if proposal is None:
+        raise ExecutionError("MUTATION_OUTCOME_UNKNOWN")
+    if op is None or op["status"] in ("pending", "apply_rejected"):
+        if revisions or verified is not None or proposal["status"] in ("applied", "verified", "failed_verification"):
+            raise ExecutionError("MUTATION_OUTCOME_UNKNOWN")
+        if op is not None and (
+            op["applied_revision"] is not None
+            or (op["status"] == "apply_rejected") != (op["final_result"] is not None)
+        ):
+            raise ExecutionError("MUTATION_OUTCOME_UNKNOWN")
+    else:
+        applied = any(
+            r["integration_ref"] == run["integration_ref"] and r["config_revision"] == op["applied_revision"]
+            and r["config_seq"] == op["applied_seq"] and r["config"] == op["applied_config"]
+            for r in revisions
+        )
+        if not applied or op["apply_result"] is None:
+            raise ExecutionError("MUTATION_OUTCOME_UNKNOWN")
+        if op["status"] == "applied_pending_verification":
+            if legacy:
+                raise ExecutionError("RECOVERY_ACCOUNTING_UNKNOWN")
+            if verified is not None or op["final_result"] is not None or len(revisions) != 1:
+                raise ExecutionError("MUTATION_OUTCOME_UNKNOWN")
+        else:
+            final = op["final_result"]
+            if (verified is None or final is None or verified["verification_ref"] != final.get("verification_ref")
+                    or final.get("operation_id") != operation_id or final.get("operation_status") != op["status"]
+                    or verified["run_ref"] != run["run_ref"] or verified["integration_ref"] != run["integration_ref"]
+                    or verified["verified_revision"] != op["applied_revision"]
+                    or verified["passed"] != (op["status"] == "verified_resolved")):
+                raise ExecutionError("MUTATION_OUTCOME_UNKNOWN")
+    if op is not None and (
+        op["run_ref"] != run["run_ref"] or op["integration_ref"] != run["integration_ref"]
+        or op["authorized_scope"] != run["authorized_scope"]
+        or op["proposal_ref"] != approval["proposal_ref"] or op["proposal_revision"] != approval["proposal_revision"]
+    ):
+        raise ExecutionError("MUTATION_OUTCOME_UNKNOWN")
+    return op
 
 
 async def _invoke_investigation(
     run: DictRow, job: DictRow, settings: OperatorAuthSettings, budget: LiveProbeSettings,
     limits: LocalAttemptLimits, approval: DictRow | None,
-) -> tuple[InvestigationReport, str | None]:
+    *, recovered: bool, legacy: bool, operation: DictRow | None,
+    execute: Callable[[], ApplyOutcome] | None,
+) -> tuple[InvestigationReport, str | None, ApplyOutcome | None]:
     context = RunContext.model_validate(run)
     serializer = JsonPlusSerializer(
         allowed_msgpack_modules=[(cls.__module__, cls.__name__) for cls in CHECKPOINT_TYPES],
@@ -197,8 +338,9 @@ async def _invoke_investigation(
             local_execution_conninfo(settings.database_url, search_path="app"), serde=serializer,
         ))
         await saver.setup()
-        session = catalog = client = saved = None
-        credential = ""
+        graph = investigation_graph(None, None, None, budget, limits, context, "", checkpointer=saver)
+        before = await graph.aget_state(config)
+        invoke, graph_input = _checkpoint_input(before, run, job, approval, recovered=recovered)
 
         def load_pinned_integration(ref, fixture):
             loaded = load_db_integration_readonly(settings.database_url, ref)
@@ -207,7 +349,14 @@ async def _invoke_investigation(
                 raise ExecutionError("INTEGRATION_SCOPE_CHANGED")
             return loaded[0]
 
-        if job["kind"] != "review":
+        if invoke and approval is None:
+            if legacy and before.values:
+                raise ExecutionError("RECOVERY_ACCOUNTING_UNKNOWN")
+            if time.monotonic() >= limits.deadline:
+                state = cast(InvestigationState, before.values or graph_input)
+                update = {"terminal_reason": "deadline_exhausted", "accepted_action": None}
+                await graph.aupdate_state(config, dict(state) | update, as_node="model")
+                return build_report(cast(InvestigationState, dict(state) | update)), None, None
             connection = InvestigationMCPSettings.from_environment()
             credential = connection.mcp_service_credential.get_secret_value()
             saved = load_pinned_integration(context.integration_ref, context.fixture)
@@ -231,32 +380,14 @@ async def _invoke_investigation(
             stack.callback(client.close)
             stack.push_async_callback(client.aio.aclose)
 
-        graph = investigation_graph(
-            session, catalog, client, budget, limits, context, credential, saved,
-            load_integration=load_pinned_integration, checkpointer=saver,
-        )
-        before = await graph.aget_state(config)
-        graph_input: InvestigationState | Command
-        if job["kind"] == "start":
-            if before.values:
-                raise ExecutionError("CHECKPOINT_ALREADY_EXISTS")
-            graph_input = initial_investigation_state(run["goal"], context)
-        else:
-            expected_node = "review" if approval is not None else "clarify"
-            if before.next != (expected_node,) or len(before.interrupts) != 1 or before.values["context"].run_ref != run["run_ref"]:
-                raise ExecutionError("CHECKPOINT_MISMATCH")
-            paused = before.interrupts[0]
-            if approval is not None:
-                if paused.value != {key: approval[key] for key in ("proposal_ref", "proposal_revision")}:
-                    raise ExecutionError("CHECKPOINT_MISMATCH")
-                graph_input = Command(resume=approval["decision"])
-            else:
-                if paused.id != job["question_id"]:
-                    raise ExecutionError("CHECKPOINT_MISMATCH")
-                graph_input = Command(resume=job["reply"])
-        result = await graph.ainvoke(graph_input, config, durability="sync")
-        after = await graph.aget_state(config)
-        report = build_report(cast(InvestigationState, result))
+            graph = investigation_graph(
+                session, catalog, client, budget, limits, context, credential, saved,
+                load_integration=load_pinned_integration, checkpointer=saver,
+            )
+        if invoke:
+            await graph.ainvoke(graph_input, config, durability="sync")
+        after = await graph.aget_state(config) if invoke else before
+        report = build_report(cast(InvestigationState, after.values))
         pause_node = {
             "clarification_required": ("clarify",), "candidate_ready_for_review": ("review",),
         }.get(report.status, ())
@@ -264,7 +395,32 @@ async def _invoke_investigation(
         if after.next != expected_next or len(after.interrupts) != len(expected_next):
             raise ExecutionError("CHECKPOINT_MISMATCH")
         question_id = after.interrupts[0].id if after.next == ("clarify",) else None
-        return report, question_id
+        if question_id is not None and question_id == job["question_id"]:
+            raise ExecutionError("CHECKPOINT_MISMATCH")
+        if approval is None:
+            return report, question_id, None
+
+        tested = report.trials[-1] if report.status == "candidate_ready_for_review" else None
+        proposal = next((p for p in report.proposals if tested and p.proposal_ref == tested.proposal_ref), None)
+        if (proposal is None or proposal.proposal_ref != approval["proposal_ref"]
+                or proposal.proposal_revision != approval["proposal_revision"]
+                or after.values.get("review_decision", approval["decision"]) != approval["decision"]):
+            raise ExecutionError("CHECKPOINT_MISMATCH")
+        stored_marker = after.values.get("execution_outcome")
+        if stored_marker is not None and execute is not None:
+            final = operation["final_result"] if operation else None
+            if final is None or stored_marker != _execution_marker(ApplyOutcome.model_validate(final)):
+                raise ExecutionError("MUTATION_OUTCOME_UNKNOWN")
+        outcome = await asyncio.to_thread(execute) if execute is not None else None
+        if stored_marker is None:
+            await graph.aupdate_state(config, {"execution_outcome": _execution_marker(outcome)}, as_node="review")
+        return report, None, outcome
+
+
+def _execution_marker(outcome: ApplyOutcome | None) -> dict:
+    if outcome is None:
+        return {"status": "diagnosed"}
+    return outcome.model_dump(include={"status", "operation_id", "verification_ref"})
 
 
 def _publish_report(
@@ -301,7 +457,12 @@ def run_one_job(settings: OperatorAuthSettings, credential: SecretStr) -> dict:
             return {"status": "idle"}
         run = _run_row(conn, job["run_ref"], principal)
         budget = LiveProbeSettings.model_validate(run["budget"])
-        limits = _remaining_limits(run, budget)
+        limits = _remaining_limits(conn, job, run, budget)
+        recovery = conn.execute(
+            "SELECT worker_pid FROM app.job_recoveries WHERE job_id = %s ORDER BY confirmed_at DESC LIMIT 1",
+            (job["job_id"],),
+        ).fetchone()
+        legacy = recovery is not None and recovery["worker_pid"] is None
         approval = None
         if job["kind"] == "review":
             approval = conn.execute(
@@ -311,24 +472,43 @@ def run_one_job(settings: OperatorAuthSettings, credential: SecretStr) -> dict:
             ).fetchone()
             if approval is None:
                 raise ExecutionError("APPROVAL_REQUIRED")
+        operation = None
+        execute = None
+        if approval is not None and approval["decision"] == "approved":
+            decision = approval
+
+            def apply_review() -> ApplyOutcome:
+                return apply_approved_proposal(
+                    decision["proposal_ref"], proposal_revision=decision["proposal_revision"],
+                    operation_id=job["operation_id"], integration_ref=run["integration_ref"],
+                    expected_baseline_revision=decision["baseline_revision"],
+                    expected_candidate_fingerprint=decision["candidate_fingerprint"],
+                    credential=credential, settings=settings, worker_claim_id=job["claim_id"],
+                )
+
+            execute = apply_review
         try:
-            report, question_id = asyncio.run(_invoke_investigation(run, job, settings, budget, limits, approval))
-        except ExecutionError:
+            if execute is not None and recovery is not None and approval is not None:
+                operation = _assert_known_operation(conn, job, run, approval, legacy=legacy)
+            report, question_id, outcome = asyncio.run(_invoke_investigation(
+                run, job, settings, budget, limits, approval, recovered=recovery is not None,
+                legacy=legacy, operation=operation, execute=execute,
+            ))
+        except ExecutionError as error:
+            if recovery is not None and error.code in (
+                "MUTATION_OUTCOME_UNKNOWN", "RECOVERY_ACCOUNTING_UNKNOWN", "CHECKPOINT_MISMATCH", "OPERATION_CONFLICT",
+            ):
+                conn.execute(
+                    "UPDATE app.jobs SET recovery_error = %s WHERE job_id = %s AND claim_id = %s AND status = 'claimed'",
+                    (error.code, job["job_id"], job["claim_id"]),
+                )
             raise
         except Exception:
             raise ExecutionError("WORKER_INVOCATION_FAILED") from None
         if approval is None:
+            report.counters = report.counters.model_copy(update=_physical_counters(limits))
             _publish_report(conn, job, report, question_id, max(0, limits.deadline - time.monotonic()), settings)
         else:
-            outcome = None
-            if approval["decision"] == "approved":
-                outcome = apply_approved_proposal(
-                    approval["proposal_ref"], proposal_revision=approval["proposal_revision"],
-                    operation_id=job["operation_id"], integration_ref=run["integration_ref"],
-                    expected_baseline_revision=approval["baseline_revision"],
-                    expected_candidate_fingerprint=approval["candidate_fingerprint"],
-                    credential=credential, settings=settings, worker_claim_id=job["claim_id"],
-                )
             with conn.transaction():
                 if outcome is None:
                     conn.execute(
@@ -340,6 +520,14 @@ def run_one_job(settings: OperatorAuthSettings, credential: SecretStr) -> dict:
                         "UPDATE app.runs SET status = 'unresolved', terminal_reason = %s, updated_at = clock_timestamp() "
                         "WHERE run_ref = %s",
                         (outcome.error_code, job["run_ref"]),
+                    )
+                else:
+                    # The executor stored the reason and summary with the outcome.
+                    # A recovery claim can have moved its public status through running.
+                    conn.execute(
+                        "UPDATE app.runs SET status = %s, resolved_revision = %s, updated_at = clock_timestamp() "
+                        "WHERE run_ref = %s",
+                        (outcome.status, outcome.verified_revision, job["run_ref"]),
                     )
                 complete_job(conn, job)
     return investigation_status(job["run_ref"], settings, principal)

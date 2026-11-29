@@ -77,7 +77,7 @@ def apply_durable_execution_migrations(url: SecretStr, *, include_corpus: bool =
             corpus_sql = MIGRATIONS_DIR / "002-corpus.sql"
             conn.execute(cast(LiteralString, corpus_sql.read_text()))
             applied.append(corpus_sql.name)
-        for name in ("003-durable-execution.sql", "004-investigation-queue.sql"):
+        for name in ("003-durable-execution.sql", "004-investigation-queue.sql", "005-confirmed-stop.sql"):
             conn.execute(cast(LiteralString, (MIGRATIONS_DIR / name).read_text()))
             applied.append(name)
     return {"status": "passed", "migrations_applied": applied}

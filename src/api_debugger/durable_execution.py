@@ -851,9 +851,10 @@ def verify_saved_integration(
     expected_event: EventType | None,
     required_version: str,
     settings: OperatorAuthSettings,
+    *, limits: VerificationLimits | None = None,
 ) -> VerificationOutcome:
     """Verify the saved integration configuration over loopback HTTP without touching the DB."""
-    limits = VerificationLimits(
+    limits = limits or VerificationLimits(
         max_lab_http_requests=settings.max_lab_http_requests,
         max_active_seconds=settings.max_active_seconds,
         request_timeout_seconds=settings.probe_request_timeout_seconds,
@@ -1339,6 +1340,53 @@ def _record_verification_and_restore_tx(
         return outcome
 
 
+def _worker_verification_limits(
+    settings: OperatorAuthSettings, operation_id: str, claim_id: UUID,
+) -> VerificationLimits:
+    # Verification has its own allowance, pinned before the first dispatch.
+    with execution_connection(settings.database_url) as conn:
+        budget = conn.execute(
+            """
+            UPDATE app.operations o SET
+                verification_deadline = coalesce(o.verification_deadline, clock_timestamp() + %s * interval '1 second'),
+                verification_http_limit = coalesce(o.verification_http_limit, %s),
+                verification_timeout = coalesce(o.verification_timeout, %s)
+            FROM app.jobs j
+            WHERE o.operation_id = %s AND o.status = 'applied_pending_verification'
+              AND j.operation_id = o.operation_id AND j.claim_id = %s AND j.status = 'claimed'
+            RETURNING o.verification_http_limit, o.verification_timeout, o.verification_requests,
+                extract(epoch FROM (o.verification_deadline - clock_timestamp())) AS remaining
+            """,
+            (settings.max_active_seconds, settings.max_lab_http_requests,
+             settings.probe_request_timeout_seconds, operation_id, claim_id),
+        ).fetchone()
+        if budget is None:
+            raise ExecutionError("INVALID_JOB_CLAIM")
+
+    def reserve_request() -> None:
+        with execution_connection(settings.database_url) as conn:
+            if conn.execute(
+                """
+                UPDATE app.operations o SET verification_requests = verification_requests + 1
+                FROM app.jobs j
+                WHERE o.operation_id = %s AND o.status = 'applied_pending_verification'
+                  AND j.operation_id = o.operation_id AND j.claim_id = %s AND j.status = 'claimed'
+                  AND verification_deadline > clock_timestamp() AND verification_requests < verification_http_limit
+                """,
+                (operation_id, claim_id),
+            ).rowcount != 1:
+                raise ProbeFailure("verification_allowance_unavailable")
+
+    limits = VerificationLimits(
+        max_lab_http_requests=budget["verification_http_limit"],
+        max_active_seconds=float(budget["remaining"]),
+        request_timeout_seconds=budget["verification_timeout"],
+        reserve_request=reserve_request,
+    )
+    limits.lab_requests = limits.trial_http_attempts = budget["verification_requests"]
+    return limits
+
+
 def apply_approved_proposal(
     proposal_ref: str,
     *,
@@ -1391,7 +1439,7 @@ def apply_approved_proposal(
     applied_config = EventSyncConfig.model_validate(op_row["applied_config"])
     if int_row["config_revision"] != op_row["applied_revision"]:
         verification = VerificationOutcome(
-            passed=False, http_attempts=0,
+            passed=False, http_attempts=op_row["verification_requests"],
             checks={"saved": None, "healthy_regression": None, "failure_reason": "SAVED_REVISION_CHANGED"},
             failure_reason="SAVED_REVISION_CHANGED",
         )
@@ -1400,9 +1448,11 @@ def apply_approved_proposal(
             integration_ref=int_row["integration_ref"], fixture=int_row["fixture"],
             seed=int(int_row["seed"]), config=applied_config, revision_override=op_row["applied_revision"],
         )
-        verifier = verify_fn or verify_saved_integration
-        verification = verifier(
-            saved_applied, applied_config, run_row["expected_event"], int_row["required_api_version"], settings,
-        )
+        args = (saved_applied, applied_config, run_row["expected_event"], int_row["required_api_version"], settings)
+        if verify_fn is not None:
+            verification = verify_fn(*args)
+        else:
+            limits = _worker_verification_limits(settings, op_id, worker_claim_id) if worker_claim_id is not None else None
+            verification = verify_saved_integration(*args, limits=limits)
 
     return _record_verification_and_restore_tx(settings, op_id, verification, applied_now=applied_now)

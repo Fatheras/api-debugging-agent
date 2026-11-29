@@ -365,5 +365,49 @@ uses the stored decision and operation ID, then records
 `resolved_verified` after loopback verification. Use `review reject` in
 place of `review approve` to end with the stored diagnosis on the next
 worker invocation. Repeating the same reply or decision reuses its record.
-An unfinished claim stays `claimed` after a worker exits. Confirmed-stop
-reconciliation is deferred.
+An unfinished claim stays `claimed` after a worker exits. Use the
+confirmed-stop procedure below to continue it.
+
+### Recover a stopped local worker
+
+Run `db-migrate` with the owner profile to install the recovery migration.
+Inspect the run with the same operator profile used for review. The claimed
+job includes its claim ID, worker ID, PID, and claim timestamp.
+
+```bash
+uv run --offline --frozen python -m api_debugger.cli runs status --run-ref "$RUN_REF"
+```
+
+On the worker host, match the PID and claim time to the worker you launched.
+If it is still running, stop it through the terminal or supervisor that
+launched it. Confirm exit by reaping the worker with `wait` when it is
+your shell's child, or by checking the supervisor's recorded exit for that
+process. With a launcher such as uv, confirm that the reported Python
+worker also exited. If the process identity or exit cannot be established,
+leave the claim parked. A free database lock or an unreachable host cannot
+establish process exit.
+
+Set `CLAIM_ID` to the exact claim ID from the status response after matching
+it to the stopped worker.
+
+```bash
+uv run --offline --frozen python -m api_debugger.cli runs recover \
+  --run-ref "$RUN_REF" --claim-id "$CLAIM_ID" --confirm-stopped
+uv run --offline --frozen python -m api_debugger.cli runs work-once
+uv run --offline --frozen python -m api_debugger.cli runs status --run-ref "$RUN_REF"
+```
+
+Recovery records the authenticated operator and confirmation time, then
+requeues the same job. Repeating the command with the old claim ID returns
+that record. If the checkpoint already holds a question or report, the
+worker publishes it. If apply committed, the worker uses the recorded
+operation and completes pending verification or returns the stored
+verification result. Conflicting mutation records leave the claim parked
+with `recovery_required` and a `recovery_error` in the job status.
+
+Outbound reservations stay charged across restarts. For an interrupted
+investigation, the worker conservatively charges time through stop
+confirmation and freezes the remaining active time while the job is queued.
+Verification keeps its original deadline and request allowance once
+verification begins. An older claim without durable accounting can require
+operator attention when its spent allowance cannot be established.

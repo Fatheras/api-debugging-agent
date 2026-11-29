@@ -149,7 +149,7 @@ def run_queue_cli(args: Namespace) -> int:
     from api_debugger.config import InvestigationConnectionSettings
     from api_debugger.durable_execution import authenticate_operator
     from api_debugger.investigation_worker import (
-        enqueue_investigation, investigation_status, run_one_job, submit_clarification,
+        enqueue_investigation, investigation_status, recover_investigation, run_one_job, submit_clarification,
     )
 
     def action() -> tuple[str, int]:
@@ -163,6 +163,10 @@ def run_queue_cli(args: Namespace) -> int:
             result = investigation_status(args.run_ref, settings, principal)
         elif args.run_command == "reply":
             result = submit_clarification(args.run_ref, args.question_id, args.event, settings, principal)
+        elif args.run_command == "recover":
+            result = recover_investigation(
+                args.run_ref, args.claim_id, settings, principal, confirmed_stopped=args.confirm_stopped,
+            )
         else:
             result = run_one_job(settings, credential)
         return json.dumps(result, default=str, sort_keys=True), 0

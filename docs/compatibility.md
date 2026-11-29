@@ -312,6 +312,19 @@ Frozen targeted pytest over `test_phase4_smoke.py`, `test_investigation.py`,
 
 See the [worker commands](../README.md#run-the-webhook-investigation-with-a-local-worker).
 
+### Phase 5 confirmed-stop worker recovery (2026-11-29)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| Confirmed stop and lost apply response | passed | A real worker subprocess stopped after the atomic apply commit and before the outcome checkpoint and verification. The test sent SIGTERM and observed process exit. Without confirmation the recovery command refused, and a live worker held the slot. Explicit confirmation requeued the exact job once and recorded the operator and timestamp. Ordinary workers left the abandoned claim parked. |
+| Same thread, operation, and saved revision | passed | The restarted worker used the original PostgreSQL thread and operation. It verified the saved webhook at sequence 2 with `customer.updated` and returned `resolved_verified`. The recovered run wrote one operation and one verification result. Recovery after verification commit reused that result. |
+| Stale approval and inconsistent mutation records | passed | An intervening revision after approval caused recovered pending apply to return `STALE_BASELINE`. Missing applied revision history caused recovery to park with `MUTATION_OUTCOME_UNKNOWN`. The scoped operator check and stale claim check refused recovery. |
+| Saved wait and spent allowances | passed | Recovery published a checkpointed clarification without another model attempt. A stopped model dispatch retained its reservation and exhausted the original attempt cap after resume. Recovery after the first verification reservation retained it and recorded nine total reservations, including the eight used by the finished check. |
+| Focused regression batch | passed | Frozen offline pytest over `test_worker_recovery.py`, `test_investigation_worker.py`, and the existing stale-baseline and pending-verification tests reported **11 passed in 106.56s** on PostgreSQL 16. Deterministic offline preflight and `git diff --check` passed. |
+| Further Phase 5 and release checks | not_run | Restricted runtime SQL roles and grants, persisted cancellation and retry handling, live Vertex, and GKE recovery were outside this local slice. |
+
+See the [local worker recovery procedure](../README.md#recover-a-stopped-local-worker).
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in

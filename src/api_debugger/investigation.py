@@ -164,6 +164,8 @@ class InvestigationState(TypedDict):
     trials: NotRequired[list[TrialResult]]
     baseline: NotRequired[BaselineEvidence]
     pending_trial: NotRequired[PendingTrial | None]
+    review_decision: NotRequired[str]
+    execution_outcome: NotRequired[dict[str, Any]]
     evidence_received: NotRequired[list[EvidenceReceipt]]
 
 
@@ -645,8 +647,8 @@ def investigation_graph(
     def review(state: InvestigationState):
         trial = state.get("trials", [])[-1]
         proposal = state.get("proposals", {})[trial.proposal_ref]
-        interrupt({"proposal_ref": proposal.proposal_ref, "proposal_revision": proposal.proposal_revision})
-        return {}
+        decision = interrupt({"proposal_ref": proposal.proposal_ref, "proposal_revision": proposal.proposal_revision})
+        return {"review_decision": decision}
 
     graph = StateGraph(InvestigationState)
     graph.add_node("model", model_turn)

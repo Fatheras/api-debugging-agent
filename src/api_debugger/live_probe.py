@@ -1,6 +1,7 @@
 """Bounded manual Phase 0 probe. No durable accounting or restart guarantee."""
 
 import asyncio
+from collections.abc import Callable
 import base64
 import json
 import time
@@ -59,7 +60,8 @@ def unpack_content(envelope: str) -> types.Content:
 class LocalAttemptLimits:
     """Conservative local reservations: unknown outcomes never refund allowance."""
 
-    def __init__(self, settings: LiveProbeSettings):
+    def __init__(self, settings: LiveProbeSettings, *, persist: Callable[["LocalAttemptLimits"], None] | None = None):
+        self.persist = persist
         self.settings = settings
         self.model_request_limit = settings.max_model_turns
         self.tool_call_limit = settings.max_tool_calls
@@ -98,6 +100,8 @@ class LocalAttemptLimits:
         self.model_requests += 1
         self.tokens += self.per_request_tokens
         self.cost += self.per_request_cost
+        if self.persist is not None:
+            self.persist(self)
 
     def reserve_tool(self, *, includes_lab_request: bool = False):
         self.remaining_timeout()
@@ -106,23 +110,29 @@ class LocalAttemptLimits:
         if includes_lab_request:
             self.reserve_lab()
         self.tool_calls += 1
+        if self.persist is not None:
+            self.persist(self)
 
-    def reserve_lab(self):
+    def reserve_lab(self, *, trial: bool = False):
         self.remaining_timeout()
         if self.lab_requests >= self.lab_request_limit:
             raise ProbeFailure("lab_budget_exhausted")
         self.lab_requests += 1
+        self.trial_http_attempts += int(trial)
+        if self.persist is not None:
+            self.persist(self)
 
     def reserve_trial(self) -> None:
         self.remaining_timeout()
         if self.trials >= self.settings.max_trials or self.lab_requests >= self.lab_request_limit:
             raise ProbeFailure("trial_budget_exhausted")
         self.trials += 1
+        if self.persist is not None:
+            self.persist(self)
 
     def before_trial_request(self, timeout: float) -> float:
         bounded_timeout = min(timeout, self.remaining_timeout())
-        self.reserve_lab()
-        self.trial_http_attempts += 1
+        self.reserve_lab(trial=True)
         return bounded_timeout
 
 

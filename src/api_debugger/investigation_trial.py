@@ -1,5 +1,6 @@
 """Typed configuration candidates and independent checks over the seeded lab."""
 
+from collections.abc import Callable
 from copy import deepcopy
 import time
 from typing import Annotated, Literal, Protocol
@@ -148,7 +149,9 @@ class VerificationLimits:
         max_lab_http_requests: int = 100,
         max_active_seconds: float = 300.0,
         request_timeout_seconds: float = 10.0,
+        reserve_request: Callable[[], None] | None = None,
     ) -> None:
+        self.reserve_request = reserve_request
         self.lab_request_limit = max_lab_http_requests
         self.request_timeout_seconds = request_timeout_seconds
         self.deadline = time.monotonic() + max_active_seconds
@@ -165,6 +168,8 @@ class VerificationLimits:
         bounded = min(timeout, self.remaining_timeout())
         if self.lab_requests >= self.lab_request_limit:
             raise ProbeFailure("lab_budget_exhausted")
+        if self.reserve_request is not None:
+            self.reserve_request()
         self.lab_requests += 1
         self.trial_http_attempts += 1
         return bounded
