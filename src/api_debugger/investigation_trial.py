@@ -2,18 +2,18 @@
 
 from copy import deepcopy
 import time
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Protocol
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from api_debugger.config import SnapshotID
 from api_debugger.lab.cases import EventType, SavedIntegration, config_fingerprint
 from api_debugger.lab.customer_client import EventSyncConfig, EventSyncResult, PaginationConfig
 from api_debugger.lab.observations import run_seeded_client
-from api_debugger.live_probe import LocalAttemptLimits, ProbeFailure
+from api_debugger.live_probe import ProbeFailure
 
 Text = Annotated[str, Field(min_length=1, max_length=800)]
 EvidenceRef = Annotated[str, Field(min_length=1, max_length=256)]
@@ -75,6 +75,7 @@ class Proposal(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     proposal_ref: str
+    proposal_revision: int = Field(default=1, ge=1)
     run_ref: str
     integration_ref: str
     corpus_snapshot_id: SnapshotID
@@ -117,6 +118,7 @@ class RunChecks(BaseModel):
 
 
 class TrialResult(BaseModel):
+    trial_ref: str = Field(default_factory=lambda: f"trial-{uuid4().hex}")
     proposal_ref: str
     candidate_fingerprint: SnapshotID
     outcome: Literal["passed", "failed", "budget_exhausted", "deadline_exhausted", "lab_failed"]
@@ -127,6 +129,48 @@ class TrialResult(BaseModel):
     healthy_regression: RunChecks | None = None
     repeat_baseline: RunChecks | None = None
     reproduced: bool | None = None
+
+
+class TrialLimits(Protocol):
+    trial_http_attempts: int
+    deadline: float
+
+    def before_trial_request(self, timeout: float) -> float: ...
+    def remaining_timeout(self) -> float: ...
+
+
+class VerificationLimits:
+    """Bounded lab HTTP and active-time limits for post-application verification."""
+
+    def __init__(
+        self,
+        *,
+        max_lab_http_requests: int = 100,
+        max_active_seconds: float = 300.0,
+        request_timeout_seconds: float = 10.0,
+    ) -> None:
+        self.lab_request_limit = max_lab_http_requests
+        self.request_timeout_seconds = request_timeout_seconds
+        self.deadline = time.monotonic() + max_active_seconds
+        self.lab_requests = 0
+        self.trial_http_attempts = 0
+
+    def remaining_timeout(self) -> float:
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise ProbeFailure("deadline_exhausted")
+        return min(remaining, self.request_timeout_seconds)
+
+    def before_trial_request(self, timeout: float) -> float:
+        bounded = min(timeout, self.remaining_timeout())
+        if self.lab_requests >= self.lab_request_limit:
+            raise ProbeFailure("lab_budget_exhausted")
+        self.lab_requests += 1
+        self.trial_http_attempts += 1
+        return bounded
+
+
+CHANGE_ADAPTER: TypeAdapter[Change] = TypeAdapter(Change)
 
 
 class ProposalRejected(ValueError):
@@ -166,11 +210,52 @@ def prepare_proposal(
     proposal = Proposal(
         proposal_ref=f"proposal-{uuid4().hex}", run_ref=run_ref, integration_ref=saved.integration_ref,
         corpus_snapshot_id=snapshot_id, baseline_revision=saved.revision, fixture_version=saved.fixture_version,
-        candidate_fingerprint=config_fingerprint(candidate.model_dump()), diff=tuple(sorted(diff, key=lambda row: row.path)),
+        candidate_fingerprint=config_fingerprint(candidate.model_dump(mode="json")), diff=tuple(sorted(diff, key=lambda row: row.path)),
         evidence_refs=tuple(dict.fromkeys(action.evidence_refs)),
         explanation=action.explanation, expected_effect=action.expected_effect,
     )
     return proposal, candidate
+
+
+def reconstruct_candidate_from_diff(
+    diff: tuple[AppliedChange, ...] | list[AppliedChange],
+    saved: SavedIntegration,
+    *,
+    required_version: str,
+    intended_event: EventType | None,
+) -> EventSyncConfig:
+    """Revalidate a stored typed diff against the current saved config and constraints."""
+    if saved.config.pagination.api_version != required_version:
+        raise ProposalRejected("REQUIRED_VERSION_MISMATCH")
+    if not diff or len(diff) > 5:
+        raise ProposalRejected("INVALID_PATCH")
+    values = saved.config.pagination.model_dump()
+    event_type = saved.config.event_type
+    seen: set[str] = set()
+    for item in diff:
+        if item.path in seen:
+            raise ProposalRejected("DUPLICATE_PATCH_PATH")
+        seen.add(item.path)
+        if item.before == item.after:
+            raise ProposalRejected("EMPTY_DIFF")
+        try:
+            change = CHANGE_ADAPTER.validate_python({"path": item.path, "value": item.after})
+        except ValueError:
+            raise ProposalRejected("INVALID_PATCH") from None
+        field = change.path.rsplit("/", 1)[1]
+        if isinstance(change, EventTypeChange):
+            if saved.fixture != "events" or change.value != intended_event:
+                raise ProposalRejected("EVENT_INTENT_MISMATCH")
+            if event_type != item.before:
+                raise ProposalRejected("STALE_BASELINE")
+            event_type = change.value
+        else:
+            if values[field] != item.before:
+                raise ProposalRejected("STALE_BASELINE")
+            values[field] = change.value
+    if saved.fixture == "events" and event_type != intended_event:
+        raise ProposalRejected("EVENT_INTENT_MISMATCH")
+    return EventSyncConfig(event_type=event_type, pagination=PaginationConfig.model_validate(values))
 
 
 def endpoint_matches(target: str, path: str, cursor: str | None = None) -> bool:
@@ -182,7 +267,7 @@ def endpoint_matches(target: str, path: str, cursor: str | None = None) -> bool:
 
 def verify_run(
     saved: SavedIntegration, config: EventSyncConfig, expected_event: EventType | None,
-    required_version: str, limits: LocalAttemptLimits, *, healthy_regression: bool = False,
+    required_version: str, limits: TrialLimits, *, healthy_regression: bool = False,
 ) -> RunChecks:
     scenario = saved.new_scenario()
     api = scenario.api
@@ -255,7 +340,7 @@ def verify_run(
 
 def run_trial(
     proposal: Proposal, candidate: EventSyncConfig, saved: SavedIntegration,
-    intended_event: EventType | None, required_version: str, limits: LocalAttemptLimits,
+    intended_event: EventType | None, required_version: str, limits: TrialLimits,
     cached: BaselineEvidence | None,
 ) -> TrialResult:
     matched = (

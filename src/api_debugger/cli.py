@@ -18,11 +18,49 @@ def main(argv: list[str] | None = None) -> int:
     mode = investigation.add_mutually_exclusive_group(required=True)
     mode.add_argument("--demo", action="store_true", help="Use the nonbillable seeded Gemini script")
     mode.add_argument("--live", action="store_true", help="Authorize bounded billable Gemini requests")
+    investigation.add_argument(
+        "--save-review", action="store_true",
+        help="Persist a candidate_ready_for_review proposal to PostgreSQL for operator review",
+    )
     smoke = commands.add_parser("eval-smoke", help="Compare paired Phase 4 investigations on the local lab")
     smoke_mode = smoke.add_mutually_exclusive_group(required=True)
     smoke_mode.add_argument("--stub", action="store_true", help="Use the nonbillable scripted Gemini transport")
     smoke_mode.add_argument("--live", action="store_true", help="Authorize bounded billable Gemini requests")
     smoke.add_argument("--max-runs", type=int, help="Total run cap, required for live mode")
+    migrate = commands.add_parser("db-migrate", help="Apply PostgreSQL migrations using OPERATOR_DATABASE_URL")
+    migrate.add_argument("--include-corpus", action="store_true", help="Also ensure the pgvector corpus migration")
+    seed = commands.add_parser("seed-integration", help="Seed a lab integration using OPERATOR_DATABASE_URL")
+    seed.add_argument("--integration", choices=("lab-demo", "lab-secondary"), default="lab-demo")
+    seed.add_argument("--fixture", choices=("events", "pagination", "version"), default="events")
+    seed.add_argument("--scope", default="primary")
+    seed.add_argument("--expected-event", choices=("customer.created", "customer.updated"), default=None)
+    seed.add_argument("--required-version", choices=("v1", "v2"), default=None)
+    seed.add_argument("--reset", action="store_true")
+    review = commands.add_parser("review", help="View, approve/reject, and apply tested configuration proposals")
+    review_sub = review.add_subparsers(dest="review_command", required=True)
+    review_submit = review_sub.add_parser("submit", help="Persist a Phase 4 candidate_ready_for_review report")
+    review_submit.add_argument("--report", required=True, help="JSON report file path, or '-' for stdin")
+    review_list = review_sub.add_parser("list", help="List persisted proposals within the operator's scope")
+    review_list.add_argument("--status", default=None)
+    review_list.add_argument("--limit", type=int, default=20)
+    review_show = review_sub.add_parser("show", help="Inspect a stored proposal diff, evidence, and status")
+    review_show.add_argument("--proposal-ref", required=True)
+    review_show.add_argument("--proposal-revision", type=int, default=1)
+    review_approve = review_sub.add_parser("approve", help="Record operator approval for a proposal revision")
+    review_approve.add_argument("--proposal-ref", required=True)
+    review_approve.add_argument("--proposal-revision", type=int, default=1)
+    review_approve.add_argument("--reason", default=None)
+    review_reject = review_sub.add_parser("reject", help="Reject a proposal revision, preserving diagnosis")
+    review_reject.add_argument("--proposal-ref", required=True)
+    review_reject.add_argument("--proposal-revision", type=int, default=1)
+    review_reject.add_argument("--reason", default=None)
+    review_apply = review_sub.add_parser("apply", help="Apply an approved proposal and verify the saved config")
+    review_apply.add_argument("--proposal-ref", required=True)
+    review_apply.add_argument("--proposal-revision", type=int, default=1)
+    review_apply.add_argument("--operation-id", default=None)
+    review_apply.add_argument("--integration", default=None)
+    review_apply.add_argument("--baseline-revision", default=None)
+    review_apply.add_argument("--candidate-fingerprint", default=None)
     preflight = commands.add_parser("preflight")
     preflight.add_argument("--component", choices=("lab", "worker"), required=True)
     preflight.add_argument("--mode", choices=("deterministic", "live"), required=True)
@@ -41,11 +79,48 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "investigate":
         from api_debugger.investigation_cli import run_investigation_cli
 
-        return run_investigation_cli(args.symptom, demo=args.demo)
+        return run_investigation_cli(args.symptom, demo=args.demo, save_review=args.save_review)
     if args.command == "eval-smoke":
         from api_debugger.phase4_smoke import run_smoke_cli
 
         return run_smoke_cli(live=args.live, max_runs=args.max_runs)
+    if args.command == "db-migrate":
+        from api_debugger.review_cli import run_db_migrate_cli
+
+        return run_db_migrate_cli(include_corpus=args.include_corpus)
+    if args.command == "seed-integration":
+        from api_debugger.review_cli import run_seed_integration_cli
+
+        return run_seed_integration_cli(
+            args.integration, args.fixture, scope=args.scope,
+            expected_event=args.expected_event, required_version=args.required_version, reset=args.reset,
+        )
+    if args.command == "review":
+        from api_debugger.review_cli import (
+            run_review_apply_cli, run_review_decision_cli, run_review_list_cli,
+            run_review_show_cli, run_review_submit_cli,
+        )
+
+        if args.review_command == "submit":
+            return run_review_submit_cli(args.report)
+        if args.review_command == "list":
+            return run_review_list_cli(status=args.status, limit=args.limit)
+        if args.review_command == "show":
+            return run_review_show_cli(args.proposal_ref, proposal_revision=args.proposal_revision)
+        if args.review_command == "approve":
+            return run_review_decision_cli(
+                args.proposal_ref, "approved", proposal_revision=args.proposal_revision, reason=args.reason,
+            )
+        if args.review_command == "reject":
+            return run_review_decision_cli(
+                args.proposal_ref, "rejected", proposal_revision=args.proposal_revision, reason=args.reason,
+            )
+        return run_review_apply_cli(
+            args.proposal_ref, proposal_revision=args.proposal_revision,
+            operation_id=args.operation_id, integration_ref=args.integration,
+            expected_baseline_revision=args.baseline_revision,
+            expected_candidate_fingerprint=args.candidate_fingerprint,
+        )
     report, code = run_preflight(args.component, args.mode, live_probe=args.live_probe, probe=args.probe,
                                  check_dependencies=args.check_dependencies)
     print(json.dumps(report, sort_keys=True))

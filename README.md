@@ -273,3 +273,57 @@ uv run --offline --frozen python -m api_debugger.cli eval-smoke --live --max-run
 The live command uses Gemini over the network even though uv runs offline.
 It reserves attempts and estimated cost through the existing provider adapter.
 A passing isolated candidate is reported as `candidate_ready_for_review`.
+
+## Review, approve, and apply a tested candidate
+
+Apply `deploy/postgres/003-durable-execution.sql` (or run `db-migrate` with
+`OPERATOR_DATABASE_URL`), index the corpus, and seed the target integration
+into `app.integrations`. In local Compose development, all URLs below can point
+to `checkpoint_probe`, keeping `APP_OPERATOR_CREDENTIAL` distinct from
+`MCP_LOCAL_TOKEN`.
+
+```bash
+docker compose up -d --wait postgres
+export OPERATOR_DATABASE_URL=postgresql://checkpoint:checkpoint-local@127.0.0.1:55432/checkpoint_probe
+export DATABASE_URL="$OPERATOR_DATABASE_URL"
+export CORPUS_DATABASE_URL="$OPERATOR_DATABASE_URL"
+export CORPUS_READ_DATABASE_URL="$DATABASE_URL"
+export APP_OPERATOR_CREDENTIAL="$(uv run --offline --frozen python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export APP_OPERATOR_ID=local-operator
+
+uv run --offline --frozen python -m api_debugger.cli db-migrate --include-corpus
+export CORPUS_SNAPSHOT_ID="$(uv run --offline --frozen python -c '
+import json, subprocess, sys
+out = subprocess.check_output([sys.executable, "-m", "api_debugger.cli", "docs-index", "--manifest", "knowledge/manifest.yaml"], text=True)
+print(json.loads(out)["snapshot_id"])
+')"
+uv run --offline --frozen python -m api_debugger.cli seed-integration \
+  --integration lab-demo --fixture events --expected-event customer.updated --required-version v1
+```
+
+Run `serve-mcp` and `investigate --demo` as above (`investigate` and `eval-smoke`
+remain read-only with respect to `app.integrations`; optionally export
+`DATABASE_URL` so runtime reads the current persisted revision). Persist the
+`candidate_ready_for_review` report for review, inspect the diff, approve the
+exact proposal revision, and apply/verify with a stable operation ID:
+
+```bash
+uv run --offline --frozen python -m api_debugger.cli investigate --demo \
+  'Customer updates are missing from the sync. The integration should consume customer.updated.' \
+  > phase4-report.json
+PROPOSAL_REF="$(uv run --offline --frozen python -c '
+import json, subprocess, sys
+out = subprocess.check_output([sys.executable, "-m", "api_debugger.cli", "review", "submit", "--report", "phase4-report.json"], text=True)
+print(json.loads(out)["proposal_ref"])
+')"
+uv run --offline --frozen python -m api_debugger.cli review show --proposal-ref "$PROPOSAL_REF"
+uv run --offline --frozen python -m api_debugger.cli review approve --proposal-ref "$PROPOSAL_REF" --proposal-revision 1
+uv run --offline --frozen python -m api_debugger.cli review apply --proposal-ref "$PROPOSAL_REF" --proposal-revision 1 --operation-id op-webhook-1
+# Replaying the same operation ID returns the stored outcome without re-applying:
+uv run --offline --frozen python -m api_debugger.cli review apply --proposal-ref "$PROPOSAL_REF" --proposal-revision 1 --operation-id op-webhook-1
+```
+
+Use `review reject --proposal-ref ...` to close a proposal while preserving the
+diagnosis. If post-application loopback verification fails, the failure is
+persisted and the previous config is restored as a new revision only when a
+compare-and-swap confirms the applied revision is still current.

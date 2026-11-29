@@ -25,12 +25,22 @@ def config_fingerprint(value: object) -> str:
     return hashlib.sha256(serialized.encode()).hexdigest()
 
 
+def compute_revision(
+    integration_ref: str, fixture_version: str, seed: int, config: EventSyncConfig, seq: int = 1,
+) -> str:
+    payload = config.model_dump(mode="json")
+    if seq == 1:
+        return config_fingerprint([integration_ref, fixture_version, seed, payload])
+    return config_fingerprint([integration_ref, fixture_version, seed, payload, seq])
+
+
 @dataclass(frozen=True)
 class SavedIntegration:
     integration_ref: str
     fixture: FixtureName
     seed: int
     config: EventSyncConfig
+    revision_override: str | None = None
 
     @property
     def fixture_version(self) -> str:
@@ -38,7 +48,9 @@ class SavedIntegration:
 
     @property
     def revision(self) -> str:
-        return config_fingerprint([self.integration_ref, self.fixture_version, self.seed, self.config.model_dump()])
+        if self.revision_override is not None:
+            return self.revision_override
+        return compute_revision(self.integration_ref, self.fixture_version, self.seed, self.config)
 
     def new_scenario(self):
         return SCENARIOS[self.fixture](seed=self.seed)

@@ -1,6 +1,7 @@
 """Local, read-only GenerateContent investigation over authenticated MCP."""
 
 import asyncio
+from collections.abc import Callable
 from contextlib import AsyncExitStack
 from decimal import Decimal
 import json
@@ -357,6 +358,7 @@ def investigation_graph(
     session: ClientSession, catalog: ToolCatalog, client: Client, settings: LiveProbeSettings,
     limits: LocalAttemptLimits, context: RunContext, credential: str, saved: SavedIntegration | None = None,
     *, fixed_evidence: FixedEvidencePlan | None = None,
+    load_integration: Callable[[str, FixtureName], SavedIntegration] = load_saved_integration,
 ):
     patch_tools = [patch_declaration()] if saved else []
     patch_instruction = ""
@@ -572,11 +574,11 @@ def investigation_graph(
         result: dict[str, Any]
         terminal: TerminalReason | None = None
         updates: dict[str, Any] = {"pending_trial": None}
-        current = load_saved_integration(context.integration_ref, saved.fixture)
+        current = load_integration(context.integration_ref, saved.fixture)
         if (proposal.baseline_revision != current.revision or proposal.run_ref != context.run_ref
                 or proposal.integration_ref != context.integration_ref
                 or proposal.corpus_snapshot_id != context.corpus_snapshot_id
-                or proposal.candidate_fingerprint != config_fingerprint(pending.candidate.model_dump())):
+                or proposal.candidate_fingerprint != config_fingerprint(pending.candidate.model_dump(mode="json"))):
             result = dispatch_error("STALE_BASELINE")
             terminal = "trial_failed"
         else:
@@ -638,6 +640,7 @@ def investigation_graph(
 async def investigate(
     symptom: str, connection: InvestigationConnectionSettings, settings: LiveProbeSettings, client: Client,
     *, fixed_evidence: FixedEvidencePlan | None = None, record_evidence: bool = False,
+    load_integration: Callable[[str, FixtureName], SavedIntegration] = load_saved_integration,
 ) -> InvestigationReport:
     symptom = symptom.strip()
     if not symptom or len(symptom) > MAX_SYMPTOM_CHARS:
@@ -674,7 +677,7 @@ async def investigate(
         try:
             metadata = (catalog.tools["get_integration_context"].meta or {}).get(INVESTIGATION_SCOPE_META)
             binding = AuthenticatedBinding.model_validate(metadata)
-            saved = load_saved_integration(context.integration_ref, binding.fixture)
+            saved = load_integration(context.integration_ref, binding.fixture)
             if (binding.integration_ref != context.integration_ref
                     or binding.corpus_snapshot_id != context.corpus_snapshot_id
                     or binding.baseline_revision != saved.revision):
@@ -688,7 +691,8 @@ async def investigate(
         })
         state["context"] = context
         graph = investigation_graph(
-            session, catalog, client, settings, limits, context, credential, saved, fixed_evidence=fixed_evidence,
+            session, catalog, client, settings, limits, context, credential, saved,
+            fixed_evidence=fixed_evidence, load_integration=load_integration,
         )
         completed = await graph.ainvoke(state, {"recursion_limit": 3 * settings.max_model_turns + 3})
         return build_report(cast(InvestigationState, completed))

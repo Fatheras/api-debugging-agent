@@ -5,7 +5,10 @@
     "src/api_debugger/preflight.py",
     "src/api_debugger/cli.py",
     "src/api_debugger/lab",
-    "src/api_debugger/schema_bridge.py"
+    "src/api_debugger/schema_bridge.py",
+    "src/api_debugger/execution_database.py",
+    "src/api_debugger/durable_execution.py",
+    "src/api_debugger/review_cli.py"
   ],
   "pythonVersion": "3.13",
   "venvPath": ".",

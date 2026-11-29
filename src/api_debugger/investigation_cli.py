@@ -8,8 +8,13 @@ from google.oauth2.credentials import Credentials
 import httpx
 from pydantic import ValidationError
 
-from api_debugger.config import InvestigationConnectionSettings, LiveProbeSettings, safe_validation_errors
+from api_debugger.config import (
+    ExecutionDatabaseSettings, InvestigationConnectionSettings, LiveProbeSettings, safe_validation_errors,
+)
+from api_debugger.durable_execution import submit_candidate_for_review
+from api_debugger.execution_database import ExecutionError, load_runtime_integration
 from api_debugger.investigation import MAX_SYMPTOM_CHARS, investigate
+from api_debugger.lab.cases import load_saved_integration
 from api_debugger.live_probe import model_client
 
 DEMO_SYMPTOM = "Customer updates are missing from the sync. The integration should consume customer.updated."
@@ -94,16 +99,24 @@ def demo_settings() -> LiveProbeSettings:
     )
 
 
-def run_investigation_cli(symptom: str, *, demo: bool) -> int:
+def run_investigation_cli(symptom: str, *, demo: bool, save_review: bool = False) -> int:
     if not 0 < len(symptom.strip()) <= MAX_SYMPTOM_CHARS:
         print(json.dumps({"error": "invalid_symptom"}))
         return 1
+    exec_settings: ExecutionDatabaseSettings | None = None
     try:
         connection = InvestigationConnectionSettings.from_environment()
         settings = demo_settings() if demo else LiveProbeSettings.from_environment()
+        if save_review:
+            exec_settings = ExecutionDatabaseSettings.from_environment()
     except ValidationError as error:
         print(json.dumps({"error": "invalid_configuration", "fields": safe_validation_errors(error)}))
         return 1
+
+    loader = (
+        (lambda ref, fixture: load_runtime_integration(ref, fixture, connection.database_url))
+        if connection.database_url is not None else load_saved_integration
+    )
 
     async def run():
         client = (
@@ -112,7 +125,7 @@ def run_investigation_cli(symptom: str, *, demo: bool) -> int:
             if demo else model_client(settings)
         )
         try:
-            return await investigate(symptom, connection, settings, client)
+            return await investigate(symptom, connection, settings, client, load_integration=loader)
         finally:
             await client.aio.aclose()
             client.close()
@@ -122,5 +135,12 @@ def run_investigation_cli(symptom: str, *, demo: bool) -> int:
     except Exception:
         print(json.dumps({"error": "investigation_failed"}))
         return 1
+    if save_review and report.status == "candidate_ready_for_review":
+        assert exec_settings is not None
+        try:
+            submit_candidate_for_review(report, exec_settings)
+        except ExecutionError as error:
+            print(json.dumps({"error": error.code}))
+            return 1
     print(report.model_dump_json(exclude_none=True))
     return int(report.terminal_reason in {"mcp_setup_failed", "scope_mismatch"})

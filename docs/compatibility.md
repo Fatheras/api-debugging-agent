@@ -286,6 +286,18 @@ Frozen targeted pytest over `test_phase4_smoke.py`, `test_investigation.py`,
 `test_schema_bridge_probe.py` reported **38 passed in 10.93s**.
 `git diff --check` exited 0. The live Phase 4 agent-value gate is **not_run**.
 
+### Phase 5 durable review, apply, and verification (2026-11-29)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| Webhook happy path, replay, and operation conflicts | passed | `db-migrate`, `seed-integration`, read-only `serve-mcp`, `investigate --demo`, `review submit`, `review list/show`, `review approve`, and `review apply` ran against PostgreSQL 16.16 and loopback HTTP (`customer.created` → `customer.updated`). Investigation left `app.integrations` untouched; approval bound operator identity, timestamp, proposal revision, and fingerprint; apply updated `app.integrations` atomically; loopback verification recorded `resolved_verified`; replay reused the stored result (`replayed=true`); differing inputs on the same `operation_id` returned `OPERATION_CONFLICT`. |
+| Supported proposal families | passed | Paired stub investigations for `version` (`records_path`: `customers` → `data.customers`, preserving `v2`) and `pagination` (`continuation_token_field`: `continuation_token` → `next_cursor`) persisted, approved, applied, and passed post-apply loopback verification. |
+| Rejection, authorization scope, stale baseline, and tampering | passed | Rejection closed the proposal with diagnosis and citations preserved; secondary-scope credentials were rejected (`NOT_AUTHORIZED`) on show/approve/reject/apply; pre-approval apply returned `APPROVAL_REQUIRED`; intervening baseline edits and DB proposal tampering failed inside the write transaction (`STALE_BASELINE`, `PROPOSAL_FINGERPRINT_MISMATCH`). |
+| Failed verification, guarded CAS restore, and pending-verification retry | passed | Budget-exhausted and loopback invariant failures (`SAVED_CHECKS_FAILED`) restored the prior config as a new revision (`config_seq=3`) via CAS; an intervening edit during verification blocked restore and marked `needs_operator_attention`; a crash after apply commit resumed pending verification without re-applying the config. |
+| Offline checks and static types | passed | `pyright --project pyrightconfig.json` reported **0 errors, 0 warnings, 0 informations**; `-m offline` (`175 passed`) verified operator auth/scope settings, diff reconstruction, fingerprints, and canary redaction with networking disabled. |
+| Focused local Postgres and loopback integration checks | passed | `tests/integration/test_durable_execution.py`, `test_investigation.py`, `test_investigation_trials.py`, and `test_observation_mcp.py` reported **37 passed**; `git diff --check` exited 0. |
+| Live Vertex probes, full adaptive-vs-fixed eval, and Phase 5 next-slice items | not_run | Kept out of this slice by scope. Worker scheduling (`SKIP LOCKED`), graph interrupt/resume, confirmed-stop worker recovery, and restricted runtime SQL roles/grants remain `not_run`. |
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in

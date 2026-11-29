@@ -1,0 +1,248 @@
+"""Local PostgreSQL connections, migrations, and read-only integration loading."""
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Literal, LiteralString, cast
+
+import psycopg
+from psycopg.conninfo import conninfo_to_dict
+from psycopg.rows import DictRow, dict_row
+from psycopg.types.json import Jsonb
+from pydantic import SecretStr
+
+from api_debugger.lab.cases import (
+    SEEDS, EventType, FixtureName, SavedIntegration, compute_revision, load_saved_integration,
+)
+from api_debugger.lab.customer_client import EventSyncConfig
+
+MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "deploy" / "postgres"
+
+
+class ExecutionError(RuntimeError):
+    """Fixed error classification without DSNs, credentials, or raw SQL errors."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+@contextmanager
+def execution_connection(url: SecretStr, *, read_only: bool = False) -> Iterator[psycopg.Connection[DictRow]]:
+    dsn = url.get_secret_value()
+    try:
+        options = conninfo_to_dict(dsn)
+    except psycopg.Error:
+        raise ExecutionError("INVALID_DATABASE_URL") from None
+    host = options.get("host")
+    if (host not in ("127.0.0.1", "localhost", "::1") or "hostaddr" in options or "service" in options
+            or not options.get("user") or not options.get("dbname")):
+        raise ExecutionError("INVALID_DATABASE_URL")
+
+    try:
+        conn = psycopg.Connection[DictRow].connect(
+            dsn,
+            hostaddr="::1" if host == "::1" else "127.0.0.1",
+            autocommit=True,
+            connect_timeout=3,
+            row_factory=dict_row,
+        )
+    except psycopg.Error:
+        raise ExecutionError("DATABASE_UNAVAILABLE") from None
+
+    with conn:
+        conn.execute("SET search_path TO pg_catalog, app, public")
+        if read_only:
+            conn.execute("SET default_transaction_read_only TO on")
+            conn.execute("SET statement_timeout TO '3000ms'")
+        try:
+            yield conn
+        except ExecutionError:
+            raise
+        except psycopg.errors.UndefinedTable:
+            raise ExecutionError("MIGRATION_REQUIRED") from None
+        except psycopg.Error:
+            raise ExecutionError("DATABASE_ERROR") from None
+
+
+def apply_durable_execution_migrations(url: SecretStr, *, include_corpus: bool = False) -> dict[str, object]:
+    applied: list[str] = []
+    with execution_connection(url) as conn:
+        has_vector = conn.execute(
+            "SELECT 1 FROM pg_extension WHERE extname = 'vector'",
+        ).fetchone() is not None
+        if include_corpus or has_vector:
+            corpus_sql = MIGRATIONS_DIR / "002-corpus.sql"
+            conn.execute(cast(LiteralString, corpus_sql.read_text()))
+            applied.append(corpus_sql.name)
+        durable_sql = MIGRATIONS_DIR / "003-durable-execution.sql"
+        conn.execute(cast(LiteralString, durable_sql.read_text()))
+        applied.append(durable_sql.name)
+    return {"status": "passed", "migrations_applied": applied}
+
+
+def seed_integration(
+    url: SecretStr,
+    integration_ref: str,
+    fixture: FixtureName,
+    *,
+    authorized_scope: str = "primary",
+    expected_event: EventType | None = None,
+    required_api_version: Literal["v1", "v2"] | None = None,
+    reset: bool = False,
+) -> dict[str, object]:
+    if integration_ref not in SEEDS:
+        raise ExecutionError("UNKNOWN_INTEGRATION")
+    base = load_saved_integration(integration_ref, fixture)
+    req_version = required_api_version or base.config.pagination.api_version
+    if req_version != base.config.pagination.api_version:
+        raise ExecutionError("REQUIRED_VERSION_MISMATCH")
+    config_dict = base.config.model_dump(mode="json")
+
+    with execution_connection(url) as conn:
+        try:
+            with conn.transaction():
+                existing = conn.execute(
+                    "SELECT * FROM app.integrations WHERE integration_ref = %s FOR UPDATE",
+                    (integration_ref,),
+                ).fetchone()
+                if existing is not None:
+                    rev1 = compute_revision(integration_ref, base.fixture_version, base.seed, base.config, seq=1)
+                    if (
+                        not reset
+                        and existing["fixture"] == fixture
+                        and existing["authorized_scope"] == authorized_scope
+                        and existing["required_api_version"] == req_version
+                        and existing["expected_event"] == expected_event
+                        and existing["config_seq"] == 1
+                        and existing["config_revision"] == rev1
+                    ):
+                        return {
+                            "status": "passed",
+                            "integration_ref": integration_ref,
+                            "authorized_scope": authorized_scope,
+                            "fixture": fixture,
+                            "fixture_version": base.fixture_version,
+                            "config_seq": 1,
+                            "config_revision": rev1,
+                            "reused": True,
+                        }
+                    if not reset:
+                        raise ExecutionError("INTEGRATION_ALREADY_EXISTS")
+                    new_seq = int(existing["config_seq"]) + 1
+                    new_rev = compute_revision(
+                        integration_ref, base.fixture_version, base.seed, base.config, seq=new_seq,
+                    )
+                    conn.execute(
+                        """
+                        UPDATE app.integrations
+                        SET authorized_scope = %s,
+                            fixture = %s,
+                            fixture_version = %s,
+                            seed = %s,
+                            required_api_version = %s,
+                            expected_event = %s,
+                            config = %s,
+                            config_seq = %s,
+                            config_revision = %s,
+                            updated_at = clock_timestamp()
+                        WHERE integration_ref = %s
+                        """,
+                        (
+                            authorized_scope, fixture, base.fixture_version, base.seed,
+                            req_version, expected_event, Jsonb(config_dict),
+                            new_seq, new_rev, integration_ref,
+                        ),
+                    )
+                    conn.execute(
+                        """
+                        INSERT INTO app.integration_revisions
+                        (integration_ref, config_seq, config_revision, fixture_version, config, source_operation_id)
+                        VALUES (%s, %s, %s, %s, %s, NULL)
+                        """,
+                        (integration_ref, new_seq, new_rev, base.fixture_version, Jsonb(config_dict)),
+                    )
+                    return {
+                        "status": "passed",
+                        "integration_ref": integration_ref,
+                        "authorized_scope": authorized_scope,
+                        "fixture": fixture,
+                        "fixture_version": base.fixture_version,
+                        "config_seq": new_seq,
+                        "config_revision": new_rev,
+                        "reused": False,
+                        "reset": True,
+                    }
+
+                rev1 = compute_revision(integration_ref, base.fixture_version, base.seed, base.config, seq=1)
+                conn.execute(
+                    """
+                    INSERT INTO app.integrations
+                    (integration_ref, authorized_scope, fixture, fixture_version, seed,
+                     required_api_version, expected_event, config, config_seq, config_revision)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 1, %s)
+                    """,
+                    (
+                        integration_ref, authorized_scope, fixture, base.fixture_version, base.seed,
+                        req_version, expected_event, Jsonb(config_dict), rev1,
+                    ),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO app.integration_revisions
+                    (integration_ref, config_seq, config_revision, fixture_version, config, source_operation_id)
+                    VALUES (%s, 1, %s, %s, %s, NULL)
+                    """,
+                    (integration_ref, rev1, base.fixture_version, Jsonb(config_dict)),
+                )
+                return {
+                    "status": "passed",
+                    "integration_ref": integration_ref,
+                    "authorized_scope": authorized_scope,
+                    "fixture": fixture,
+                    "fixture_version": base.fixture_version,
+                    "config_seq": 1,
+                    "config_revision": rev1,
+                    "reused": False,
+                }
+        except psycopg.errors.UndefinedTable:
+            raise ExecutionError("MIGRATION_REQUIRED") from None
+
+
+def load_db_integration_readonly(url: SecretStr, integration_ref: str) -> tuple[SavedIntegration, dict[str, Any]] | None:
+    try:
+        with execution_connection(url, read_only=True) as conn:
+            row = conn.execute(
+                "SELECT * FROM app.integrations WHERE integration_ref = %s",
+                (integration_ref,),
+            ).fetchone()
+    except ExecutionError as error:
+        if error.code == "MIGRATION_REQUIRED":
+            return None
+        raise
+    if row is None:
+        return None
+    config = EventSyncConfig.model_validate(row["config"])
+    saved = SavedIntegration(
+        integration_ref=row["integration_ref"],
+        fixture=row["fixture"],
+        seed=int(row["seed"]),
+        config=config,
+        revision_override=row["config_revision"],
+    )
+    return saved, row
+
+
+def load_runtime_integration(
+    integration_ref: str, fixture: FixtureName, database_url: SecretStr | None = None,
+) -> SavedIntegration:
+    """Read-only saved integration loader shared by serve-mcp and investigate."""
+    if database_url is None:
+        return load_saved_integration(integration_ref, fixture)
+    loaded = load_db_integration_readonly(database_url, integration_ref)
+    if loaded is None:
+        return load_saved_integration(integration_ref, fixture)
+    saved, _ = loaded
+    if saved.fixture != fixture:
+        raise ValueError("integration fixture mismatch")
+    return saved

@@ -28,7 +28,8 @@ from starlette.types import Message, Receive, Scope, Send
 
 from api_debugger.config import LocalMCPSettings
 from api_debugger.corpus_sources import CorpusError
-from api_debugger.lab.cases import FixtureName, SavedIntegration, load_saved_integration
+from api_debugger.execution_database import load_runtime_integration
+from api_debugger.lab.cases import FixtureName, SavedIntegration
 from api_debugger.lab.customer_api import ObservedRoute, RequestObservation
 from api_debugger.lab.observations import (
     DeliveryObservation, IntegrationObservation, run_local_probe, run_local_sync, run_seeded_client,
@@ -141,10 +142,14 @@ class IntegrationScope:
     diagnostic_lock: Lock = field(default_factory=Lock)
     corpus_scopes: tuple[str, ...] = ("public",)
     fixture: FixtureName = "events"
+    revision_override: str | None = None
 
     @property
     def saved(self) -> SavedIntegration:
-        return SavedIntegration(self.snapshot.integration_ref, self.fixture, self.seed, self.snapshot.config)
+        return SavedIntegration(
+            self.snapshot.integration_ref, self.fixture, self.seed, self.snapshot.config,
+            revision_override=self.revision_override,
+        )
 
 
 def request_metadata(row: RequestObservation) -> dict[str, object]:
@@ -496,15 +501,18 @@ def serve_local_mcp() -> int:
             from api_debugger.corpus_retrieval import CorpusRetriever
 
             corpus = CorpusRetriever(settings)
-        primary = load_saved_integration("lab-demo", settings.mcp_primary_fixture)
+        primary = load_runtime_integration("lab-demo", settings.mcp_primary_fixture, settings.database_url)
         scopes = {settings.mcp_local_token.get_secret_value(): IntegrationScope(
-            primary.observe(), primary.seed, corpus_scopes=settings.mcp_primary_corpus_scopes, fixture=primary.fixture,
+            primary.observe(), primary.seed, corpus_scopes=settings.mcp_primary_corpus_scopes,
+            fixture=primary.fixture, revision_override=primary.revision,
         )}
         if settings.mcp_secondary_token is not None:
-            secondary = load_saved_integration("lab-secondary", settings.mcp_secondary_fixture)
+            secondary = load_runtime_integration(
+                "lab-secondary", settings.mcp_secondary_fixture, settings.database_url,
+            )
             scopes[settings.mcp_secondary_token.get_secret_value()] = IntegrationScope(
                 secondary.observe(), secondary.seed, corpus_scopes=settings.mcp_secondary_corpus_scopes,
-                fixture=secondary.fixture,
+                fixture=secondary.fixture, revision_override=secondary.revision,
             )
         config = loopback_config(observation_app(scopes, corpus), settings.mcp_port, standalone=True)
         uvicorn.Server(config).run()

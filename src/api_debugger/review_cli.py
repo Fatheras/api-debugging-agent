@@ -1,0 +1,144 @@
+"""Operator and migration CLI commands for durable proposal review and execution."""
+
+from collections.abc import Callable
+import json
+from pathlib import Path
+import sys
+from typing import Literal
+
+from pydantic import SecretStr, ValidationError
+
+from api_debugger.config import (
+    ExecutionDatabaseSettings, OperatorAuthSettings, OperatorDatabaseSettings, safe_validation_errors,
+)
+from api_debugger.durable_execution import (
+    Decision, apply_approved_proposal, get_proposal_for_review, list_review_proposals,
+    record_proposal_decision, submit_candidate_for_review,
+)
+from api_debugger.execution_database import (
+    ExecutionError, apply_durable_execution_migrations, seed_integration,
+)
+from api_debugger.investigation import InvestigationReport
+from api_debugger.lab.cases import EventType, FixtureName
+
+
+def _run_json_cli(fn: Callable[[], tuple[str, int]]) -> int:
+    try:
+        output, code = fn()
+    except ValidationError as error:
+        print(json.dumps({"status": "failed", "error": "invalid_configuration", "fields": safe_validation_errors(error)}))
+        return 1
+    except ExecutionError as error:
+        print(json.dumps({"status": "failed", "error": error.code}))
+        return 1
+    print(output)
+    return code
+
+
+def _operator_context() -> tuple[OperatorAuthSettings, SecretStr]:
+    settings = OperatorAuthSettings.from_environment()
+    return settings, (settings.app_operator_bearer_token or settings.app_operator_credential)
+
+
+def run_db_migrate_cli(*, include_corpus: bool = False) -> int:
+    def action() -> tuple[str, int]:
+        settings = OperatorDatabaseSettings.from_environment()
+        result = apply_durable_execution_migrations(settings.operator_database_url, include_corpus=include_corpus)
+        return json.dumps(result, sort_keys=True), 0
+
+    return _run_json_cli(action)
+
+
+def run_seed_integration_cli(
+    integration_ref: str,
+    fixture: FixtureName,
+    *,
+    scope: str = "primary",
+    expected_event: EventType | None = None,
+    required_version: Literal["v1", "v2"] | None = None,
+    reset: bool = False,
+) -> int:
+    def action() -> tuple[str, int]:
+        settings = OperatorDatabaseSettings.from_environment()
+        result = seed_integration(
+            settings.operator_database_url, integration_ref, fixture,
+            authorized_scope=scope, expected_event=expected_event,
+            required_api_version=required_version, reset=reset,
+        )
+        return json.dumps(result, sort_keys=True), 0
+
+    return _run_json_cli(action)
+
+
+def run_review_submit_cli(report_path: str) -> int:
+    def action() -> tuple[str, int]:
+        settings = ExecutionDatabaseSettings.from_environment()
+        try:
+            raw = sys.stdin.read() if report_path == "-" else Path(report_path).read_text(encoding="utf-8")
+            report = InvestigationReport.model_validate_json(raw)
+        except (OSError, UnicodeDecodeError, ValueError):
+            raise ExecutionError("INVALID_INVESTIGATION_REPORT") from None
+        result = submit_candidate_for_review(report, settings)
+        return result.model_dump_json(exclude_none=True), 0
+
+    return _run_json_cli(action)
+
+
+def run_review_list_cli(*, status: str | None = None, limit: int = 20) -> int:
+    def action() -> tuple[str, int]:
+        settings, credential = _operator_context()
+        rows = list_review_proposals(credential=credential, settings=settings, status=status, limit=limit)
+        return json.dumps({"status": "ok", "proposals": rows}, sort_keys=True), 0
+
+    return _run_json_cli(action)
+
+
+def run_review_show_cli(proposal_ref: str, *, proposal_revision: int = 1) -> int:
+    def action() -> tuple[str, int]:
+        settings, credential = _operator_context()
+        view = get_proposal_for_review(
+            proposal_ref, proposal_revision=proposal_revision, credential=credential, settings=settings,
+        )
+        return view.model_dump_json(exclude_none=True), 0
+
+    return _run_json_cli(action)
+
+
+def run_review_decision_cli(
+    proposal_ref: str,
+    decision: Decision,
+    *,
+    proposal_revision: int = 1,
+    reason: str | None = None,
+) -> int:
+    def action() -> tuple[str, int]:
+        settings, credential = _operator_context()
+        record = record_proposal_decision(
+            proposal_ref, decision, proposal_revision=proposal_revision,
+            credential=credential, settings=settings, reason=reason,
+        )
+        return record.model_dump_json(exclude_none=True), 0
+
+    return _run_json_cli(action)
+
+
+def run_review_apply_cli(
+    proposal_ref: str,
+    *,
+    proposal_revision: int = 1,
+    operation_id: str | None = None,
+    integration_ref: str | None = None,
+    expected_baseline_revision: str | None = None,
+    expected_candidate_fingerprint: str | None = None,
+) -> int:
+    def action() -> tuple[str, int]:
+        settings, credential = _operator_context()
+        outcome = apply_approved_proposal(
+            proposal_ref, proposal_revision=proposal_revision, operation_id=operation_id,
+            integration_ref=integration_ref, expected_baseline_revision=expected_baseline_revision,
+            expected_candidate_fingerprint=expected_candidate_fingerprint,
+            credential=credential, settings=settings,
+        )
+        return outcome.model_dump_json(exclude_none=True), int(outcome.status != "resolved_verified")
+
+    return _run_json_cli(action)

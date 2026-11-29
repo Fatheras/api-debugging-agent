@@ -67,6 +67,7 @@ class LocalMCPSettings(CorpusReadSettings):
     mcp_secondary_corpus_scopes: tuple[CorpusScope, ...] = ("public",)
     mcp_primary_fixture: FixtureName = "events"
     mcp_secondary_fixture: FixtureName = "events"
+    database_url: SecretStr | None = None
 
     @field_validator("mcp_local_token", "mcp_secondary_token")
     @classmethod
@@ -120,6 +121,58 @@ class CorpusIndexSettings(CommonSettings):
     corpus_database_url: SecretStr
 
 
+class OperatorDatabaseSettings(CommonSettings):
+    """Owner/operator database configuration for schema migration and seeding."""
+
+    operator_database_url: SecretStr
+
+
+class ExecutionDatabaseSettings(CommonSettings):
+    """Application database configuration for durable review and execution."""
+
+    database_url: SecretStr
+
+
+class OperatorAuthSettings(ExecutionDatabaseSettings):
+    """Operator authentication and verification ceilings for review/apply commands."""
+
+    app_operator_credential: SecretStr
+    app_operator_bearer_token: SecretStr | None = None
+    app_operator_id: Identifier = "local-operator"
+    app_operator_scopes: tuple[CorpusScope, ...] = ("primary",)
+    app_secondary_operator_credential: SecretStr | None = None
+    app_secondary_operator_id: Identifier = "secondary-operator"
+    app_secondary_operator_scopes: tuple[CorpusScope, ...] = ("secondary",)
+    mcp_local_token: SecretStr | None = None
+    mcp_secondary_token: SecretStr | None = None
+    mcp_service_credential: SecretStr | None = None
+    max_lab_http_requests: Count = 100
+    max_active_seconds: Annotated[float, Field(gt=0, le=86_400)] = 300.0
+    probe_request_timeout_seconds: Annotated[float, Field(gt=0, le=60)] = 10.0
+
+    @field_validator("app_operator_credential", "app_secondary_operator_credential")
+    @classmethod
+    def operator_bearer_token(cls, value: SecretStr | None) -> SecretStr | None:
+        return LocalMCPSettings.local_bearer_token(value)
+
+    @model_validator(mode="after")
+    def distinct_operator_credentials(self) -> Self:
+        if (self.app_secondary_operator_credential is not None
+                and self.app_operator_credential == self.app_secondary_operator_credential):
+            raise ValueError("duplicate operator credential")
+        if self.app_operator_id == self.app_secondary_operator_id:
+            raise ValueError("duplicate operator identity")
+        mcp_tokens = {
+            token.get_secret_value()
+            for token in (self.mcp_local_token, self.mcp_secondary_token, self.mcp_service_credential)
+            if token is not None
+        }
+        for credential in (self.app_operator_credential, self.app_secondary_operator_credential):
+            if credential is not None and credential.get_secret_value() in mcp_tokens:
+                raise ValueError("operator credential must be distinct from MCP credential")
+        return self
+
+
 class InvestigationConnectionSettings(LocalDependencySettings):
     """Explicit run scope matched against authenticated MCP discovery."""
 
@@ -129,6 +182,7 @@ class InvestigationConnectionSettings(LocalDependencySettings):
     corpus_snapshot_id: SnapshotID
     investigation_expected_event: EventType | None = None
     investigation_required_api_version: Literal["v1", "v2"] | None = None
+    database_url: SecretStr | None = None
 
 
 class LiveWorkerSettings(CommonSettings):
