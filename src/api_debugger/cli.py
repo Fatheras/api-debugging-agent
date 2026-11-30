@@ -11,6 +11,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="api-debugger")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("serve-mcp", help="Serve read-only local lab observations over MCP")
+    api = commands.add_parser("serve-api", help="Serve the private investigation API over loopback")
+    api.add_argument("--port", type=int, default=8000)
     index = commands.add_parser("docs-index", help="Index and publish the approved local corpus")
     index.add_argument("--manifest", type=Path, required=True)
     investigation = commands.add_parser("investigate", help="Investigate a symptom over local MCP")
@@ -107,6 +109,12 @@ def main(argv: list[str] | None = None) -> int:
     preflight.add_argument("--check-dependencies", action="store_true")
     preflight.add_argument("--probe", choices=("round-trip", "structured-output", "checkpoint-restart"))
     args = parser.parse_args(argv)
+    if args.command == "serve-api":
+        from api_debugger.console_api import serve_local_api
+
+        if not 1 <= args.port <= 65535:
+            api.error("--port must be between 1 and 65535")
+        return serve_local_api(args.port)
     if args.command == "serve-mcp":
         from api_debugger.mcp_server import serve_local_mcp
 

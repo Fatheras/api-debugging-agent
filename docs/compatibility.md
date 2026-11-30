@@ -402,6 +402,18 @@ See the [admission investigation and validation commands](../eval/phase6-budget-
 
 See the [follow-up report and reproduction commands](../eval/phase6-follow-up/REPORT.md).
 
+### Phase 7 local investigation API (2026-11-29)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| Seeded HTTP investigation | passed | Real loopback FastAPI and MCP, local PostgreSQL, and the Gemini stub. The worker published a clarification and the exact `/event_type` diff. After HTTP approval the worker saved the corrected revision, passed the saved-config and regression checks, and published a `resolved_verified` report. The API served the stored verification by its run-qualified evidence ID. |
+| Request replay and authorization | passed | Concurrent approval submissions and replay after an API restart referenced one approval and left one review job. Stale and conflicting submissions returned HTTP 409. The restricted operator received HTTP 403 on the primary run and its artifacts, and the MCP credential received HTTP 401 on the application API. |
+| Health endpoints | passed | Liveness responded over loopback. Readiness passed with the migrated local database and authenticated MCP scope and returned HTTP 503 with MCP stopped. The readiness checks made no inference requests. |
+| Focused local checks | passed | **150 tests passed in 126.51s** across the HTTP console, worker, recovery, durable review and preflight. Deterministic lab preflight, targeted Pyright, the offline uv lock check, and `git diff --check` passed. |
+| Live provider and cloud checks | not_run | The HTTP flow used the seeded local worker and Gemini stub. |
+
+See the [local API startup and endpoint contract](../README.md#serve-the-local-investigation-api).
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in

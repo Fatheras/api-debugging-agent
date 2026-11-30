@@ -107,6 +107,9 @@ class OperationSummary(BaseModel):
     restore_status: RestoreOutcome | None = None
     applied_at: datetime | None = None
     completed_at: datetime | None = None
+    verification_deadline: datetime | None = None
+    verification_http_limit: int | None = None
+    verification_requests: int | None = None
 
 
 class VerificationRecord(BaseModel):
@@ -326,6 +329,14 @@ def _validate_candidate_report(report: InvestigationReport) -> tuple[Proposal, T
     return proposal, trial
 
 
+def review_candidate(report: InvestigationReport) -> Proposal | None:
+    """Return the exact tested proposal referenced by the saved review report."""
+    if report.status != "candidate_ready_for_review":
+        return None
+    proposal, _ = _validate_candidate_report(report)
+    return proposal
+
+
 def submit_candidate_for_review(
     report: InvestigationReport,
     settings: ExecutionDatabaseSettings,
@@ -540,6 +551,9 @@ def _build_review_view(
             restore_status=op_row["restore_status"],
             applied_at=op_row["applied_at"],
             completed_at=op_row["completed_at"],
+            verification_deadline=op_row["verification_deadline"],
+            verification_http_limit=op_row["verification_http_limit"],
+            verification_requests=op_row["verification_requests"] if op_row["verification_http_limit"] is not None else None,
         )
         if op_row is not None else None
     )
@@ -606,40 +620,49 @@ def get_proposal_for_review(
     settings: OperatorAuthSettings,
 ) -> ReviewProposalView:
     principal = authenticate_operator(credential, settings)
-    with execution_connection(settings.database_url, read_only=True) as conn:
-        prop_row = conn.execute(
-            "SELECT * FROM app.proposals WHERE proposal_ref = %s AND proposal_revision = %s",
-            (proposal_ref, proposal_revision),
-        ).fetchone()
-        if prop_row is None:
-            raise ExecutionError("NOT_FOUND")
-        if prop_row["authorized_scope"] not in principal.allowed_scopes:
-            raise ExecutionError("NOT_AUTHORIZED")
+    with execution_connection(settings.database_url, read_only=True) as conn, conn.transaction():
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        return read_proposal_for_review(conn, proposal_ref, proposal_revision, principal)
+
+
+def read_proposal_for_review(
+    conn: psycopg.Connection[DictRow], proposal_ref: str, proposal_revision: int, principal: OperatorPrincipal,
+    *, run_row: DictRow | None = None,
+) -> ReviewProposalView:
+    prop_row = conn.execute(
+        "SELECT * FROM app.proposals WHERE proposal_ref = %s AND proposal_revision = %s",
+        (proposal_ref, proposal_revision),
+    ).fetchone()
+    if prop_row is None or (run_row is not None and run_row["run_ref"] != prop_row["run_ref"]):
+        raise ExecutionError("NOT_FOUND")
+    if prop_row["authorized_scope"] not in principal.allowed_scopes:
+        raise ExecutionError("NOT_AUTHORIZED")
+    if run_row is None:
         run_row = conn.execute("SELECT * FROM app.runs WHERE run_ref = %s", (prop_row["run_ref"],)).fetchone()
-        int_row = conn.execute(
-            "SELECT * FROM app.integrations WHERE integration_ref = %s", (prop_row["integration_ref"],),
+    int_row = conn.execute(
+        "SELECT * FROM app.integrations WHERE integration_ref = %s", (prop_row["integration_ref"],),
+    ).fetchone()
+    assert run_row is not None and int_row is not None
+    approval_row = conn.execute(
+        "SELECT * FROM app.approvals WHERE proposal_ref = %s AND proposal_revision = %s",
+        (proposal_ref, proposal_revision),
+    ).fetchone()
+    op_row = conn.execute(
+        """
+        SELECT * FROM app.operations
+        WHERE proposal_ref = %s AND proposal_revision = %s
+        ORDER BY created_at DESC LIMIT 1
+        """,
+        (proposal_ref, proposal_revision),
+    ).fetchone()
+    verif_row = (
+        conn.execute(
+            "SELECT * FROM app.verification_results WHERE operation_id = %s",
+            (op_row["operation_id"],),
         ).fetchone()
-        assert run_row is not None and int_row is not None
-        approval_row = conn.execute(
-            "SELECT * FROM app.approvals WHERE proposal_ref = %s AND proposal_revision = %s",
-            (proposal_ref, proposal_revision),
-        ).fetchone()
-        op_row = conn.execute(
-            """
-            SELECT * FROM app.operations
-            WHERE proposal_ref = %s AND proposal_revision = %s
-            ORDER BY created_at DESC LIMIT 1
-            """,
-            (proposal_ref, proposal_revision),
-        ).fetchone()
-        verif_row = (
-            conn.execute(
-                "SELECT * FROM app.verification_results WHERE operation_id = %s",
-                (op_row["operation_id"],),
-            ).fetchone()
-            if op_row is not None else None
-        )
-        return _build_review_view(prop_row, run_row, int_row, approval_row, op_row, verif_row)
+        if op_row is not None else None
+    )
+    return _build_review_view(prop_row, run_row, int_row, approval_row, op_row, verif_row)
 
 
 def list_review_proposals(
@@ -722,17 +745,22 @@ def record_proposal_decision(
     credential: SecretStr,
     settings: OperatorAuthSettings,
     reason: str | None = None,
+    expected_run_ref: str | None = None,
+    request_connection: psycopg.Connection[DictRow] | None = None,
 ) -> ApprovalRecord:
     """Record authenticated operator approval or rejection for an exact proposal revision."""
     principal = authenticate_operator(credential, settings)
     cleaned_reason = reason.strip() if reason is not None and reason.strip() else None
 
     error_to_raise: str | None = None
-    with execution_connection(settings.database_url) as conn, conn.transaction():
+    database = execution_connection(settings.database_url) if request_connection is None else nullcontext(request_connection)
+    with database as conn, conn.transaction():
         prop_row = conn.execute(
             "SELECT * FROM app.proposals WHERE proposal_ref = %s AND proposal_revision = %s FOR UPDATE",
             (proposal_ref, proposal_revision),
         ).fetchone()
+        if expected_run_ref is not None and (prop_row is None or prop_row["run_ref"] != expected_run_ref):
+            raise ExecutionError("STALE_REVIEW")
         if prop_row is None:
             raise ExecutionError("NOT_FOUND")
         if prop_row["authorized_scope"] not in principal.allowed_scopes:
@@ -742,6 +770,14 @@ def record_proposal_decision(
             "SELECT * FROM app.integrations WHERE integration_ref = %s FOR UPDATE", (prop_row["integration_ref"],),
         ).fetchone()
         assert run_row is not None and int_row is not None
+        if expected_run_ref is not None:
+            if run_row["authorized_scope"] not in principal.allowed_scopes:
+                raise ExecutionError("NOT_AUTHORIZED")
+            if int_row["authorized_scope"] != run_row["authorized_scope"]:
+                raise ExecutionError("STALE_REVIEW")
+            current = review_candidate(InvestigationReport.model_validate(run_row["report"]))
+            if current is None or (current.proposal_ref, current.proposal_revision) != (proposal_ref, proposal_revision):
+                raise ExecutionError("STALE_REVIEW")
 
         durable = conn.execute(
             "SELECT 1 FROM app.investigation_threads WHERE run_ref = %s", (prop_row["run_ref"],),

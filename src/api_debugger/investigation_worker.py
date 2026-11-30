@@ -1,8 +1,8 @@
 """PostgreSQL-backed execution of the seeded, nonbillable investigation."""
 
 import asyncio
-from collections.abc import Callable
-from contextlib import AsyncExitStack
+from collections.abc import Callable, Iterator
+from contextlib import AsyncExitStack, contextmanager, nullcontext
 import time
 from typing import cast
 from uuid import UUID, uuid4
@@ -48,7 +48,7 @@ CHECKPOINT_TYPES = (
 
 def enqueue_investigation(
     symptom: str, connection: InvestigationConnectionSettings, settings: OperatorAuthSettings,
-    principal: OperatorPrincipal,
+    principal: OperatorPrincipal, *, request_connection: Connection[DictRow] | None = None,
 ) -> str:
     symptom = symptom.strip()
     if not 0 < len(symptom) <= MAX_SYMPTOM_CHARS:
@@ -59,7 +59,8 @@ def enqueue_investigation(
     ) if value is not None and value.get_secret_value()))
     budget = demo_settings(max_model_turns=4)
     run_ref = f"run-{uuid4().hex}"
-    with execution_connection(settings.database_url) as conn, conn.transaction():
+    database = execution_connection(settings.database_url) if request_connection is None else nullcontext(request_connection)
+    with database as conn, conn.transaction():
         integration = conn.execute(
             "SELECT * FROM app.integrations WHERE integration_ref = %s FOR SHARE",
             (connection.investigation_integration_ref,),
@@ -94,7 +95,7 @@ def enqueue_investigation(
     return run_ref
 
 
-def _run_row(
+def authorized_run_row(
     conn: Connection[DictRow], run_ref: str, principal: OperatorPrincipal, *, lock: bool = False,
 ) -> DictRow:
     query = """
@@ -110,12 +111,19 @@ def _run_row(
     return row
 
 
+@contextmanager
+def read_queued_run(
+    run_ref: str, settings: OperatorAuthSettings, principal: OperatorPrincipal,
+) -> Iterator[tuple[Connection[DictRow], DictRow]]:
+    with execution_connection(settings.database_url, read_only=True) as conn, conn.transaction():
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        yield conn, authorized_run_row(conn, run_ref, principal)
+
+
 def investigation_status(
     run_ref: str, settings: OperatorAuthSettings, principal: OperatorPrincipal,
 ) -> dict:
-    with execution_connection(settings.database_url, read_only=True) as conn, conn.transaction():
-        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-        run = _run_row(conn, run_ref, principal)
+    with read_queued_run(run_ref, settings, principal) as (conn, run):
         jobs = conn.execute(
             "SELECT job_id, kind, status, worker_id, worker_pid, claim_id, claimed_at, operation_id, recovery_error FROM app.jobs "
             "WHERE run_ref = %s ORDER BY queued_at, job_id",
@@ -138,10 +146,11 @@ def investigation_status(
 
 def submit_clarification(
     run_ref: str, question_id: str, event: EventType, settings: OperatorAuthSettings,
-    principal: OperatorPrincipal,
+    principal: OperatorPrincipal, *, request_connection: Connection[DictRow] | None = None,
 ) -> dict:
-    with execution_connection(settings.database_url) as conn, conn.transaction():
-        run = _run_row(conn, run_ref, principal, lock=True)
+    database = execution_connection(settings.database_url) if request_connection is None else nullcontext(request_connection)
+    with database as conn, conn.transaction():
+        run = authorized_run_row(conn, run_ref, principal, lock=True)
         existing = conn.execute(
             "SELECT job_id, reply, operator_id FROM app.jobs WHERE run_ref = %s AND question_id = %s",
             (run_ref, question_id),
@@ -179,7 +188,7 @@ def recover_investigation(
     except ValueError:
         raise ExecutionError("INVALID_CLAIM_ID") from None
     with execution_connection(settings.database_url) as conn:
-        _run_row(conn, run_ref, principal)
+        authorized_run_row(conn, run_ref, principal)
         recorded = recovery_record(conn, run_ref, claim_id)
         if recorded is not None:
             return {"status": "queued", "run_ref": run_ref, **recorded, "reused": True}
@@ -187,7 +196,7 @@ def recover_investigation(
             if not acquired:
                 raise ExecutionError("WORKER_BUSY")
             with conn.transaction():
-                _run_row(conn, run_ref, principal, lock=True)
+                authorized_run_row(conn, run_ref, principal, lock=True)
                 recorded = recovery_record(conn, run_ref, claim_id)
                 result = recorded if recorded is not None else requeue_confirmed_claim(
                     conn, run_ref, claim_id, principal.operator_id,
@@ -241,7 +250,9 @@ def _checkpoint_input(
     if not before.values:
         if job["kind"] != "start":
             raise ExecutionError("CHECKPOINT_MISMATCH")
-        return True, initial_investigation_state(run["goal"], context)
+        state = initial_investigation_state(run["goal"], context)
+        state["evidence_received"] = []
+        return True, state
     saved_context: RunContext = before.values["context"]
     for pin in ("run_ref", "integration_ref", "corpus_snapshot_id", "fixture", "baseline_revision", "model_id"):
         if getattr(saved_context, pin) != getattr(context, pin):
@@ -459,7 +470,7 @@ def run_one_job(settings: OperatorAuthSettings, credential: SecretStr) -> dict:
         job = claim_job(conn, uuid4(), principal.allowed_scopes)
         if job is None:
             return {"status": "idle"}
-        run = _run_row(conn, job["run_ref"], principal)
+        run = authorized_run_row(conn, job["run_ref"], principal)
         budget = LiveProbeSettings.model_validate(run["budget"])
         limits = _remaining_limits(conn, job, run, budget)
         recovery = conn.execute(

@@ -522,3 +522,64 @@ confirmation and freezes the remaining active time while the job is queued.
 Verification keeps its original deadline and request allowance once
 verification begins. An older claim without durable accounting can require
 operator attention when its spent allowance cannot be established.
+
+## Serve the local investigation API
+
+Use the PostgreSQL and corpus setup under
+[Review, approve, and apply a tested candidate](#review-approve-and-apply-a-tested-candidate).
+Run the current `db-migrate --include-corpus` before starting the API so the
+database has the request-key table. Seed a fresh `lab-demo` events integration
+with `--expected-event customer.updated` and start MCP against that baseline
+and the pinned corpus snapshot.
+
+```bash
+# MCP terminal, with DATABASE_URL, CORPUS_READ_DATABASE_URL and CORPUS_SNAPSHOT_ID exported.
+export MCP_PRIMARY_FIXTURE=events
+export MCP_LOCAL_TOKEN='<local MCP token>'
+uv run --offline --frozen python -m api_debugger.cli serve-mcp
+```
+
+In the API and worker terminals, export the same `DATABASE_URL` and
+`CORPUS_SNAPSHOT_ID` used above.
+
+```bash
+export MCP_SERVER_URL=http://127.0.0.1:8765/mcp
+export MCP_SERVICE_CREDENTIAL='<same local MCP token>'
+export APP_OPERATOR_CREDENTIAL='<distinct local operator token>'
+export INVESTIGATION_INTEGRATION_REF=lab-demo
+export LANGGRAPH_STRICT_MSGPACK=true
+unset INVESTIGATION_EXPECTED_EVENT
+
+# API terminal
+uv run --offline --frozen python -m api_debugger.cli serve-api
+
+# Worker terminal, once after enqueue and again after each accepted decision.
+uv run --offline --frozen python -m api_debugger.cli runs work-once
+```
+
+`serve-api` listens on `127.0.0.1:8000`. Use `--port` to select another port.
+The API saves requests and reads results while the worker runs the seeded
+investigation with the Gemini stub. To exercise scope checks, set
+`APP_SECONDARY_OPERATOR_CREDENTIAL` to a second operator token before starting
+the API. That operator defaults to the `secondary` scope.
+
+Send `Authorization: Bearer <operator token>` to `/api` endpoints. Every POST
+also requires an `Idempotency-Key` header. Use one key per logical submission
+and reuse it with the same payload to retry. A successful replay returns the
+original reference with `reused: true`. Conflicting keys or stale decisions
+return HTTP 409. The two health endpoints are public on loopback.
+
+| Endpoint | Request or result |
+| --- | --- |
+| `POST /api/runs` | Send `symptom` and optionally `integration_ref` and `expected_event`. Returns HTTP 202 with `run_ref` and a status URL in `Location`. Omit the event to use the configured default, or send `null` to leave the intent unspecified. |
+| `GET /api/runs/{run_ref}` | Read status, budget and usage, the pending clarification, and any saved proposal with its exact diff and trial summary. |
+| `GET /api/runs/{run_ref}/events` | Page through the recorded action trace with `after` and `limit` (1–100). Use `next_after` to continue polling after the worker publishes another stage. |
+| `POST /api/runs/{run_ref}/answers` | Send the displayed `question_id` and selected `event`. |
+| `POST /api/runs/{run_ref}/approvals` | Send `proposal_ref`, `proposal_revision`, and `decision` (`approved` or `rejected`), with an optional `reason`. |
+| `GET /api/runs/{run_ref}/report` | Read the latest published report and any recorded post-apply verification. Returns HTTP 404 until the worker publishes the first report. |
+| `GET /api/evidence/{id}` | Use a run-qualified ID from `artifacts` to read a saved citation, observation, trial, or verification from the same authorized run. |
+| `GET /health/live`, `GET /health/ready` | Liveness reports the HTTP process. Readiness checks the local database schema and seed and the authenticated MCP tool catalog and pinned scope. |
+
+The verified report has top-level status `resolved_verified` and records the
+saved revision and regression checks in `proposal.verification`. The OpenAPI
+schema is at `/openapi.json`.
