@@ -3,7 +3,7 @@
 import json
 import re
 from asyncio import Lock
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from hmac import compare_digest, digest
@@ -18,6 +18,7 @@ from mcp.server.lowlevel import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic_settings import SettingsError
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 from starlette.requests import Request
@@ -26,7 +27,7 @@ from starlette.routing import Route
 from starlette.applications import Starlette
 from starlette.types import Message, Receive, Scope, Send
 
-from api_debugger.config import LocalMCPSettings
+from api_debugger.config import DEFAULT_MCP_ALLOWED_HOSTS, DEFAULT_MCP_ALLOWED_ORIGINS, LocalMCPSettings
 from api_debugger.corpus_sources import CorpusError
 from api_debugger.execution_database import load_runtime_integration
 from api_debugger.lab.cases import FixtureName, SavedIntegration
@@ -36,7 +37,7 @@ from api_debugger.lab.observations import (
     DeliveryObservation, IntegrationObservation, capture_sync, run_local_probe, run_seeded_client,
 )
 from api_debugger.lab.version_scenario import VERSION_FIXTURE_VERSION
-from api_debugger.mcp_transport import loopback_config
+from api_debugger.mcp_transport import server_config
 from api_debugger.observation_payload import INVESTIGATION_SCOPE_META, envelope, scrub_payload, scrub_text
 
 if TYPE_CHECKING:
@@ -367,7 +368,11 @@ def query_requests(
 
 
 def observation_app(
-    scopes: Mapping[str, IntegrationScope], corpus: "CorpusRetriever | None" = None,
+    scopes: Mapping[str, IntegrationScope],
+    corpus: "CorpusRetriever | None" = None,
+    *,
+    allowed_hosts: Sequence[str] = DEFAULT_MCP_ALLOWED_HOSTS,
+    allowed_origins: Sequence[str] = DEFAULT_MCP_ALLOWED_ORIGINS,
 ) -> Starlette:
     server: Server = Server("local-lab-observations")
     tools = dict(TOOLS)
@@ -448,8 +453,8 @@ def observation_app(
     manager = StreamableHTTPSessionManager(
         app=server, stateless=True, json_response=True, max_request_body_size=8192,
         security_settings=TransportSecuritySettings(
-            allowed_hosts=["127.0.0.1", "127.0.0.1:*", "localhost", "localhost:*"],
-            allowed_origins=["http://127.0.0.1:*", "http://localhost:*"],
+            allowed_hosts=list(allowed_hosts),
+            allowed_origins=list(allowed_origins),
         ),
     )
 
@@ -497,7 +502,7 @@ def observation_app(
 def serve_local_mcp() -> int:
     try:
         settings = LocalMCPSettings.from_environment()
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, SettingsError):
         print("mcp_invalid_configuration")
         return 1
     try:
@@ -506,7 +511,10 @@ def serve_local_mcp() -> int:
             from api_debugger.corpus_retrieval import CorpusRetriever
 
             corpus = CorpusRetriever(settings)
-        primary = load_runtime_integration("lab-demo", settings.mcp_primary_fixture, settings.database_url)
+        primary = load_runtime_integration(
+            "lab-demo", settings.mcp_primary_fixture, settings.database_url,
+            trusted_hosts=settings.postgres_trusted_hosts,
+        )
         scopes = {settings.mcp_local_token.get_secret_value(): IntegrationScope(
             primary.observe(), primary.seed, corpus_scopes=settings.mcp_primary_corpus_scopes,
             fixture=primary.fixture, revision_override=primary.revision,
@@ -514,12 +522,17 @@ def serve_local_mcp() -> int:
         if settings.mcp_secondary_token is not None:
             secondary = load_runtime_integration(
                 "lab-secondary", settings.mcp_secondary_fixture, settings.database_url,
+                trusted_hosts=settings.postgres_trusted_hosts,
             )
             scopes[settings.mcp_secondary_token.get_secret_value()] = IntegrationScope(
                 secondary.observe(), secondary.seed, corpus_scopes=settings.mcp_secondary_corpus_scopes,
                 fixture=secondary.fixture, revision_override=secondary.revision,
             )
-        config = loopback_config(observation_app(scopes, corpus), settings.mcp_port, standalone=True)
+        app = observation_app(
+            scopes, corpus,
+            allowed_hosts=settings.mcp_allowed_hosts, allowed_origins=settings.mcp_allowed_origins,
+        )
+        config = server_config(app, host=settings.mcp_bind_host, port=settings.mcp_port, standalone=True)
         uvicorn.Server(config).run()
     except (Exception, SystemExit):
         print("mcp_start_failed")

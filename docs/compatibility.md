@@ -424,6 +424,17 @@ See the [local API startup and endpoint contract](../README.md#serve-the-local-i
 | Frontend, offline, static, and integration checks | passed | `pnpm --dir web typecheck`, `pnpm --dir web build`, deterministic lab preflight, `uv sync --offline --frozen`, targeted Pyright (**0 errors, 0 warnings, 0 informations**), **177 passed** offline tests (`tests/test_*.py`), **12 passed in 128.52s** integration tests (`test_console_api.py`, `test_worker_loop.py`, `test_investigation_worker.py`, `test_worker_recovery.py`), and `git diff --check` all exited 0. |
 | Live provider and cloud checks | not_run | The console walkthrough and worker checks used the local seeded lab and Gemini stub. |
 
+### Phase 8 private networking and checkpoint bootstrap preparation (2026-11-30)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| Default loopback enforcement and private target validation | passed | Offline checks (**196 passed** across `tests/test_*.py`) verified default loopback bind/URL/DB targets, preserved diagnostic probe loopback restrictions (`CHECKPOINT_DATABASE_URL`), rejected untrusted hosts/URLs/`Host` headers, verified DB connection helpers omit `hostaddr` for configured private targets, and verified MCP Bearer auth + `Host`/`Origin` enforcement. |
+| Private service targets and TCP connection path | passed | Integration test drove `db-migrate --include-corpus`, `docs-index`, `seed-integration`, `serve-mcp` (`0.0.0.0`), `serve-api` (`0.0.0.0`), and `runs work-once` over a non-default-loopback TCP forwarder (`127.0.0.2`) and `Host: mcp:<port>` with `POSTGRES_TRUSTED_HOSTS`, `MCP_ALLOWED_HOSTS`, and `MCP_TRUSTED_URLS` explicitly set, verifying `/health/ready` and MCP auth/Host/Origin checks. |
+| Operator checkpoint bootstrap and pre-claim worker validation | passed | `db-migrate` runs `PostgresSaver.setup()` in schema `app` idempotently while preserving existing checkpoints. Both `runs work-once` and `worker` reject missing checkpoint schema, missing/false `LANGGRAPH_STRICT_MSGPACK`, late `LANGGRAPH_STRICT_MSGPACK` export (`STRICT_SERIALIZATION_REQUIRED`), missing/untrusted `MCP_SERVER_URL`, and missing checkpoint DML grants before claiming any job, leaving queued jobs `queued`. |
+| Restricted non-DDL runtime role execution | passed | After `db-migrate` and schema/DML grants, a PostgreSQL login with `NOCREATEDB NOSUPERUSER` and no `CREATE` privilege on `app` or `public` processed the full seeded webhook lifecycle (`clarification_required` → `candidate_ready_for_review` → `resolved_verified`) with `OPERATOR_DATABASE_URL` unset. |
+| Phase 0 probes and static checks | passed | `uv sync --offline --frozen`, `preflight --component lab --mode deterministic`, Pyright (**0 errors, 0 warnings, 0 informations** across `pyrightconfig.json` and modified runtime modules), and the focused integration batch (**26 passed in 163.24s** across `test_phase8_bootstrap.py`, `test_checkpoint_restart.py`, `test_investigation_worker.py`, `test_worker_loop.py`, `test_worker_recovery.py`, `test_console_api.py`, `test_observation_mcp.py`, and `test_preflight_dependencies.py`) exited 0. |
+| Live provider probes and container image build/Compose smoke | not_run | No billable Gemini calls were requested; Docker container build, Compose service smoke, and cloud workload-identity/GCS checks remain pending. |
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in

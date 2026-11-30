@@ -4,25 +4,25 @@ import asyncio
 from collections.abc import Callable, Iterator
 from contextlib import AsyncExitStack, contextmanager, nullcontext
 import math
+import os
 import signal
 import threading
 import time
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID, uuid4
 
 from google.oauth2.credentials import Credentials
 import httpx
 from langchain_core.runnables import RunnableConfig
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.types import Command, StateSnapshot
+import psycopg
 from psycopg import Connection
 from psycopg.rows import DictRow
 from psycopg.types.json import Jsonb
 from pydantic import SecretStr
 
 from api_debugger.config import (
-    InvestigationConnectionSettings, InvestigationMCPSettings, LiveProbeSettings, OperatorAuthSettings,
+    InvestigationConnectionSettings, LiveProbeSettings, OperatorAuthSettings, WorkerRuntimeSettings,
 )
 from api_debugger.durable_execution import (
     ApplyOutcome, OperatorPrincipal, apply_approved_proposal, authenticate_operator, submit_candidate_for_review,
@@ -43,10 +43,108 @@ from api_debugger.live_probe import LocalAttemptLimits, model_client
 from api_debugger.observation_payload import scrub_text
 from api_debugger.schema_bridge import discover_tools, open_mcp_session
 
+if TYPE_CHECKING:
+    from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+
 CHECKPOINT_TYPES = (
     AskUser, BaselineEvidence, Counters, Evidence, EvidenceReceipt, FinishInvestigation,
     PendingTrial, Proposal, RunContext, TraceEntry, TrialResult,
 )
+
+
+def _build_strict_serializer() -> "JsonPlusSerializer":
+    if os.environ.get("LANGGRAPH_STRICT_MSGPACK") != "true":
+        raise ExecutionError("STRICT_SERIALIZATION_REQUIRED")
+    from langgraph.checkpoint.serde import _msgpack
+    from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+
+    from api_debugger.checkpoint_probe import verify_unregistered_type_blocked
+
+    if not _msgpack.STRICT_MSGPACK_ENABLED:
+        raise ExecutionError("STRICT_SERIALIZATION_REQUIRED")
+    serializer = JsonPlusSerializer(
+        allowed_msgpack_modules=[(cls.__module__, cls.__name__) for cls in CHECKPOINT_TYPES],
+    )
+    try:
+        verify_unregistered_type_blocked(serializer)
+    except Exception:
+        raise ExecutionError("STRICT_SERIALIZATION_REQUIRED") from None
+    return serializer
+
+
+def validate_checkpoint_schema(conn: Connection[DictRow]) -> None:
+    from langgraph.checkpoint.postgres import PostgresSaver
+
+    expected_version = len(PostgresSaver.MIGRATIONS) - 1
+    try:
+        conn.execute("""
+            SELECT t.reservations, j.recovery_error, o.verification_requests,
+                   m.v, c.thread_id, b.channel, w.task_path
+            FROM app.integrations, app.integration_revisions, app.runs,
+                 app.investigation_threads t, app.jobs j, app.proposals,
+                 app.approvals, app.operations o, app.verification_results,
+                 app.job_recoveries,
+                 app.checkpoint_migrations m, app.checkpoints c,
+                 app.checkpoint_blobs b, app.checkpoint_writes w
+            LIMIT 0
+        """)
+        status = conn.execute("""
+            SELECT
+                (SELECT max(v) FROM app.checkpoint_migrations) AS version,
+                has_table_privilege(current_user, 'app.checkpoint_migrations', 'SELECT') AS migrations_select,
+                (
+                    has_table_privilege(current_user, 'app.checkpoints', 'SELECT')
+                    AND has_table_privilege(current_user, 'app.checkpoints', 'INSERT')
+                    AND has_table_privilege(current_user, 'app.checkpoints', 'UPDATE')
+                    AND has_table_privilege(current_user, 'app.checkpoints', 'DELETE')
+                ) AS checkpoints_dml,
+                (
+                    has_table_privilege(current_user, 'app.checkpoint_blobs', 'SELECT')
+                    AND has_table_privilege(current_user, 'app.checkpoint_blobs', 'INSERT')
+                    AND has_table_privilege(current_user, 'app.checkpoint_blobs', 'UPDATE')
+                    AND has_table_privilege(current_user, 'app.checkpoint_blobs', 'DELETE')
+                ) AS blobs_dml,
+                (
+                    has_table_privilege(current_user, 'app.checkpoint_writes', 'SELECT')
+                    AND has_table_privilege(current_user, 'app.checkpoint_writes', 'INSERT')
+                    AND has_table_privilege(current_user, 'app.checkpoint_writes', 'UPDATE')
+                    AND has_table_privilege(current_user, 'app.checkpoint_writes', 'DELETE')
+                ) AS writes_dml
+        """).fetchone()
+    except psycopg.errors.InsufficientPrivilege:
+        raise ExecutionError("DATABASE_PRIVILEGE_REQUIRED") from None
+    if status is None or status["version"] is None or int(status["version"]) < expected_version:
+        raise ExecutionError("MIGRATION_REQUIRED")
+    if not (
+        status["migrations_select"]
+        and status["checkpoints_dml"]
+        and status["blobs_dml"]
+        and status["writes_dml"]
+    ):
+        raise ExecutionError("DATABASE_PRIVILEGE_REQUIRED")
+
+
+def validate_worker_runtime(
+    settings: OperatorAuthSettings,
+    credential: SecretStr,
+    *,
+    connection: Connection[DictRow] | None = None,
+) -> tuple[OperatorPrincipal, WorkerRuntimeSettings]:
+    principal = authenticate_operator(credential, settings)
+    runtime_settings = (
+        settings
+        if isinstance(settings, WorkerRuntimeSettings)
+        else WorkerRuntimeSettings.from_operator_settings(settings)
+    )
+    _build_strict_serializer()
+    if connection is not None:
+        validate_checkpoint_schema(connection)
+    else:
+        with execution_connection(
+            settings.database_url, read_only=True, trusted_hosts=settings.postgres_trusted_hosts,
+        ) as conn:
+            validate_checkpoint_schema(conn)
+    return principal, runtime_settings
 
 
 def enqueue_investigation(
@@ -62,7 +160,10 @@ def enqueue_investigation(
     ) if value is not None and value.get_secret_value()))
     budget = demo_settings(max_model_turns=4)
     run_ref = f"run-{uuid4().hex}"
-    database = execution_connection(settings.database_url) if request_connection is None else nullcontext(request_connection)
+    database = (
+        execution_connection(settings.database_url, trusted_hosts=settings.postgres_trusted_hosts)
+        if request_connection is None else nullcontext(request_connection)
+    )
     with database as conn, conn.transaction():
         integration = conn.execute(
             "SELECT * FROM app.integrations WHERE integration_ref = %s FOR SHARE",
@@ -118,7 +219,12 @@ def authorized_run_row(
 def read_queued_run(
     run_ref: str, settings: OperatorAuthSettings, principal: OperatorPrincipal,
 ) -> Iterator[tuple[Connection[DictRow], DictRow]]:
-    with execution_connection(settings.database_url, read_only=True) as conn, conn.transaction():
+    with (
+        execution_connection(
+            settings.database_url, read_only=True, trusted_hosts=settings.postgres_trusted_hosts,
+        ) as conn,
+        conn.transaction(),
+    ):
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         yield conn, authorized_run_row(conn, run_ref, principal)
 
@@ -151,7 +257,10 @@ def submit_clarification(
     run_ref: str, question_id: str, event: EventType, settings: OperatorAuthSettings,
     principal: OperatorPrincipal, *, request_connection: Connection[DictRow] | None = None,
 ) -> dict:
-    database = execution_connection(settings.database_url) if request_connection is None else nullcontext(request_connection)
+    database = (
+        execution_connection(settings.database_url, trusted_hosts=settings.postgres_trusted_hosts)
+        if request_connection is None else nullcontext(request_connection)
+    )
     with database as conn, conn.transaction():
         run = authorized_run_row(conn, run_ref, principal, lock=True)
         existing = conn.execute(
@@ -190,7 +299,7 @@ def recover_investigation(
         claim_id = UUID(claim)
     except ValueError:
         raise ExecutionError("INVALID_CLAIM_ID") from None
-    with execution_connection(settings.database_url) as conn:
+    with execution_connection(settings.database_url, trusted_hosts=settings.postgres_trusted_hosts) as conn:
         authorized_run_row(conn, run_ref, principal)
         recorded = recovery_record(conn, run_ref, claim_id)
         if recorded is not None:
@@ -338,30 +447,34 @@ def _assert_known_operation(
 
 
 async def _invoke_investigation(
-    run: DictRow, job: DictRow, settings: OperatorAuthSettings, budget: LiveProbeSettings,
+    run: DictRow, job: DictRow, settings: WorkerRuntimeSettings, budget: LiveProbeSettings,
     limits: LocalAttemptLimits, approval: DictRow | None,
     *, recovered: bool, legacy: bool, operation: DictRow | None,
     execute: Callable[[], ApplyOutcome] | None,
 ) -> tuple[InvestigationReport, str | None, ApplyOutcome | None]:
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+
     context = RunContext.model_validate(run)
-    serializer = JsonPlusSerializer(
-        allowed_msgpack_modules=[(cls.__module__, cls.__name__) for cls in CHECKPOINT_TYPES],
-    )
+    serializer = _build_strict_serializer()
     config: RunnableConfig = {
         "configurable": {"thread_id": run["run_ref"]},
         "recursion_limit": 3 * budget.max_model_turns + 3,
     }
     async with AsyncExitStack() as stack:
         saver = await stack.enter_async_context(AsyncPostgresSaver.from_conn_string(
-            local_execution_conninfo(settings.database_url, search_path="app"), serde=serializer,
+            local_execution_conninfo(
+                settings.database_url, search_path="app", trusted_hosts=settings.postgres_trusted_hosts,
+            ),
+            serde=serializer,
         ))
-        await saver.setup()
         graph = investigation_graph(None, None, None, budget, limits, context, "", checkpointer=saver)
         before = await graph.aget_state(config)
         invoke, graph_input = _checkpoint_input(before, run, job, approval, recovered=recovered)
 
         def load_pinned_integration(ref, fixture):
-            loaded = load_db_integration_readonly(settings.database_url, ref)
+            loaded = load_db_integration_readonly(
+                settings.database_url, ref, trusted_hosts=settings.postgres_trusted_hosts,
+            )
             if (loaded is None or loaded[0].fixture != fixture
                     or loaded[1]["authorized_scope"] != run["authorized_scope"]):
                 raise ExecutionError("INTEGRATION_SCOPE_CHANGED")
@@ -375,13 +488,12 @@ async def _invoke_investigation(
                 update = {"terminal_reason": "deadline_exhausted", "accepted_action": None}
                 await graph.aupdate_state(config, dict(state) | update, as_node="model")
                 return build_report(cast(InvestigationState, dict(state) | update)), None, None
-            connection = InvestigationMCPSettings.from_environment()
-            credential = connection.mcp_service_credential.get_secret_value()
+            credential = settings.mcp_service_credential.get_secret_value()
             saved = load_pinned_integration(context.integration_ref, context.fixture)
             async with asyncio.timeout(limits.remaining_timeout()):
                 session = await stack.enter_async_context(open_mcp_session(
-                    connection.mcp_server_url, budget.probe_request_timeout_seconds,
-                    connection.mcp_service_credential,
+                    settings.mcp_server_url, budget.probe_request_timeout_seconds,
+                    settings.mcp_service_credential,
                 ))
                 catalog = await discover_tools(session, INVESTIGATION_TOOLS)
             binding = investigation_binding(catalog)
@@ -466,8 +578,11 @@ def _publish_report(
 
 
 def run_one_job(settings: OperatorAuthSettings, credential: SecretStr) -> dict:
-    principal = authenticate_operator(credential, settings)
-    with execution_connection(settings.database_url) as conn, local_worker_slot(conn) as acquired:
+    principal, runtime_settings = validate_worker_runtime(settings, credential)
+    with (
+        execution_connection(settings.database_url, trusted_hosts=settings.postgres_trusted_hosts) as conn,
+        local_worker_slot(conn) as acquired,
+    ):
         if not acquired:
             raise ExecutionError("WORKER_BUSY")
         job = claim_job(conn, uuid4(), principal.allowed_scopes)
@@ -509,7 +624,7 @@ def run_one_job(settings: OperatorAuthSettings, credential: SecretStr) -> dict:
             if execute is not None and recovery is not None and approval is not None:
                 operation = _assert_known_operation(conn, job, run, approval, legacy=legacy)
             report, question_id, outcome = asyncio.run(_invoke_investigation(
-                run, job, settings, budget, limits, approval, recovered=recovery is not None,
+                run, job, runtime_settings, budget, limits, approval, recovered=recovery is not None,
                 legacy=legacy, operation=operation, execute=execute,
             ))
         except ExecutionError as error:
@@ -565,7 +680,7 @@ def run_worker_loop(
     """Poll for queued jobs with the single-worker service and stop cleanly between jobs."""
     if not math.isfinite(poll_interval) or not 0.05 <= poll_interval <= 60.0:
         raise ExecutionError("INVALID_POLL_INTERVAL")
-    authenticate_operator(credential, settings)
+    validate_worker_runtime(settings, credential)
     stop = stop_event or threading.Event()
     previous_signals: dict[signal.Signals, Any] = {}
     if install_signal_handlers and threading.current_thread() is threading.main_thread():

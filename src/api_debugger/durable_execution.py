@@ -347,7 +347,10 @@ def submit_candidate_for_review(
     ctx = report.context
     assert ctx.required_api_version is not None
 
-    connection = execution_connection(settings.database_url) if worker_connection is None else nullcontext(worker_connection)
+    connection = (
+        execution_connection(settings.database_url, trusted_hosts=settings.postgres_trusted_hosts)
+        if worker_connection is None else nullcontext(worker_connection)
+    )
     with connection as conn, conn.transaction():
         integration = conn.execute(
             "SELECT * FROM app.integrations WHERE integration_ref = %s FOR UPDATE",
@@ -620,7 +623,12 @@ def get_proposal_for_review(
     settings: OperatorAuthSettings,
 ) -> ReviewProposalView:
     principal = authenticate_operator(credential, settings)
-    with execution_connection(settings.database_url, read_only=True) as conn, conn.transaction():
+    with (
+        execution_connection(
+            settings.database_url, read_only=True, trusted_hosts=settings.postgres_trusted_hosts,
+        ) as conn,
+        conn.transaction(),
+    ):
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         return read_proposal_for_review(conn, proposal_ref, proposal_revision, principal)
 
@@ -685,7 +693,9 @@ def list_review_proposals(
     if status is not None:
         query += " AND p.status = %(status)s"
     query += " ORDER BY p.created_at DESC LIMIT %(limit)s"
-    with execution_connection(settings.database_url, read_only=True) as conn:
+    with execution_connection(
+        settings.database_url, read_only=True, trusted_hosts=settings.postgres_trusted_hosts,
+    ) as conn:
         rows = conn.execute(
             query,  # type: ignore[arg-type]
             {"scopes": list(principal.allowed_scopes), "status": status, "limit": bounded_limit},
@@ -753,7 +763,10 @@ def record_proposal_decision(
     cleaned_reason = reason.strip() if reason is not None and reason.strip() else None
 
     error_to_raise: str | None = None
-    database = execution_connection(settings.database_url) if request_connection is None else nullcontext(request_connection)
+    database = (
+        execution_connection(settings.database_url, trusted_hosts=settings.postgres_trusted_hosts)
+        if request_connection is None else nullcontext(request_connection)
+    )
     with database as conn, conn.transaction():
         prop_row = conn.execute(
             "SELECT * FROM app.proposals WHERE proposal_ref = %s AND proposal_revision = %s FOR UPDATE",
@@ -1023,7 +1036,7 @@ def _persist_operation_intent_tx(
     expected_candidate_fingerprint: str | None,
     worker_claim_id: UUID | None,
 ) -> tuple[str, str, str, ApplyOutcome | None]:
-    with execution_connection(settings.database_url) as conn, conn.transaction():
+    with execution_connection(settings.database_url, trusted_hosts=settings.postgres_trusted_hosts) as conn, conn.transaction():
         def require_worker_claim(run_ref: str) -> None:
             if conn.execute(
                 "SELECT 1 FROM app.investigation_threads WHERE run_ref = %s", (run_ref,),
@@ -1109,7 +1122,7 @@ def _apply_approved_config_tx(
     expected_baseline_revision: str | None,
     expected_candidate_fingerprint: str | None,
 ) -> tuple[bool, ApplyOutcome | None]:
-    with execution_connection(settings.database_url) as conn, conn.transaction():
+    with execution_connection(settings.database_url, trusted_hosts=settings.postgres_trusted_hosts) as conn, conn.transaction():
         op_row = conn.execute("SELECT * FROM app.operations WHERE operation_id = %s FOR UPDATE", (op_id,)).fetchone()
         assert op_row is not None
         replayed = _replayed_outcome(op_row)
@@ -1220,7 +1233,7 @@ def _record_verification_and_restore_tx(
     *,
     applied_now: bool,
 ) -> ApplyOutcome:
-    with execution_connection(settings.database_url) as conn, conn.transaction():
+    with execution_connection(settings.database_url, trusted_hosts=settings.postgres_trusted_hosts) as conn, conn.transaction():
         op_row = conn.execute("SELECT * FROM app.operations WHERE operation_id = %s FOR UPDATE", (op_id,)).fetchone()
         assert op_row is not None
         replayed = _replayed_outcome(op_row, applied_now=applied_now)
@@ -1380,7 +1393,7 @@ def _worker_verification_limits(
     settings: OperatorAuthSettings, operation_id: str, claim_id: UUID,
 ) -> VerificationLimits:
     # Verification has its own allowance, pinned before the first dispatch.
-    with execution_connection(settings.database_url) as conn:
+    with execution_connection(settings.database_url, trusted_hosts=settings.postgres_trusted_hosts) as conn:
         budget = conn.execute(
             """
             UPDATE app.operations o SET
@@ -1400,7 +1413,7 @@ def _worker_verification_limits(
             raise ExecutionError("INVALID_JOB_CLAIM")
 
     def reserve_request() -> None:
-        with execution_connection(settings.database_url) as conn:
+        with execution_connection(settings.database_url, trusted_hosts=settings.postgres_trusted_hosts) as conn:
             if conn.execute(
                 """
                 UPDATE app.operations o SET verification_requests = verification_requests + 1
@@ -1460,7 +1473,9 @@ def apply_approved_proposal(
             return outcome
 
     # Read operation & integration metadata in a short read-only connection, closed BEFORE HTTP checks.
-    with execution_connection(settings.database_url, read_only=True) as conn:
+    with execution_connection(
+        settings.database_url, read_only=True, trusted_hosts=settings.postgres_trusted_hosts,
+    ) as conn:
         op_row = conn.execute("SELECT * FROM app.operations WHERE operation_id = %s", (op_id,)).fetchone()
         assert op_row is not None
         replayed_after = _replayed_outcome(op_row, applied_now=applied_now)

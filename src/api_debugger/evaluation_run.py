@@ -1,5 +1,6 @@
 """Run the versioned comparison and optionally apply candidates in an eval database."""
 
+from collections.abc import Collection
 import asyncio
 from contextlib import nullcontext
 from dataclasses import replace
@@ -10,9 +11,12 @@ from typing import Literal
 from uuid import uuid4
 
 from psycopg.conninfo import conninfo_to_dict
-from pydantic import Field, SecretStr, TypeAdapter, ValidationError
+from pydantic import Field, SecretStr, TypeAdapter, ValidationError, ValidationInfo, field_validator
 
-from api_debugger.config import CommonSettings, CorpusReadSettings, LiveProbeSettings, OperatorAuthSettings, safe_validation_errors
+from api_debugger.config import (
+    CommonSettings, CorpusReadSettings, LiveProbeSettings, OperatorAuthSettings,
+    safe_validation_errors, validate_postgres_url,
+)
 from api_debugger.corpus_retrieval import CorpusRetriever
 from api_debugger.durable_execution import (
     apply_approved_proposal, get_proposal_for_review, record_proposal_decision,
@@ -36,6 +40,11 @@ from api_debugger.retrieval_evaluation import compare_retrieval
 class EvaluationDatabaseSettings(CommonSettings):
     eval_database_url: SecretStr
 
+    @field_validator("eval_database_url")
+    @classmethod
+    def trusted_eval_db(cls, value: SecretStr, info: ValidationInfo) -> SecretStr:
+        return validate_postgres_url(value, info.data.get("postgres_trusted_hosts", ()))
+
 
 class EvaluationReport(EvidenceRecord):
     schema_version: Literal[1] = 1
@@ -54,20 +63,24 @@ class EvaluationReport(EvidenceRecord):
 
 def seed_attempt(
     fixture: EvaluationFixture, case: EvaluationCase, url: SecretStr, settings: LiveProbeSettings,
+    *, trusted_hosts: Collection[str] = (),
 ) -> OperatorAuthSettings:
     # The operator and the only integration in its scope both belong to this attempt.
-    with execution_connection(url) as conn, conn.transaction():
+    with execution_connection(url, trusted_hosts=trusted_hosts) as conn, conn.transaction():
         insert_seeded_integration(conn, fixture, authorized_scope=fixture.integration_ref, expected_event=case.intended_event)
     return OperatorAuthSettings(
         database_url=url, app_operator_credential=SecretStr(uuid4().hex),
         app_operator_id="evaluation-operator", app_operator_scopes=(fixture.integration_ref,),
         max_active_seconds=settings.max_active_seconds, max_lab_http_requests=settings.max_lab_http_requests,
         probe_request_timeout_seconds=settings.probe_request_timeout_seconds,
+        postgres_trusted_hosts=tuple(trusted_hosts),
     )
 
 
 def read_saved_revision(settings: OperatorAuthSettings, integration_ref: str) -> SavedRevision:
-    with execution_connection(settings.database_url, read_only=True) as conn:
+    with execution_connection(
+        settings.database_url, read_only=True, trusted_hosts=settings.postgres_trusted_hosts,
+    ) as conn:
         row = conn.execute(
             """
             SELECT r.config_revision, r.config_seq, r.source_operation_id, r.config
@@ -133,6 +146,7 @@ def apply_attempt(
 async def execute_attempt(
     suite: EvaluationSuite, case: EvaluationCase, workflow: Workflow, trial: int,
     corpus: CorpusRetriever, settings: LiveProbeSettings, *, live: bool, database_url: SecretStr | None,
+    trusted_hosts: Collection[str] = (),
 ) -> Attempt:
     attempt_id = uuid4().hex
     fixture = build_fixture(suite.fixtures[case.fixture], f"eval-{attempt_id}", seed=SEEDS[INTEGRATION])
@@ -143,7 +157,10 @@ async def execute_attempt(
     )
     start = time.monotonic()
     try:
-        operator = seed_attempt(fixture, case, database_url, settings) if database_url is not None else None
+        operator = (
+            seed_attempt(fixture, case, database_url, settings, trusted_hosts=trusted_hosts)
+            if database_url is not None else None
+        )
         if workflow in ("adaptive", "fixed"):
             raw = await run_case(case, workflow, corpus, settings, live=live, fixture=fixture)
             attempt = attempt.model_copy(update={
@@ -278,6 +295,7 @@ async def execute_matrix(
     suite: EvaluationSuite, report: EvaluationReport, cells: list[Cell],
     corpus: CorpusRetriever, settings: LiveProbeSettings, *,
     workflows: tuple[Workflow, ...], live: bool, database_url: SecretStr | None, checkpoint: Path | None,
+    trusted_hosts: Collection[str] = (),
 ) -> EvaluationReport:
     by_id = {case.id: case for case in suite.cases}
     progress = report.benchmark
@@ -294,7 +312,7 @@ async def execute_matrix(
             write_json(checkpoint, report.model_copy(update={"benchmark": progress}).model_dump(mode="json"))
         attempt = await execute_attempt(
             suite, by_id[cell.case_id], cell.workflow, cell.trial, corpus, settings,
-            live=live and model_cell, database_url=database_url,
+            live=live and model_cell, database_url=database_url, trusted_hosts=trusted_hosts,
         )
         if live and model_cell:
             diagnostic = attempt.investigation.model_error if attempt.investigation else None
@@ -326,7 +344,9 @@ def run_evaluation_cli(
                      or limits.per_request_cost > settings.max_estimated_run_cost):
             print(json.dumps({"error": "insufficient_per_run_budget"}))
             return 1
-        database_url = EvaluationDatabaseSettings.from_environment().eval_database_url if apply else None
+        eval_db = EvaluationDatabaseSettings.from_environment() if apply else None
+        database_url = eval_db.eval_database_url if eval_db is not None else None
+        trusted_hosts = eval_db.postgres_trusted_hosts if eval_db is not None else ()
         corpus = CorpusRetriever(CorpusReadSettings.from_environment())
         progress = BenchmarkProgress(
             cells=cells, identity=benchmark_identity() | {"evaluation_database": database_identity(database_url)},
@@ -353,7 +373,7 @@ def run_evaluation_cli(
                 write_json(checkpoint, report.model_dump(mode="json"))
             report = asyncio.run(execute_matrix(
                 suite, report, cells, corpus, settings, workflows=tuple(workflows) if workflows else WORKFLOWS,
-                live=live, database_url=database_url, checkpoint=checkpoint,
+                live=live, database_url=database_url, checkpoint=checkpoint, trusted_hosts=trusted_hosts,
             ))
             if report.retrieval.get("status") in ("not_run", "failed"):
                 try:

@@ -1,4 +1,4 @@
-"""Private loopback HTTP control API for the durable investigation worker."""
+"""Private HTTP control API for the durable investigation worker."""
 
 import asyncio
 from collections.abc import Awaitable, Callable
@@ -11,8 +11,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
+from pydantic_settings import SettingsError
 
-from api_debugger.config import Identifier, InvestigationConnectionSettings, OperatorAuthSettings, safe_validation_errors
+from api_debugger.config import (
+    APIServerSettings, Identifier, InvestigationConnectionSettings, OperatorAuthSettings, safe_validation_errors,
+)
 from api_debugger.console_requests import submit_once
 from api_debugger.console_views import find_artifact, proposal_view, published_report, recorded_usage, run_status, saved_artifacts
 from api_debugger.durable_execution import Decision, OperatorPrincipal, authenticate_operator, record_proposal_decision
@@ -67,7 +70,9 @@ class Approval(Submission):
 
 
 def local_database_ready(settings: OperatorAuthSettings, connection: InvestigationConnectionSettings) -> None:
-    with execution_connection(settings.database_url, read_only=True) as conn:
+    with execution_connection(
+        settings.database_url, read_only=True, trusted_hosts=settings.postgres_trusted_hosts,
+    ) as conn:
         conn.execute("""
             SELECT t.reservations, j.recovery_error, o.verification_requests
             FROM app.runs, app.investigation_threads t, app.jobs j, app.operations o,
@@ -306,18 +311,28 @@ def create_app(
     return app
 
 
-def serve_local_api(port: int) -> int:
+def serve_local_api(port: int | None = None) -> int:
     from uvicorn import Server
 
-    from api_debugger.mcp_transport import loopback_config
+    from api_debugger.mcp_transport import server_config
 
     try:
-        app = create_app(OperatorAuthSettings.from_environment(), InvestigationConnectionSettings.from_environment())
+        settings = APIServerSettings.from_environment()
+        connection = InvestigationConnectionSettings.from_environment()
+        app = create_app(settings, connection)
     except ValidationError as error:
         print(json.dumps({"status": "failed", "error": "invalid_configuration", "fields": safe_validation_errors(error)}))
+        return 1
+    except SettingsError:
+        print(json.dumps({
+            "status": "failed",
+            "error": "invalid_configuration",
+            "fields": [{"field": "$", "type": "settings_error"}],
+        }))
         return 1
     except ExecutionError as error:
         print(json.dumps({"status": "failed", "error": error.code}))
         return 1
-    Server(loopback_config(app, port, standalone=True)).run()
+    target_port = settings.api_port if port is None else port
+    Server(server_config(app, host=settings.api_bind_host, port=target_port, standalone=True)).run()
     return 0

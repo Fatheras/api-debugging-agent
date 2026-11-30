@@ -1,6 +1,6 @@
-"""Local PostgreSQL connections, migrations, and read-only integration loading."""
+"""PostgreSQL connections, migrations, checkpoint bootstrap, and integration loading."""
 
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal, LiteralString, cast
@@ -11,6 +11,7 @@ from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
 from pydantic import SecretStr
 
+from api_debugger.config import LOOPBACK_HOSTS
 from api_debugger.lab.cases import (
     SEEDS, EventType, FixtureName, SavedIntegration, compute_revision, load_saved_integration,
 )
@@ -27,28 +28,43 @@ class ExecutionError(RuntimeError):
         self.code = code
 
 
-def local_execution_conninfo(url: SecretStr, *, search_path: str = "pg_catalog,app,public") -> str:
+def local_execution_conninfo(
+    url: SecretStr, *, search_path: str = "pg_catalog,app,public", trusted_hosts: Collection[str] = (),
+) -> str:
     dsn = url.get_secret_value()
     try:
         options = conninfo_to_dict(dsn)
     except psycopg.Error:
         raise ExecutionError("INVALID_DATABASE_URL") from None
     host = options.get("host")
-    if (host not in ("127.0.0.1", "localhost", "::1") or "hostaddr" in options or "service" in options
-            or not options.get("user") or not options.get("dbname")):
+    allowed = set(LOOPBACK_HOSTS) | {item.lower() for item in trusted_hosts}
+    if (
+        not isinstance(host, str)
+        or not host
+        or host.lower() not in allowed
+        or "hostaddr" in options
+        or "service" in options
+        or not options.get("user")
+        or not options.get("dbname")
+    ):
         raise ExecutionError("INVALID_DATABASE_URL")
 
-    return make_conninfo(
-        dsn, hostaddr="::1" if host == "::1" else "127.0.0.1",
-        connect_timeout=3, options=f"-c search_path={search_path}",
-    )
+    conn_kwargs: dict[str, Any] = {
+        "connect_timeout": 3,
+        "options": f"-c search_path={search_path}",
+    }
+    if host.lower() in LOOPBACK_HOSTS:
+        conn_kwargs["hostaddr"] = "::1" if host == "::1" else "127.0.0.1"
+    return make_conninfo(dsn, **conn_kwargs)
 
 
 @contextmanager
-def execution_connection(url: SecretStr, *, read_only: bool = False) -> Iterator[psycopg.Connection[DictRow]]:
+def execution_connection(
+    url: SecretStr, *, read_only: bool = False, trusted_hosts: Collection[str] = (),
+) -> Iterator[psycopg.Connection[DictRow]]:
     try:
         conn = psycopg.Connection[DictRow].connect(
-            local_execution_conninfo(url), autocommit=True, row_factory=dict_row,
+            local_execution_conninfo(url, trusted_hosts=trusted_hosts), autocommit=True, row_factory=dict_row,
         )
     except psycopg.Error:
         raise ExecutionError("DATABASE_UNAVAILABLE") from None
@@ -61,15 +77,32 @@ def execution_connection(url: SecretStr, *, read_only: bool = False) -> Iterator
             yield conn
         except ExecutionError:
             raise
-        except psycopg.errors.UndefinedTable:
+        except (psycopg.errors.UndefinedTable, psycopg.errors.UndefinedColumn):
             raise ExecutionError("MIGRATION_REQUIRED") from None
         except psycopg.Error:
             raise ExecutionError("DATABASE_ERROR") from None
 
 
-def apply_durable_execution_migrations(url: SecretStr, *, include_corpus: bool = False) -> dict[str, object]:
+def setup_checkpoint_schema(url: SecretStr, *, trusted_hosts: Collection[str] = ()) -> int:
+    """Install or upgrade LangGraph PostgreSQL checkpoint tables in the app schema."""
+    from langgraph.checkpoint.postgres import PostgresSaver
+
+    conninfo = local_execution_conninfo(url, search_path="app", trusted_hosts=trusted_hosts)
+    try:
+        with PostgresSaver.from_conn_string(conninfo) as saver:
+            saver.setup()
+            return len(saver.MIGRATIONS) - 1
+    except psycopg.OperationalError:
+        raise ExecutionError("DATABASE_UNAVAILABLE") from None
+    except psycopg.Error:
+        raise ExecutionError("DATABASE_ERROR") from None
+
+
+def apply_durable_execution_migrations(
+    url: SecretStr, *, include_corpus: bool = False, trusted_hosts: Collection[str] = (),
+) -> dict[str, object]:
     applied: list[str] = []
-    with execution_connection(url) as conn:
+    with execution_connection(url, trusted_hosts=trusted_hosts) as conn:
         has_vector = conn.execute(
             "SELECT 1 FROM pg_extension WHERE extname = 'vector'",
         ).fetchone() is not None
@@ -83,7 +116,13 @@ def apply_durable_execution_migrations(url: SecretStr, *, include_corpus: bool =
         ):
             conn.execute(cast(LiteralString, (MIGRATIONS_DIR / name).read_text()))
             applied.append(name)
-    return {"status": "passed", "migrations_applied": applied}
+    checkpoint_version = setup_checkpoint_schema(url, trusted_hosts=trusted_hosts)
+    applied.append("langgraph-checkpoint-postgres")
+    return {
+        "status": "passed",
+        "migrations_applied": applied,
+        "checkpoint_schema_version": checkpoint_version,
+    }
 
 
 def insert_seeded_integration(
@@ -121,6 +160,7 @@ def seed_integration(
     expected_event: EventType | None = None,
     required_api_version: Literal["v1", "v2"] | None = None,
     reset: bool = False,
+    trusted_hosts: Collection[str] = (),
 ) -> dict[str, object]:
     if integration_ref not in SEEDS:
         raise ExecutionError("UNKNOWN_INTEGRATION")
@@ -130,7 +170,7 @@ def seed_integration(
         raise ExecutionError("REQUIRED_VERSION_MISMATCH")
     config_dict = base.config.model_dump(mode="json")
 
-    with execution_connection(url) as conn:
+    with execution_connection(url, trusted_hosts=trusted_hosts) as conn:
         try:
             with conn.transaction():
                 existing = conn.execute(
@@ -220,9 +260,11 @@ def seed_integration(
             raise ExecutionError("MIGRATION_REQUIRED") from None
 
 
-def load_db_integration_readonly(url: SecretStr, integration_ref: str) -> tuple[SavedIntegration, dict[str, Any]] | None:
+def load_db_integration_readonly(
+    url: SecretStr, integration_ref: str, *, trusted_hosts: Collection[str] = (),
+) -> tuple[SavedIntegration, dict[str, Any]] | None:
     try:
-        with execution_connection(url, read_only=True) as conn:
+        with execution_connection(url, read_only=True, trusted_hosts=trusted_hosts) as conn:
             row = conn.execute(
                 "SELECT * FROM app.integrations WHERE integration_ref = %s",
                 (integration_ref,),
@@ -245,12 +287,16 @@ def load_db_integration_readonly(url: SecretStr, integration_ref: str) -> tuple[
 
 
 def load_runtime_integration(
-    integration_ref: str, fixture: FixtureName, database_url: SecretStr | None = None,
+    integration_ref: str,
+    fixture: FixtureName,
+    database_url: SecretStr | None = None,
+    *,
+    trusted_hosts: Collection[str] = (),
 ) -> SavedIntegration:
     """Read-only saved integration loader shared by serve-mcp and investigate."""
     if database_url is None:
         return load_saved_integration(integration_ref, fixture)
-    loaded = load_db_integration_readonly(database_url, integration_ref)
+    loaded = load_db_integration_readonly(database_url, integration_ref, trusted_hosts=trusted_hosts)
     if loaded is None:
         return load_saved_integration(integration_ref, fixture)
     saved, _ = loaded

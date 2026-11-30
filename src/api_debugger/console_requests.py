@@ -27,7 +27,7 @@ def submit_once(
     identity = (principal.operator_id, fingerprint(key))
     request_fingerprint = fingerprint([action, run_ref, payload])
     failure: ExecutionError | None = None
-    with execution_connection(settings.database_url) as conn, conn.transaction():
+    with execution_connection(settings.database_url, trusted_hosts=settings.postgres_trusted_hosts) as conn, conn.transaction():
         conn.execute("SET LOCAL statement_timeout = '3000ms'")
         if run_ref is not None:
             authorized_run_row(conn, run_ref, principal)

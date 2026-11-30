@@ -8,9 +8,11 @@ import sys
 from typing import Literal
 
 from pydantic import SecretStr, ValidationError
+from pydantic_settings import SettingsError
 
 from api_debugger.config import (
-    ExecutionDatabaseSettings, OperatorAuthSettings, OperatorDatabaseSettings, safe_validation_errors,
+    ExecutionDatabaseSettings, OperatorAuthSettings, OperatorDatabaseSettings,
+    WorkerRuntimeSettings, safe_validation_errors,
 )
 from api_debugger.durable_execution import (
     Decision, apply_approved_proposal, get_proposal_for_review, list_review_proposals,
@@ -29,6 +31,13 @@ def _run_json_cli(fn: Callable[[], tuple[str, int]]) -> int:
     except ValidationError as error:
         print(json.dumps({"status": "failed", "error": "invalid_configuration", "fields": safe_validation_errors(error)}))
         return 1
+    except SettingsError:
+        print(json.dumps({
+            "status": "failed",
+            "error": "invalid_configuration",
+            "fields": [{"field": "$", "type": "settings_error"}],
+        }))
+        return 1
     except ExecutionError as error:
         print(json.dumps({"status": "failed", "error": error.code}))
         return 1
@@ -41,10 +50,18 @@ def _operator_context() -> tuple[OperatorAuthSettings, SecretStr]:
     return settings, (settings.app_operator_bearer_token or settings.app_operator_credential)
 
 
+def _worker_context() -> tuple[WorkerRuntimeSettings, SecretStr]:
+    settings = WorkerRuntimeSettings.from_environment()
+    return settings, (settings.app_operator_bearer_token or settings.app_operator_credential)
+
+
 def run_db_migrate_cli(*, include_corpus: bool = False) -> int:
     def action() -> tuple[str, int]:
         settings = OperatorDatabaseSettings.from_environment()
-        result = apply_durable_execution_migrations(settings.operator_database_url, include_corpus=include_corpus)
+        result = apply_durable_execution_migrations(
+            settings.operator_database_url, include_corpus=include_corpus,
+            trusted_hosts=settings.postgres_trusted_hosts,
+        )
         return json.dumps(result, sort_keys=True), 0
 
     return _run_json_cli(action)
@@ -65,6 +82,7 @@ def run_seed_integration_cli(
             settings.operator_database_url, integration_ref, fixture,
             authorized_scope=scope, expected_event=expected_event,
             required_api_version=required_version, reset=reset,
+            trusted_hosts=settings.postgres_trusted_hosts,
         )
         return json.dumps(result, sort_keys=True), 0
 
@@ -153,6 +171,10 @@ def run_queue_cli(args: Namespace) -> int:
     )
 
     def action() -> tuple[str, int]:
+        if args.run_command == "work-once":
+            worker_settings, worker_credential = _worker_context()
+            result = run_one_job(worker_settings, worker_credential)
+            return json.dumps(result, default=str, sort_keys=True), 0
         settings, credential = _operator_context()
         principal = authenticate_operator(credential, settings)
         if args.run_command == "enqueue":
@@ -163,12 +185,10 @@ def run_queue_cli(args: Namespace) -> int:
             result = investigation_status(args.run_ref, settings, principal)
         elif args.run_command == "reply":
             result = submit_clarification(args.run_ref, args.question_id, args.event, settings, principal)
-        elif args.run_command == "recover":
+        else:
             result = recover_investigation(
                 args.run_ref, args.claim_id, settings, principal, confirmed_stopped=args.confirm_stopped,
             )
-        else:
-            result = run_one_job(settings, credential)
         return json.dumps(result, default=str, sort_keys=True), 0
 
     return _run_json_cli(action)
@@ -188,7 +208,7 @@ def run_worker_cli(*, poll_interval: float = 0.5) -> int:
         }, sort_keys=True), flush=True)
 
     def action() -> tuple[str, int]:
-        settings, credential = _operator_context()
+        settings, credential = _worker_context()
         completed = run_worker_loop(
             settings, credential, poll_interval=poll_interval,
             on_ready=emit_ready, on_result=emit_result,

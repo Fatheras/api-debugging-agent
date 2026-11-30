@@ -128,7 +128,7 @@ def index_corpus(manifest_path: Path, settings: CorpusIndexSettings) -> dict[str
         "chunks": [chunk.id for chunk in chunks],
     })
 
-    with corpus_connection(settings.corpus_database_url) as conn:
+    with corpus_connection(settings.corpus_database_url, trusted_hosts=settings.postgres_trusted_hosts) as conn:
         exists = conn.execute(
             "SELECT 1 FROM app.corpus_snapshots WHERE snapshot_id = %s", (snapshot_id,),
         ).fetchone()

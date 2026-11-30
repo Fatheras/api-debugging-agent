@@ -95,7 +95,8 @@ class CorpusRetriever:
         if url is None:
             raise CorpusError("corpus_read_database_required")
         self._url: SecretStr = url
-        with corpus_connection(url, read_only=True) as conn:
+        self._trusted_hosts: tuple[str, ...] = settings.postgres_trusted_hosts
+        with corpus_connection(url, read_only=True, trusted_hosts=self._trusted_hosts) as conn:
             if settings.corpus_snapshot_id is None:
                 row = conn.execute("""
                     SELECT s.snapshot_id, s.embedding_fingerprint, s.model_token_limit
@@ -132,7 +133,7 @@ class CorpusRetriever:
             vector, = self._model.query_embed(query)
             if not valid_vector(vector):
                 raise CorpusError("corpus_query_embedding_invalid")
-        with corpus_connection(self._url, read_only=True) as conn:
+        with corpus_connection(self._url, read_only=True, trusted_hosts=self._trusted_hosts) as conn:
             if vector is not None:
                 register_vector(conn)
             with conn.cursor(row_factory=class_row(CorpusChunk)) as cursor:
@@ -164,7 +165,10 @@ class CorpusRetriever:
     def get_chunk(self, chunk_id: str, scopes: tuple[str, ...]) -> CorpusChunk | None:
         if not scopes:
             return None
-        with corpus_connection(self._url, read_only=True) as conn, conn.cursor(row_factory=class_row(CorpusChunk)) as cursor:
+        with (
+            corpus_connection(self._url, read_only=True, trusted_hosts=self._trusted_hosts) as conn,
+            conn.cursor(row_factory=class_row(CorpusChunk)) as cursor,
+        ):
             return cursor.execute(
                 SELECT_CHUNK + AUTHORIZED_CHUNKS + " AND c.chunk_id = %(chunk)s",
                 {"snapshot": self.snapshot_id, "scopes": list(scopes), "chunk": chunk_id},

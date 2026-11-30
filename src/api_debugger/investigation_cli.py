@@ -115,7 +115,9 @@ def run_investigation_cli(symptom: str, *, demo: bool, save_review: bool = False
         return 1
 
     loader = (
-        (lambda ref, fixture: load_runtime_integration(ref, fixture, connection.database_url))
+        (lambda ref, fixture: load_runtime_integration(
+            ref, fixture, connection.database_url, trusted_hosts=connection.postgres_trusted_hosts,
+        ))
         if connection.database_url is not None else load_saved_integration
     )
 

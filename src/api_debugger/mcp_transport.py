@@ -1,4 +1,4 @@
-"""Uvicorn configuration shared by the local Streamable HTTP servers."""
+"""Uvicorn configuration shared by the Streamable HTTP and private API servers."""
 
 import asyncio
 from contextlib import asynccontextmanager
@@ -10,7 +10,9 @@ from uvicorn import Config, Server
 from uvicorn.config import LOGGING_CONFIG
 
 
-def loopback_config(app: ASGIApp, port: int = 0, *, standalone: bool = False) -> Config:
+def server_config(
+    app: ASGIApp, *, host: str = "127.0.0.1", port: int = 0, standalone: bool = False,
+) -> Config:
     logging_config = deepcopy(LOGGING_CONFIG)
     if standalone:
         # The SDK logs some rejected messages through the root logger.
@@ -18,9 +20,13 @@ def loopback_config(app: ASGIApp, port: int = 0, *, standalone: bool = False) ->
         logging_config["root"] = {"handlers": ["discard"]}
         logging_config["loggers"]["mcp"] = {"handlers": ["discard"], "propagate": False}
     return Config(
-        app, host="127.0.0.1", port=port, log_level="critical", access_log=False,
+        app, host=host, port=port, log_level="critical", access_log=False,
         log_config=logging_config, proxy_headers=False, timeout_graceful_shutdown=1,
     )
+
+
+def loopback_config(app: ASGIApp, port: int = 0, *, standalone: bool = False) -> Config:
+    return server_config(app, host="127.0.0.1", port=port, standalone=standalone)
 
 
 @asynccontextmanager
