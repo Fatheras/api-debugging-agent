@@ -3,11 +3,12 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 import json
+from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Path, Query, Request, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Path as FastAPIPath, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 
@@ -23,7 +24,8 @@ from api_debugger.observation_payload import scrub_text
 from api_debugger.schema_bridge import discover_tools, open_mcp_session
 
 RequestKey = Annotated[str, Header(alias="Idempotency-Key", pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")]
-Reference = Annotated[str, Path(min_length=1, max_length=300)]
+Reference = Annotated[str, FastAPIPath(min_length=1, max_length=300)]
+DEFAULT_WEB_DIST_DIR = Path(__file__).resolve().parents[2] / "web" / "dist"
 BUDGET_FIELDS = (
     "max_model_turns", "max_tool_calls", "max_trials", "max_lab_http_requests",
     "max_run_tokens", "max_estimated_run_cost", "max_active_seconds",
@@ -99,7 +101,12 @@ def local_mcp_ready(connection: InvestigationConnectionSettings) -> None:
     asyncio.run(check())
 
 
-def create_app(settings: OperatorAuthSettings, connection: InvestigationConnectionSettings) -> FastAPI:
+def create_app(
+    settings: OperatorAuthSettings,
+    connection: InvestigationConnectionSettings,
+    *,
+    static_dir: Path | None = None,
+) -> FastAPI:
     credential = connection.mcp_service_credential
     operators = (settings.app_operator_credential, settings.app_secondary_operator_credential)
     if credential in operators:
@@ -270,6 +277,31 @@ def create_app(settings: OperatorAuthSettings, connection: InvestigationConnecti
             review = proposal_view(conn, run, stored, principal)
             artifact, data = find_artifact(stored, review, reference)
             return {"artifact": artifact, "data": data}
+
+    web_root = (DEFAULT_WEB_DIST_DIR if static_dir is None else static_dir).resolve()
+    index_html = web_root / "index.html"
+    if web_root.is_dir() and index_html.is_file():
+        @app.get("/", include_in_schema=False)
+        def ui_index() -> FileResponse:
+            return FileResponse(index_html)
+
+        @app.get("/{asset_path:path}", include_in_schema=False)
+        def ui_static(asset_path: str) -> FileResponse:
+            parts = Path(asset_path).parts
+            if (
+                asset_path == "api" or asset_path.startswith("api/")
+                or asset_path == "health" or asset_path.startswith("health/")
+                or any(part in (".", "..") or part.startswith(".") for part in parts)
+            ):
+                raise HTTPException(404, "NOT_FOUND")
+            candidate = (web_root / asset_path).resolve()
+            if not candidate.is_relative_to(web_root):
+                raise HTTPException(404, "NOT_FOUND")
+            if candidate.is_file():
+                return FileResponse(candidate)
+            if asset_path == "assets" or asset_path.startswith("assets/"):
+                raise HTTPException(404, "NOT_FOUND")
+            return FileResponse(index_html)
 
     return app
 

@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 from pathlib import Path
 
 from api_debugger.preflight import run_preflight
@@ -102,6 +103,8 @@ def main(argv: list[str] | None = None) -> int:
     recover.add_argument("--claim-id", required=True)
     recover.add_argument("--confirm-stopped", action="store_true", help="Attest that the claimed worker process exited")
     run_sub.add_parser("work-once", help="Claim and execute at most one local investigation job")
+    worker = commands.add_parser("worker", help="Poll for local investigation jobs and stop cleanly between jobs")
+    worker.add_argument("--poll-interval", type=float, default=0.5)
     preflight = commands.add_parser("preflight")
     preflight.add_argument("--component", choices=("lab", "worker"), required=True)
     preflight.add_argument("--mode", choices=("deterministic", "live"), required=True)
@@ -161,6 +164,12 @@ def main(argv: list[str] | None = None) -> int:
         from api_debugger.review_cli import run_queue_cli
 
         return run_queue_cli(args)
+    if args.command == "worker":
+        from api_debugger.review_cli import run_worker_cli
+
+        if not math.isfinite(args.poll_interval) or not 0.05 <= args.poll_interval <= 60.0:
+            worker.error("--poll-interval must be finite and between 0.05 and 60 seconds")
+        return run_worker_cli(poll_interval=args.poll_interval)
     if args.command == "review":
         from api_debugger.review_cli import (
             run_review_apply_cli, run_review_decision_cli, run_review_list_cli,

@@ -529,8 +529,15 @@ Use the PostgreSQL and corpus setup under
 [Review, approve, and apply a tested candidate](#review-approve-and-apply-a-tested-candidate).
 Run the current `db-migrate --include-corpus` before starting the API so the
 database has the request-key table. Seed a fresh `lab-demo` events integration
-with `--expected-event customer.updated` and start MCP against that baseline
-and the pinned corpus snapshot.
+with `--expected-event customer.updated` and build the `web/` console once with
+pnpm so `serve-api` serves the production UI over the same origin.
+
+```bash
+pnpm --dir web install --frozen-lockfile
+pnpm --dir web build
+```
+
+Start MCP against that seeded baseline and the pinned corpus snapshot.
 
 ```bash
 # MCP terminal, with DATABASE_URL, CORPUS_READ_DATABASE_URL and CORPUS_SNAPSHOT_ID exported.
@@ -550,12 +557,18 @@ export INVESTIGATION_INTEGRATION_REF=lab-demo
 export LANGGRAPH_STRICT_MSGPACK=true
 unset INVESTIGATION_EXPECTED_EVENT
 
-# API terminal
+# API terminal (serves the built console at http://127.0.0.1:8000/ and /api)
 uv run --offline --frozen python -m api_debugger.cli serve-api
 
-# Worker terminal, once after enqueue and again after each accepted decision.
-uv run --offline --frozen python -m api_debugger.cli runs work-once
+# Worker terminal (polls continuously between jobs and stops cleanly on SIGINT/SIGTERM)
+uv run --offline --frozen python -m api_debugger.cli worker
 ```
+
+Use `runs work-once` in place of `worker` when stepping one queued job at a
+time. Both invoke the same single-worker claim and confirmed-stop recovery
+service. Open `http://127.0.0.1:8000/` in a browser and enter
+`APP_OPERATOR_CREDENTIAL`; the console holds the bearer token in React session
+memory only.
 
 `serve-api` listens on `127.0.0.1:8000`. Use `--port` to select another port.
 The API saves requests and reads results while the worker runs the seeded

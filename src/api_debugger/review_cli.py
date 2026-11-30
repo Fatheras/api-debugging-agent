@@ -172,3 +172,27 @@ def run_queue_cli(args: Namespace) -> int:
         return json.dumps(result, default=str, sort_keys=True), 0
 
     return _run_json_cli(action)
+
+
+def run_worker_cli(*, poll_interval: float = 0.5) -> int:
+    from api_debugger.investigation_worker import run_worker_loop
+
+    def emit_ready() -> None:
+        print(json.dumps({"status": "ready", "poll_interval": poll_interval}, sort_keys=True), flush=True)
+
+    def emit_result(result: dict[str, object]) -> None:
+        print(json.dumps({
+            "event": "job_completed",
+            "run_ref": result.get("run_ref"),
+            "status": result.get("status"),
+        }, sort_keys=True), flush=True)
+
+    def action() -> tuple[str, int]:
+        settings, credential = _operator_context()
+        completed = run_worker_loop(
+            settings, credential, poll_interval=poll_interval,
+            on_ready=emit_ready, on_result=emit_result,
+        )
+        return json.dumps({"status": "stopped", "jobs_completed": completed}, sort_keys=True), 0
+
+    return _run_json_cli(action)

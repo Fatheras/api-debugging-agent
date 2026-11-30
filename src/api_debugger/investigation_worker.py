@@ -3,8 +3,11 @@
 import asyncio
 from collections.abc import Callable, Iterator
 from contextlib import AsyncExitStack, contextmanager, nullcontext
+import math
+import signal
+import threading
 import time
-from typing import cast
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 from google.oauth2.credentials import Credentials
@@ -546,3 +549,51 @@ def run_one_job(settings: OperatorAuthSettings, credential: SecretStr) -> dict:
                     )
                 complete_job(conn, job)
     return investigation_status(job["run_ref"], settings, principal)
+
+
+def run_worker_loop(
+    settings: OperatorAuthSettings,
+    credential: SecretStr,
+    *,
+    poll_interval: float = 0.5,
+    stop_event: threading.Event | None = None,
+    install_signal_handlers: bool = True,
+    on_ready: Callable[[], None] | None = None,
+    on_result: Callable[[dict[str, Any]], None] | None = None,
+    max_cycles: int | None = None,
+) -> int:
+    """Poll for queued jobs with the single-worker service and stop cleanly between jobs."""
+    if not math.isfinite(poll_interval) or not 0.05 <= poll_interval <= 60.0:
+        raise ExecutionError("INVALID_POLL_INTERVAL")
+    authenticate_operator(credential, settings)
+    stop = stop_event or threading.Event()
+    previous_signals: dict[signal.Signals, Any] = {}
+    if install_signal_handlers and threading.current_thread() is threading.main_thread():
+        def request_stop(_signum: int, _frame: Any) -> None:
+            stop.set()
+
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            previous_signals[sig] = signal.getsignal(sig)
+            signal.signal(sig, request_stop)
+    completed = 0
+    cycles = 0
+    try:
+        if on_ready is not None:
+            on_ready()
+        while not stop.is_set():
+            result = run_one_job(settings, credential)
+            cycles += 1
+            if result.get("status") != "idle":
+                completed += 1
+                if on_result is not None:
+                    on_result(result)
+            if max_cycles is not None and cycles >= max_cycles:
+                break
+            if stop.is_set():
+                break
+            if result.get("status") == "idle":
+                stop.wait(poll_interval)
+    finally:
+        for sig, handler in previous_signals.items():
+            signal.signal(sig, handler)
+    return completed

@@ -5,3 +5,5 @@ __pycache__/
 .uv-cache/
 
 .cache/
+web/node_modules/
+web/dist/

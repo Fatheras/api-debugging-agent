@@ -414,6 +414,16 @@ See the [follow-up report and reproduction commands](../eval/phase6-follow-up/RE
 
 See the [local API startup and endpoint contract](../README.md#serve-the-local-investigation-api).
 
+### Phase 7 local investigation console (2026-11-29)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| Same-origin web console walkthrough | passed | Real headless Google Chrome for Testing 150.0.7871.24 drove the built `web/dist` React/TypeScript UI served by FastAPI (`127.0.0.1:8000`) against local PostgreSQL 16, authenticated `serve-mcp`, and the continuous `worker` loop with the Gemini stub. Entered session bearer credential in memory (zero `localStorage`/`sessionStorage`/cookie writes), enqueued the incomplete `lab-demo` webhook run (`run-3c5ec558e4ab44d68524bbd1445345bd`), answered `customer.updated` for `question_id` `b406b7068b22cb3cb28b6c0a79248af9`, inspected the `/event_type` diff (`customer.created` → `customer.updated`) at proposal revision `1`, approved, reached `resolved_verified` (`verify-24e41392a6f847d0b708d97f9f547c7d`), and downloaded non-empty `.md` (5,658 bytes) and `.json` (13,742 bytes) reports with no credential leakage and zero browser console/page/HTTP errors. |
+| Retry idempotency and HTTP 409 refresh | passed | Real Chrome verification exercised `503` submission retry on run start, clarification answer, and proposal decision reusing identical `Idempotency-Key` headers, and verified real FastAPI HTTP `409` responses (`STALE_QUESTION` and `PROPOSAL_ALREADY_DECIDED`) triggered immediate run refresh and displayed the changed question/proposal conflict banner. |
+| Continuous local worker command | passed | `worker --poll-interval` calls `run_one_job`, sleeps between empty polls, completes the full clarification/review/apply lifecycle, and exits cleanly between jobs on `SIGTERM`/`SIGINT` without claiming another queued job. |
+| Frontend, offline, static, and integration checks | passed | `pnpm --dir web typecheck`, `pnpm --dir web build`, deterministic lab preflight, `uv sync --offline --frozen`, targeted Pyright (**0 errors, 0 warnings, 0 informations**), **177 passed** offline tests (`tests/test_*.py`), **12 passed in 128.52s** integration tests (`test_console_api.py`, `test_worker_loop.py`, `test_investigation_worker.py`, `test_worker_recovery.py`), and `git diff --check` all exited 0. |
+| Live provider and cloud checks | not_run | The console walkthrough and worker checks used the local seeded lab and Gemini stub. |
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in
