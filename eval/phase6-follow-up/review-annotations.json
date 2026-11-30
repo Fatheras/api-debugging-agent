@@ -1,0 +1,44 @@
+[
+  {
+    "attempt_id": "82119f4f960042d39bdc5efbb8f3c283",
+    "reviewer": "stas",
+    "diagnosis_correct": true,
+    "citations_supported": false
+  },
+  {
+    "attempt_id": "fdad1b6d88984d379deb80f28a79db8d",
+    "reviewer": "stas",
+    "diagnosis_correct": true,
+    "citations_supported": false
+  },
+  {
+    "attempt_id": "97415233943b4cc984b822c6b7ce6700",
+    "reviewer": "stas",
+    "diagnosis_correct": true,
+    "citations_supported": false
+  },
+  {
+    "attempt_id": "2c3858333aee48eebe0d35c5fb251fe0",
+    "reviewer": "stas",
+    "diagnosis_correct": true,
+    "citations_supported": true
+  },
+  {
+    "attempt_id": "e1faf49d4a614e1cae9c92bf3fb63377",
+    "reviewer": "stas",
+    "diagnosis_correct": true,
+    "citations_supported": true
+  },
+  {
+    "attempt_id": "888d1fd82ded49f39dcfa55ba03972a8",
+    "reviewer": "stas",
+    "diagnosis_correct": true,
+    "citations_supported": true
+  },
+  {
+    "attempt_id": "f9d5fc13414e4d3fa476896241a2164e",
+    "reviewer": "stas",
+    "diagnosis_correct": true,
+    "citations_supported": true
+  }
+]

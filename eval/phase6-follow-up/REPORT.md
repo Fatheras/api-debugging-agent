@@ -73,10 +73,40 @@ exclude provider invoice data.
 
 ## Review and checks
 
-All **144 combined attempts remain unreviewed**, including the 72 new live
-attempts. The review packet has 144 entries and no supplied human annotations.
-Joint repair quality has no reviewed denominator, and structured
-false-resolution counts leave prose claims for human review.
+Reviewer `stas` confirmed verdicts for **7/144** attempts. These cover the
+three deterministic trials for `pg-cap-one`, the three for
+`ver-object-selected`, and fixed trial 1 for `ok-event-updates`. The three
+deterministic `uns-delivery-unavailable` trials were skipped. Their cited
+request payloads are absent from the saved records.
+
+| Workflow | Reviewed | Unreviewed | Diagnosis correct | Citations supported | Joint repair quality |
+|---|---:|---:|---:|---:|---:|
+| Adaptive | 0 | 36 | 0/0 | 0/0 | 0/0 |
+| Fixed | 1 | 35 | 1/1 | 1/1 | 0/0 |
+| Deterministic | 6 | 30 | 6/6 | 3/6 | 3/6 |
+| Blind | 0 | 36 | 0/0 | 0/0 | 0/0 |
+| **Total** | **7** | **137** | **7/7** | **4/7** | **3/6** |
+
+Joint repair quality counts reviewed supported attempts with recorded
+verification, a correct diagnosis, and supported citations. The reviewed
+fixed attempt was a healthy case and falls outside that denominator.
+`0/0` means there were no eligible annotations.
+
+Of the 137 unreviewed attempts, **116 lack material for a complete review**
+under this checklist. In 113, the saved result contains no case-specific
+diagnosis, clarification, or repair rationale. This includes 71 live stops
+before a substantive answer, 36 blind results with generic insufficiency
+or search rationale, and six deterministic results with generic
+insufficiency. The other three are the skipped trials with missing cited
+payloads. **21** other attempts remain unreviewed. These are review-coverage
+counts from the saved packet. The scorer includes all 137 in its unreviewed
+total.
+
+The annotated offline rescore left the mechanical outcome counts unchanged.
+Adaptive and fixed each verified **0/21** supported attempts and missed the
+**80%** live target. False resolution remains **0/36** for each workflow with
+the supplied annotations. Prose claims in unreviewed attempts remain outside
+that human check.
 
 The saved artifacts were rescored with `eval-score`. The checks confirmed
 144 unique case/workflow/trial keys per matrix, matching case and fixture
@@ -86,8 +116,9 @@ directories are byte-for-byte unchanged. The offline budget and journal
 check passed **9 tests**. The focused combiner check, live configuration
 preflight, deterministic offline preflight, and `git diff --check` passed.
 
-[Live checkpoint](held-out-live.json) · [Combined scores and provenance](scores.json) ·
-[Review packet](review-packet.json)
+[Live checkpoint](held-out-live.json) · [Pre-review scores and provenance](scores.json) ·
+[Review packet](review-packet.json) · [Checklist](REVIEW-CHECKLIST.md) ·
+[Confirmed annotations](review-annotations.json)
 
 ## Reproduction
 
@@ -120,4 +151,16 @@ uv run --offline --frozen --no-sync python -m api_debugger.cli eval-score \\
   --report /tmp/api-debugger-phase6-follow-up-combined.json \\
   --review-packet eval/phase6-follow-up/review-packet.json \\
   > /tmp/api-debugger-phase6-follow-up-combined-scored.json
+```
+
+Score the confirmed annotations offline from the saved combined checkpoint.
+The combiner above checks that the checkout is at the recorded follow-up
+revision when rebuilding that checkpoint.
+
+```bash
+export UV_CACHE_DIR=/tmp/api-debugger-uv
+uv run --offline --frozen --no-sync python -m api_debugger.cli eval-score \
+  --report /tmp/api-debugger-phase6-follow-up-combined.json \
+  --reviews eval/phase6-follow-up/review-annotations.json \
+  > /tmp/api-debugger-phase6-follow-up-reviewed-scored.json
 ```
