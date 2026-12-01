@@ -77,6 +77,7 @@ def test_helm_chart_values_and_templates_enforce_private_single_worker_boundarie
     values = yaml.safe_load((CHART_DIR / "values.yaml").read_text(encoding="utf-8"))
     demo = yaml.safe_load((CHART_DIR / "values-demo.yaml").read_text(encoding="utf-8"))
     live = yaml.safe_load((CHART_DIR / "values-live.yaml").read_text(encoding="utf-8"))
+    gcs = yaml.safe_load((CHART_DIR / "values-gcs.yaml").read_text(encoding="utf-8"))
     bootstrap = yaml.safe_load((CHART_DIR / "values-bootstrap.yaml").read_text(encoding="utf-8"))
 
     assert chart["apiVersion"] == "v2"
@@ -114,6 +115,9 @@ def test_helm_chart_values_and_templates_enforce_private_single_worker_boundarie
     assert live["mcp"]["service"]["type"] == "ClusterIP"
 
     assert bootstrap["runtime"]["enabled"] is False
+    assert gcs["artifacts"]["backend"] == "gcs"
+    assert re.fullmatch(r"^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$", gcs["artifacts"]["bucket"])
+    assert "ARTIFACT_BUCKET" in (CHART_DIR / "templates" / "configmap.yaml").read_text(encoding="utf-8")
     assert bootstrap["bootstrapJobs"]["enabled"] is True
     assert bootstrap["bootstrapJobs"]["migrate"]["enabled"] is True
     assert bootstrap["bootstrapJobs"]["docsIndex"]["enabled"] is True
@@ -121,6 +125,7 @@ def test_helm_chart_values_and_templates_enforce_private_single_worker_boundarie
 
     helpers = (CHART_DIR / "templates" / "_helpers.tpl").read_text(encoding="utf-8")
     assert "^sha256:[a-f0-9]{64}$" in helpers
+    assert 'eq .Values.artifacts.backend "gcs"' in helpers
     assert "--private-ip" in helpers
     assert "--address=127.0.0.1" in helpers
     assert "restartPolicy: Always" in helpers

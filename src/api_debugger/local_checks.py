@@ -43,9 +43,31 @@ def verify_embedding_artifacts(path: Path, manifest: EmbeddingManifest) -> Path:
 
 def local_artifact_checks(settings: CommonSettings, dependencies: bool) -> list[Check]:
     checks: list[Check] = []
-    if settings.artifact_backend != "local":
-        checks.append({"check": "artifact_presence", "status": "not_run",
-                       "prerequisite": "Phase 8 GCS artifact backend and identity implementation"})
+    if settings.artifact_backend == "gcs":
+        bucket = settings.artifact_bucket
+        if bucket is None:
+            checks.append({"check": "artifact_presence", "status": "failed", "code": "gcs_bucket_required"})
+        elif not dependencies:
+            checks.append({
+                "check": "artifact_presence",
+                "status": "not_run",
+                "scope": "gcs_configuration",
+                "prerequisite": "Use --check-dependencies with ADC for GCS bucket access verification",
+            })
+        else:
+            from api_debugger.artifact_storage import ArtifactStorageError, GCS_READ_SCOPES, HttpGCSArtifactClient
+
+            try:
+                HttpGCSArtifactClient(scopes=GCS_READ_SCOPES).check_bucket_access(bucket)
+            except ArtifactStorageError as error:
+                checks.append({
+                    "check": "artifact_presence",
+                    "status": "failed",
+                    "code": "gcs_artifact_unavailable",
+                    "reason": error.code,
+                })
+            else:
+                checks.append({"check": "artifact_presence", "status": "passed", "scope": "gcs_bucket_read"})
     elif settings.artifact_directory is None:
         checks.append({"check": "artifact_presence", "status": "not_run",
                        "prerequisite": "Configure ARTIFACT_DIRECTORY with an existing local output directory"})

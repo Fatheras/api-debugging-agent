@@ -1,0 +1,7 @@
+# Optional GCS export overlay/values enabling ARTIFACT_BACKEND=gcs while keeping local as default.
+# Override artifacts.bucket (from infra/bootstrap output artifact_bucket_name) before apply.
+# Can be combined after values-demo.yaml or values-live.yaml with -f deploy/chart/values-gcs.yaml.
+
+artifacts:
+  backend: "gcs"
+  bucket: "replace-with-gcp-artifact-bucket"

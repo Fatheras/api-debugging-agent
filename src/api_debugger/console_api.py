@@ -14,17 +14,22 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 from pydantic_settings import SettingsError
 
+from api_debugger.artifact_storage import ArtifactObjectStore
 from api_debugger.config import (
     APIServerSettings, Identifier, InvestigationConnectionSettings, OperatorAuthSettings, safe_validation_errors,
 )
 from api_debugger.console_requests import submit_once
-from api_debugger.console_views import find_artifact, proposal_view, published_report, recorded_usage, run_status, saved_artifacts
+from api_debugger.console_views import (
+    build_run_report_view, export_summary, find_artifact, proposal_view, published_report, recorded_usage,
+    run_status, saved_artifacts,
+)
 from api_debugger.durable_execution import Decision, OperatorPrincipal, authenticate_operator, record_proposal_decision
 from api_debugger.execution_database import ExecutionError, execution_connection
 from api_debugger.investigation import INVESTIGATION_TOOLS, MAX_SYMPTOM_CHARS, investigation_binding
 from api_debugger.investigation_worker import enqueue_investigation, read_queued_run, submit_clarification
 from api_debugger.lab.cases import EventType
 from api_debugger.observation_payload import scrub_text
+from api_debugger.run_exports import read_run_export_evidence, read_run_export_report
 from api_debugger.schema_bridge import discover_tools, open_mcp_session
 
 RequestKey = Annotated[str, Header(alias="Idempotency-Key", pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")]
@@ -49,10 +54,21 @@ BUDGET_FIELDS = (
 ERROR_STATUSES = {
     "NOT_FOUND": 404,
     "REPORT_NOT_AVAILABLE": 404,
+    "EXPORT_NOT_AVAILABLE": 404,
+    "EXPORT_NOT_CONFIGURED": 404,
+    "EXPORT_NOT_FOUND": 404,
     "NOT_AUTHORIZED": 403,
+    "EXPORT_INVALID_REFERENCE": 400,
+    "RUN_NOT_COMPLETED": 409,
     "INVALID_SYMPTOM": 422,
     "INVALID_CLARIFICATION": 422,
     "UNSUPPORTED_DEMO_INTEGRATION": 422,
+    "EXPORT_INTEGRITY_MISMATCH": 502,
+    "EXPORT_ACCESS_DENIED": 502,
+    "EXPORT_BUCKET_NOT_FOUND": 502,
+    "EXPORT_AUTH_FAILED": 502,
+    "EXPORT_STORAGE_UNAVAILABLE": 503,
+    "EXPORT_CREDENTIALS_MISSING": 503,
     "DATABASE_UNAVAILABLE": 503,
     "DATABASE_ERROR": 503,
     "INVALID_DATABASE_URL": 503,
@@ -87,8 +103,9 @@ def local_database_ready(settings: OperatorAuthSettings, connection: Investigati
         settings.database_url, read_only=True, trusted_hosts=settings.postgres_trusted_hosts,
     ) as conn:
         conn.execute("""
-            SELECT r.agent_backend, t.reservations, j.recovery_error, o.verification_requests
-            FROM app.runs r, app.investigation_threads t, app.jobs j, app.operations o,
+            SELECT r.agent_backend, r.report_version, e.report_object_key,
+                   t.reservations, j.recovery_error, o.verification_requests
+            FROM app.runs r, app.run_exports e, app.investigation_threads t, app.jobs j, app.operations o,
                  app.proposals, app.approvals, app.verification_results, app.console_requests,
                  app.job_recoveries, app.integration_revisions
             LIMIT 0
@@ -124,6 +141,7 @@ def create_app(
     connection: InvestigationConnectionSettings,
     *,
     static_dir: Path | None = None,
+    artifact_storage: ArtifactObjectStore | None = None,
 ) -> FastAPI:
     credential = connection.mcp_service_credential
     operators = (settings.app_operator_credential, settings.app_secondary_operator_credential)
@@ -225,6 +243,7 @@ def create_app(
                 "clarification": {"question_id": run["question_id"], **question.model_dump()} if question else None,
                 "proposal": review,
                 "artifacts": [artifact for artifact, _ in saved_artifacts(report, review).values()],
+                "export": export_summary(conn, run),
             }
 
     @app.get("/api/runs/{run_ref}/events")
@@ -273,17 +292,20 @@ def create_app(
     @app.get("/api/runs/{run_ref}/report")
     def report(run_ref: Reference, principal: Annotated[OperatorPrincipal, Depends(operator)]) -> dict[str, Any]:
         with read_queued_run(run_ref, settings, principal) as (conn, run):
-            stored = published_report(run)
-            if stored is None:
-                raise ExecutionError("REPORT_NOT_AVAILABLE")
-            review = proposal_view(conn, run, stored, principal)
-            return {
-                "run_ref": run_ref, "status": run_status(conn, run),
-                "terminal_reason": run["terminal_reason"], "summary": run["summary"],
-                "resolved_revision": run["resolved_revision"],
-                "investigation": stored.model_dump(exclude={"evidence_received"}), "proposal": review,
-                "artifacts": [artifact for artifact, _ in saved_artifacts(stored, review).values()],
-            }
+            report_payload, _ = build_run_report_view(conn, run, principal)
+            return report_payload
+
+    @app.get("/api/runs/{run_ref}/export")
+    def run_export(run_ref: Reference, principal: Annotated[OperatorPrincipal, Depends(operator)]) -> dict[str, Any]:
+        return read_run_export_report(settings, run_ref, principal, store=artifact_storage)
+
+    @app.get("/api/runs/{run_ref}/export/evidence/{reference}")
+    def run_export_evidence(
+        run_ref: Reference,
+        reference: Reference,
+        principal: Annotated[OperatorPrincipal, Depends(operator)],
+    ) -> dict[str, Any]:
+        return read_run_export_evidence(settings, run_ref, reference, principal, store=artifact_storage)
 
     @app.get("/api/evidence/{artifact_id}")
     def evidence(artifact_id: Reference, principal: Annotated[OperatorPrincipal, Depends(operator)]) -> dict[str, Any]:

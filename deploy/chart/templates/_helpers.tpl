@@ -59,8 +59,14 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- fail "agent.live duration and USD rate/cost ceilings must be strictly positive" -}}
 {{- end -}}
 {{- end -}}
-{{- if ne .Values.artifacts.backend "local" -}}
-{{- fail (printf "artifacts.backend=%q is not yet implemented in runtime/preflight; use 'local' for this initial demo" .Values.artifacts.backend) -}}
+{{- if not (or (eq .Values.artifacts.backend "local") (eq .Values.artifacts.backend "gcs")) -}}
+{{- fail (printf "artifacts.backend must be 'local' or 'gcs', got %q" .Values.artifacts.backend) -}}
+{{- end -}}
+{{- if eq .Values.artifacts.backend "gcs" -}}
+{{- $bucket := required "artifacts.bucket is required when artifacts.backend=gcs" .Values.artifacts.bucket -}}
+{{- if or (contains ".." $bucket) (not (regexMatch "^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$" $bucket)) -}}
+{{- fail (printf "artifacts.bucket must be a valid GCS bucket name, got %q" $bucket) -}}
+{{- end -}}
 {{- end -}}
 {{- if or (not .Values.cloud.projectId) (not .Values.cloud.region) (not .Values.cloud.vertexLocation) -}}
 {{- fail "cloud.projectId, cloud.region, and cloud.vertexLocation must be non-empty" -}}

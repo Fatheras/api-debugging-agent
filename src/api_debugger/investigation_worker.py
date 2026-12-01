@@ -21,9 +21,11 @@ from psycopg.rows import DictRow
 from psycopg.types.json import Jsonb
 from pydantic import SecretStr
 
+from api_debugger.artifact_storage import TERMINAL_RUN_STATUSES, ArtifactObjectStore
 from api_debugger.config import (
     InvestigationConnectionSettings, LiveProbeSettings, OperatorAuthSettings, WorkerRuntimeSettings,
 )
+from api_debugger.console_views import authorized_run_row
 from api_debugger.durable_execution import (
     ApplyOutcome, OperatorPrincipal, apply_approved_proposal, authenticate_operator, submit_candidate_for_review,
 )
@@ -41,6 +43,7 @@ from api_debugger.job_queue import claim_job, complete_job, local_worker_slot, r
 from api_debugger.lab.cases import EventType
 from api_debugger.live_probe import LocalAttemptLimits, model_client
 from api_debugger.observation_payload import scrub_text
+from api_debugger.run_exports import publish_run_export, retry_failed_exports
 from api_debugger.schema_bridge import discover_tools, open_mcp_session
 
 if TYPE_CHECKING:
@@ -78,10 +81,10 @@ def validate_checkpoint_schema(conn: Connection[DictRow]) -> None:
     expected_version = len(PostgresSaver.MIGRATIONS) - 1
     try:
         conn.execute("""
-            SELECT r.agent_backend, t.reservations, j.recovery_error, o.verification_requests,
-                   m.v, c.thread_id, b.channel, w.task_path
+            SELECT r.agent_backend, r.report_version, e.report_object_key, t.reservations, j.recovery_error,
+                   o.verification_requests, m.v, c.thread_id, b.channel, w.task_path
             FROM app.integrations, app.integration_revisions, app.runs r,
-                 app.investigation_threads t, app.jobs j, app.proposals,
+                 app.run_exports e, app.investigation_threads t, app.jobs j, app.proposals,
                  app.approvals, app.operations o, app.verification_results,
                  app.job_recoveries,
                  app.checkpoint_migrations m, app.checkpoints c,
@@ -198,22 +201,6 @@ def enqueue_investigation(
         )
         conn.execute("INSERT INTO app.jobs (job_id, run_ref, kind) VALUES (%s, %s, 'start')", (uuid4(), run_ref))
     return run_ref
-
-
-def authorized_run_row(
-    conn: Connection[DictRow], run_ref: str, principal: OperatorPrincipal, *, lock: bool = False,
-) -> DictRow:
-    query = """
-        SELECT r.*, t.goal, t.budget, t.remaining_active_seconds, t.question_id, t.reservations
-        FROM app.runs r JOIN app.investigation_threads t USING (run_ref)
-        WHERE r.run_ref = %s
-    """
-    row = conn.execute(query + " FOR UPDATE OF r" if lock else query, (run_ref,)).fetchone()
-    if row is None:
-        raise ExecutionError("NOT_FOUND")
-    if row["authorized_scope"] not in principal.allowed_scopes:
-        raise ExecutionError("NOT_AUTHORIZED")
-    return row
 
 
 @contextmanager
@@ -569,7 +556,8 @@ def _publish_report(
             conn.execute(
                 """
                 UPDATE app.runs SET status = %s, terminal_reason = %s, summary = %s,
-                    report = %s, expected_event = %s, updated_at = clock_timestamp()
+                    report = %s, expected_event = %s, report_version = report_version + 1,
+                    updated_at = clock_timestamp()
                 WHERE run_ref = %s
                 """,
                 (report.status, report.terminal_reason, report.summary,
@@ -582,7 +570,12 @@ def _publish_report(
         complete_job(conn, job)
 
 
-def run_one_job(settings: OperatorAuthSettings, credential: SecretStr) -> dict:
+def run_one_job(
+    settings: OperatorAuthSettings,
+    credential: SecretStr,
+    *,
+    artifact_storage: ArtifactObjectStore | None = None,
+) -> dict:
     principal, runtime_settings = validate_worker_runtime(settings, credential)
     with (
         execution_connection(settings.database_url, trusted_hosts=settings.postgres_trusted_hosts) as conn,
@@ -678,13 +671,14 @@ def run_one_job(settings: OperatorAuthSettings, credential: SecretStr) -> dict:
             with conn.transaction():
                 if outcome is None:
                     conn.execute(
-                        "UPDATE app.runs SET status = 'diagnosed', updated_at = clock_timestamp() WHERE run_ref = %s",
+                        "UPDATE app.runs SET status = 'diagnosed', report_version = report_version + 1, "
+                        "updated_at = clock_timestamp() WHERE run_ref = %s",
                         (job["run_ref"],),
                     )
                 elif outcome.status == "apply_rejected":
                     conn.execute(
-                        "UPDATE app.runs SET status = 'unresolved', terminal_reason = %s, updated_at = clock_timestamp() "
-                        "WHERE run_ref = %s",
+                        "UPDATE app.runs SET status = 'unresolved', terminal_reason = %s, "
+                        "report_version = report_version + 1, updated_at = clock_timestamp() WHERE run_ref = %s",
                         (outcome.error_code, job["run_ref"]),
                     )
                 else:
@@ -696,7 +690,15 @@ def run_one_job(settings: OperatorAuthSettings, credential: SecretStr) -> dict:
                         (outcome.status, outcome.verified_revision, job["run_ref"]),
                     )
                 complete_job(conn, job)
-    return investigation_status(job["run_ref"], settings, principal)
+    status_view = investigation_status(job["run_ref"], settings, principal)
+    if (
+        runtime_settings.artifact_backend == "gcs"
+        and status_view["status"] in TERMINAL_RUN_STATUSES
+    ):
+        status_view["export"] = publish_run_export(
+            job["run_ref"], runtime_settings, principal, store=artifact_storage,
+        )
+    return status_view
 
 
 def run_worker_loop(
@@ -709,11 +711,12 @@ def run_worker_loop(
     on_ready: Callable[[], None] | None = None,
     on_result: Callable[[dict[str, Any]], None] | None = None,
     max_cycles: int | None = None,
+    artifact_storage: ArtifactObjectStore | None = None,
 ) -> int:
     """Poll for queued jobs with the single-worker service and stop cleanly between jobs."""
     if not math.isfinite(poll_interval) or not 0.05 <= poll_interval <= 60.0:
         raise ExecutionError("INVALID_POLL_INTERVAL")
-    validate_worker_runtime(settings, credential)
+    principal, runtime_settings = validate_worker_runtime(settings, credential)
     stop = stop_event or threading.Event()
     previous_signals: dict[signal.Signals, Any] = {}
     if install_signal_handlers and threading.current_thread() is threading.main_thread():
@@ -729,12 +732,21 @@ def run_worker_loop(
         if on_ready is not None:
             on_ready()
         while not stop.is_set():
-            result = run_one_job(settings, credential)
+            result = (
+                run_one_job(settings, credential)
+                if artifact_storage is None
+                else run_one_job(settings, credential, artifact_storage=artifact_storage)
+            )
             cycles += 1
             if result.get("status") != "idle":
                 completed += 1
                 if on_result is not None:
                     on_result(result)
+            elif (
+                runtime_settings is not None
+                and runtime_settings.artifact_backend == "gcs"
+            ):
+                retry_failed_exports(runtime_settings, principal, limit=5, store=artifact_storage)
             if max_cycles is not None and cycles >= max_cycles:
                 break
             if stop.is_set():

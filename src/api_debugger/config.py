@@ -21,6 +21,7 @@ LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 DEFAULT_MCP_ALLOWED_HOSTS = ("127.0.0.1", "127.0.0.1:*", "localhost", "localhost:*")
 DEFAULT_MCP_ALLOWED_ORIGINS = ("http://127.0.0.1:*", "http://localhost:*")
 _HOSTNAME_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_GCS_BUCKET_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$")
 
 
 def _parse_str_sequence(value: object) -> object:
@@ -225,6 +226,14 @@ class CommonSettings(BaseSettings):
     otel_service_name: Identifier = "api-debugger"
     postgres_trusted_hosts: Annotated[tuple[str, ...], NoDecode] = ()
     mcp_trusted_urls: Annotated[tuple[str, ...], NoDecode] = ()
+
+    @field_validator("artifact_bucket")
+    @classmethod
+    def valid_artifact_bucket(cls, value: str | None) -> str | None:
+        if value is not None:
+            if ".." in value or not _GCS_BUCKET_NAME.fullmatch(value):
+                raise ValueError("invalid GCS bucket name")
+        return value
 
     @field_validator("postgres_trusted_hosts", mode="before")
     @classmethod

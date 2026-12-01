@@ -14,6 +14,9 @@ metadata:
 data:
   APP_EXPOSURE_MODE: {{ .Values.app.exposureMode | quote }}
   ARTIFACT_BACKEND: {{ .Values.artifacts.backend | quote }}
+  {{- if eq .Values.artifacts.backend "gcs" }}
+  ARTIFACT_BUCKET: {{ .Values.artifacts.bucket | quote }}
+  {{- end }}
   LOG_LEVEL: {{ .Values.app.logLevel | quote }}
   LOG_FORMAT: {{ .Values.app.logFormat | quote }}
   OTEL_SERVICE_NAME: {{ .Values.app.otelServiceName | quote }}

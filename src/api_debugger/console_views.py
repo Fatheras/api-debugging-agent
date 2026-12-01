@@ -5,6 +5,7 @@ from typing import Any, Literal
 from psycopg import Connection
 from psycopg.rows import DictRow
 from pydantic import BaseModel
+from pydantic_core import to_jsonable_python
 
 from api_debugger.durable_execution import (
     OperatorPrincipal, ReviewProposalView, read_proposal_for_review, review_candidate,
@@ -17,6 +18,26 @@ class Artifact(BaseModel):
     id: str
     kind: Literal["citation", "observation", "trial", "verification"]
     reference: str
+
+
+def authorized_run_row(
+    conn: Connection[DictRow],
+    run_ref: str,
+    principal: OperatorPrincipal,
+    *,
+    lock: bool = False,
+) -> DictRow:
+    query = """
+        SELECT r.*, t.goal, t.budget, t.remaining_active_seconds, t.question_id, t.reservations
+        FROM app.runs r JOIN app.investigation_threads t USING (run_ref)
+        WHERE r.run_ref = %s
+    """
+    row = conn.execute(query + " FOR UPDATE OF r" if lock else query, (run_ref,)).fetchone()
+    if row is None:
+        raise ExecutionError("NOT_FOUND")
+    if row["authorized_scope"] not in principal.allowed_scopes:
+        raise ExecutionError("NOT_AUTHORIZED")
+    return row
 
 
 def published_report(run: DictRow) -> InvestigationReport | None:
@@ -80,3 +101,60 @@ def find_artifact(
     if item is None:
         raise ExecutionError("NOT_FOUND")
     return item
+
+
+def build_run_report_view(
+    conn: Connection[DictRow],
+    run: DictRow,
+    principal: OperatorPrincipal,
+) -> tuple[dict[str, Any], dict[str, tuple[Artifact, Any]]]:
+    """Build the canonical JSON report and referenced artifact map for a run."""
+    stored = published_report(run)
+    if stored is None:
+        raise ExecutionError("REPORT_NOT_AVAILABLE")
+    review = proposal_view(conn, run, stored, principal)
+    artifacts = saved_artifacts(stored, review)
+    report_payload: dict[str, Any] = {
+        "run_ref": run["run_ref"],
+        "status": run_status(conn, run),
+        "terminal_reason": run["terminal_reason"],
+        "summary": run["summary"],
+        "resolved_revision": run["resolved_revision"],
+        "investigation": stored.model_dump(mode="json", exclude={"evidence_received"}),
+        "proposal": review.model_dump(mode="json") if review is not None else None,
+        "artifacts": [artifact.model_dump(mode="json") for artifact, _ in artifacts.values()],
+    }
+    return report_payload, artifacts
+
+
+def serialize_artifact_payload(artifact: Artifact, data: Any) -> dict[str, Any]:
+    return {
+        "artifact": artifact.model_dump(mode="json"),
+        "data": to_jsonable_python(data),
+    }
+
+
+def export_summary(conn: Connection[DictRow], run: DictRow) -> dict[str, Any] | None:
+    report_version = int(run.get("report_version") or 1)
+    row = conn.execute(
+        """
+        SELECT run_ref, report_version, backend, bucket, report_object_key, report_sha256,
+               evidence_objects, status, last_error, attempts, completed_at
+        FROM app.run_exports
+        WHERE run_ref = %s AND report_version = %s
+        """,
+        (run["run_ref"], report_version),
+    ).fetchone()
+    if row is None:
+        return None
+    return {
+        "backend": row["backend"],
+        "bucket": row["bucket"],
+        "report_version": int(row["report_version"]),
+        "report_object_key": row["report_object_key"],
+        "report_sha256": row["report_sha256"],
+        "status": row["status"],
+        "last_error": row["last_error"],
+        "attempts": int(row["attempts"]),
+        "completed_at": row["completed_at"].isoformat() if row["completed_at"] is not None else None,
+    }

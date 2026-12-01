@@ -7,10 +7,10 @@ worker`).
 
 This slice prepares and validates configuration and rendered manifests **before**
 cloud provisioning. The default Helm demo renders with the nonbillable Gemini
-stub (`values-demo.yaml`, `agent.mode=stub` / `DemoTransport`), and an explicit
-live Vertex AI worker profile is provided in `values-live.yaml`
-(`agent.mode=live`), while both use the current local artifact backend
-(`ARTIFACT_BACKEND=local`).
+stub (`values-demo.yaml`, `agent.mode=stub` / `DemoTransport`) and the local
+artifact backend (`ARTIFACT_BACKEND=local`), with optional overlays for live
+Vertex AI worker mode (`values-live.yaml`, `agent.mode=live`) and persistent GCS
+run exports (`values-gcs.yaml`, `ARTIFACT_BACKEND=gcs`).
 
 ## Stack separation and inputs
 
@@ -198,6 +198,37 @@ worker matching the same backend, model ID, and Vertex target (`api_version`,
 `project`, `location`) can claim and resume it. Legacy demo runs default to
 `stub` (`runs enqueue --demo` pins `agent_backend="stub"`).
 
+## Sanitized GCS exports (`ARTIFACT_BACKEND=gcs`)
+
+`ARTIFACT_BACKEND=local` remains the default in `values.yaml`, `values-demo.yaml`,
+and `values-live.yaml`. To enable persistent GCS exports of completed runs,
+compose `-f deploy/chart/values-gcs.yaml` (or set `artifacts.backend=gcs` and
+explicit `artifacts.bucket` from `infra/bootstrap`'s `artifact_bucket_name`
+output). The chart injects `ARTIFACT_BACKEND` and `ARTIFACT_BUCKET` into the
+shared runtime ConfigMap consumed by `worker` and `api` via ADC (using
+`infra/lab/`'s `roles/storage.objectUser` on `worker` and
+`roles/storage.objectViewer` on `api`).
+
+PostgreSQL remains the source of truth for run status, approval, and
+verification:
+
+1. **Worker publish & retry:** After a terminal run commits (`diagnosed`,
+   `partial`, `resolved_verified`, or `unresolved`), the worker scrubs configured
+   credentials/DSNs from the JSON report and every saved evidence item it
+   references, then uploads them via create-only (`ifGenerationMatch=0`) GCS
+   requests to `runs/<run_ref>/v<report_version>/evidence/<ref>.json` and
+   `runs/<run_ref>/v<report_version>/report.json`. On `412` / retry, the worker
+   downloads the existing object and verifies exact content match before marking
+   `app.run_exports` `completed`. Any upload failure leaves PostgreSQL's
+   committed run state untouched and is retryable from saved PostgreSQL state
+   via `runs export --run-ref <run_ref>` / `runs export --pending` or worker idle
+   polling without re-running apply or verification.
+2. **Authorized API readback:** `GET /api/runs/<run_ref>/export` and
+   `GET /api/runs/<run_ref>/export/evidence/<reference>` check the operator's
+   scope in PostgreSQL first (`NOT_AUTHORIZED` before any GCS access), resolve
+   the bucket and object key from server-side `app.runs`/`app.run_exports`
+   metadata, verify SHA-256 integrity, and return the sanitized JSON objects.
+
 ## Confirmed-stop recovery in GKE
 
 The worker deployment enforces `replicas: 1`, `strategy.type: Recreate`, and
@@ -286,20 +317,24 @@ explicitly archiving/removing retained bucket contents and disabling
 
 ## Remaining cloud acceptance work (Phase 8 cloud gate)
 
-The Helm chart supports both the Gemini stub (`values-demo.yaml`) and explicit
-live Vertex AI worker configuration (`values-live.yaml`), using
-`ARTIFACT_BACKEND=local`. Before closing the Phase 8 cloud gate in
-[implementation-plan.md](implementation-plan.md#phase-8-cloud-gate), the
+The Helm chart defaults to the Gemini stub (`values-demo.yaml`) and
+`ARTIFACT_BACKEND=local`, with opt-in `values-live.yaml` (`agent.mode=live`)
+and `values-gcs.yaml` (`artifacts.backend=gcs`). Before closing the Phase 8 cloud
+gate in [implementation-plan.md](implementation-plan.md#phase-8-cloud-gate), the
 following cloud verification items remain:
 
 1. **In-cluster Vertex AI Workload Identity & network egress:** Run the
    `agent.mode=live` worker (`values-live.yaml`) inside GKE Autopilot using the
    `worker` Workload Identity (`roles/aiplatform.user`) and verify
    `NetworkPolicy` HTTPS egress (`443`) to the Vertex AI endpoint.
-2. **Persistent GCS artifact backend (`ARTIFACT_BACKEND=gcs`):** Implement GCS
-   artifact read/write and preflight identity/bucket verification against the
-   retained `artifact_bucket_name` (currently `local_checks.py` returns
-   `not_run` for `artifact_backend="gcs"`), and test export/restore round trips.
+2. **In-cluster GCS artifact upload and API readback (`ARTIFACT_BACKEND=gcs`):**
+   Deploy with `-f deploy/chart/values-gcs.yaml` and the retained
+   `artifact_bucket_name`, then verify in GKE that the `worker` Workload
+   Identity (`roles/storage.objectUser`) uploads completed run reports/evidence,
+   retries cleanly without overwriting, and the `api` Workload Identity
+   (`roles/storage.objectViewer`) serves authorized readback through
+   `/api/runs/<run_ref>/export` and `/api/runs/<run_ref>/export/evidence/<ref>`
+   (plus `preflight --check-dependencies` bucket access).
 3. **Live GKE Autopilot provisioning and runtime checks:**
    - Provision `infra/bootstrap/` and `infra/lab/`, populate SQL roles and
      Secret Manager versions, build/push the image digest, and run `db-migrate`,

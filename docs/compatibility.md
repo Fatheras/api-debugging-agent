@@ -468,6 +468,16 @@ See the [GCP deployment lifecycle and teardown runbook](gcp-deployment.md).
 
 See the [GCP deployment lifecycle and teardown runbook](gcp-deployment.md).
 
+### Phase 8 GCS sanitized artifact export and readback (2026-12-01)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| Sanitized GCS export, create-only retry, and authorized API readback (`ARTIFACT_BACKEND=gcs`) | passed | Added `008-gcs-exports.sql` (`app.runs.report_version`, `app.run_exports`), `artifact_storage.py` (`HttpGCSArtifactClient` using ADC + GCS JSON API `ifGenerationMatch=0`, deterministic `runs/<run_ref>/v<report_version>/` keys, credential/DSN scrubbing), `run_exports.py`, post-commit worker export hook in `investigation_worker.py`, independent retry CLI (`runs export --run-ref` / `--pending`), and scope-checked readback routes (`GET /api/runs/<run_ref>/export`, `GET /api/runs/<run_ref>/export/evidence/<ref>`). Offline `HttpGCSArtifactClient` over `httpx.MockTransport` and injected-store tests verified create-only upload order, lost-response/412 content-match recovery, mismatch refusal (`EXPORT_CONTENT_MISMATCH`), independent retry without re-applying/re-verifying after post-commit failure, secret redaction, and `403 NOT_AUTHORIZED` before any GCS access. |
+| Offline export test batch, Helm GCS config, and PostgreSQL regression checks | passed | `UV_OFFLINE=1 uv run --frozen pytest -q tests/test_*.py` (**229 passed**, including `tests/test_gcs_exports.py`, `tests/test_deployment_configs.py`, `tests/test_container_paths.py`, `tests/test_preflight.py`), Pyright (**0 errors, 0 warnings, 0 informations**), deterministic preflight (`preflight --component lab --mode deterministic` default and `ARTIFACT_BACKEND=gcs` offline config check), Helm lint/template across `values-demo.yaml`, `values-live.yaml`, `values-gcs.yaml`, and `values-bootstrap.yaml` (keeping `artifacts.backend=local` default and rejecting `artifacts.backend=gcs` without valid `artifacts.bucket`), `terraform fmt`/`validate`, `10 passed in 98.27s` on PostgreSQL 16 (`test_phase8_bootstrap.py`, `test_console_api.py`, `test_investigation_worker.py`, `test_live_worker_mode.py`), and `git diff --check` exited `0`. |
+| Real GCS bucket upload, ADC/Workload Identity permissions, and GKE readback | not_run | All GCS upload/readback checks ran offline using `httpx.MockTransport` and an in-memory injected storage client without cloud credentials or network access; live bucket upload (`roles/storage.objectUser` on `worker`), `preflight --check-dependencies` GCS check, and authorized API readback (`roles/storage.objectViewer` on `api`) against the retained `artifact_bucket_name` remain recorded to run later in GKE in [gcp-deployment.md](gcp-deployment.md#remaining-cloud-acceptance-work-phase-8-cloud-gate). |
+
+See the [GCP deployment lifecycle and teardown runbook](gcp-deployment.md).
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in

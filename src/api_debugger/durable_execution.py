@@ -443,7 +443,8 @@ def submit_candidate_for_review(
             conn.execute(
                 """
                 UPDATE app.runs SET expected_event = %s, status = %s, terminal_reason = %s,
-                    summary = %s, diagnosis_explanation = %s, report = %s, updated_at = clock_timestamp()
+                    summary = %s, diagnosis_explanation = %s, report = %s,
+                    report_version = report_version + 1, updated_at = clock_timestamp()
                 WHERE run_ref = %s
                 """,
                 (intended_event, report.status, report.terminal_reason, report.summary,
@@ -828,8 +829,9 @@ def record_proposal_decision(
             )
             conn.execute(
                 "UPDATE app.runs SET status = 'diagnosed', terminal_reason = 'proposal_rejected', "
-                "summary = %s, updated_at = clock_timestamp() WHERE run_ref = %s",
-                (prop_row["explanation"], prop_row["run_ref"]),
+                "summary = %s, report_version = report_version + CASE WHEN %s THEN 0 ELSE 1 END, "
+                "updated_at = clock_timestamp() WHERE run_ref = %s",
+                (prop_row["explanation"], durable, prop_row["run_ref"]),
             )
             if durable:
                 queue_review_resume(conn, prop_row["run_ref"], approval_ref, approved=False)
@@ -1358,7 +1360,8 @@ def _record_verification_and_restore_tx(
         )
         conn.execute(
             "UPDATE app.runs SET status = %s, terminal_reason = %s, summary = %s, "
-            "resolved_revision = %s, updated_at = clock_timestamp() WHERE run_ref = %s",
+            "resolved_revision = %s, report_version = report_version + 1, updated_at = clock_timestamp() "
+            "WHERE run_ref = %s",
             (run_status, run_terminal_reason, run_summary, resolved_revision, op_row["run_ref"]),
         )
         outcome = ApplyOutcome(

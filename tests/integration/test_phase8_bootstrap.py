@@ -346,7 +346,7 @@ def test_misconfigured_worker_leaves_job_queued(checkpoint_database):
     with psycopg.connect(checkpoint_database, autocommit=True) as conn:
         for name in (
             "003-durable-execution.sql", "004-investigation-queue.sql", "005-confirmed-stop.sql",
-            "006-console-requests.sql", "007-worker-backend.sql",
+            "006-console-requests.sql", "007-worker-backend.sql", "008-gcs-exports.sql",
         ):
             conn.execute(cast(LiteralString, (MIGRATIONS_DIR / name).read_text()))
 

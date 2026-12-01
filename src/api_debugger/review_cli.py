@@ -178,6 +178,15 @@ def run_queue_cli(args: Namespace) -> int:
             return json.dumps(result, default=str, sort_keys=True), 0
         settings, credential = _operator_context()
         principal = authenticate_operator(credential, settings)
+        if args.run_command == "export":
+            from api_debugger.run_exports import publish_run_export, retry_failed_exports
+
+            if args.pending:
+                results = retry_failed_exports(settings, principal)
+                ok = all(item.get("status") == "completed" for item in results)
+                return json.dumps({"exports": results}, default=str, sort_keys=True), int(not ok)
+            result = publish_run_export(args.run_ref, settings, principal)
+            return json.dumps(result, default=str, sort_keys=True), int(result.get("status") != "completed")
         if args.run_command == "enqueue":
             connection = InvestigationConnectionSettings.from_environment()
             run_ref = enqueue_investigation(args.symptom, connection, settings, principal, agent_backend="stub")

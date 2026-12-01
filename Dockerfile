@@ -59,7 +59,7 @@ root, manifest = cached_artifact(Path("/app/.cache/embedding-model"), Path("/app
 load_cpu_model(root, manifest)
 docs = load_corpus(resolve_corpus_manifest_path())
 assert len(docs) == 3, len(docs)
-assert (resolve_migrations_dir() / "007-worker-backend.sql").is_file()
+assert (resolve_migrations_dir() / "008-gcs-exports.sql").is_file()
 assert (resolve_web_dist_dir() / "index.html").is_file()
 PY
 
