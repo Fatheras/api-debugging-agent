@@ -1,0 +1,112 @@
+{{- include "api-debugger.validateValues" . -}}
+{{- if .Values.runtime.enabled }}
+{{- $mcpUrl := include "api-debugger.mcpServiceUrl" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "api-debugger.apiName" . }}
+  labels:
+    {{- include "api-debugger.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  replicas: {{ int .Values.api.replicas }}
+  selector:
+    matchLabels:
+      {{- include "api-debugger.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: api
+  template:
+    metadata:
+      labels:
+        {{- include "api-debugger.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: api
+    spec:
+      serviceAccountName: {{ include "api-debugger.apiServiceAccountName" . }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        {{- include "api-debugger.cloudSqlProxySidecar" . | nindent 8 }}
+      containers:
+        - name: api
+          image: {{ include "api-debugger.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - "serve-api"
+          ports:
+            - name: http
+              containerPort: {{ int .Values.api.port }}
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: {{ include "api-debugger.runtimeConfigMapName" . }}
+          env:
+            - name: API_BIND_HOST
+              value: "0.0.0.0"
+            - name: API_PORT
+              value: {{ .Values.api.port | quote }}
+            - name: MCP_SERVER_URL
+              value: {{ $mcpUrl | quote }}
+            - name: MCP_TRUSTED_URLS
+              value: {{ printf "[%q]" $mcpUrl | quote }}
+            - name: APP_OPERATOR_ID
+              value: {{ .Values.app.operatorId | quote }}
+            - name: APP_OPERATOR_SCOPES
+              value: {{ .Values.app.operatorScopes | quote }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.runtimeDb.name | quote }}
+                  key: {{ .Values.secrets.runtimeDb.databaseUrlKey | quote }}
+            - name: MCP_SERVICE_CREDENTIAL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.mcpAuth.name | quote }}
+                  key: {{ .Values.secrets.mcpAuth.credentialKey | quote }}
+            - name: APP_OPERATOR_CREDENTIAL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.operatorAuth.name | quote }}
+                  key: {{ .Values.secrets.operatorAuth.credentialKey | quote }}
+            {{- if .Values.app.secondaryOperatorCredentialEnabled }}
+            - name: APP_SECONDARY_OPERATOR_ID
+              value: {{ .Values.app.secondaryOperatorId | quote }}
+            - name: APP_SECONDARY_OPERATOR_SCOPES
+              value: {{ .Values.app.secondaryOperatorScopes | quote }}
+            - name: APP_SECONDARY_OPERATOR_CREDENTIAL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.operatorAuth.name | quote }}
+                  key: {{ .Values.secrets.operatorAuth.secondaryCredentialKey | quote }}
+            {{- end }}
+          startupProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            periodSeconds: 3
+            failureThreshold: 20
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            periodSeconds: 15
+            failureThreshold: 3
+          securityContext:
+            {{- include "api-debugger.appSecurityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.api.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}

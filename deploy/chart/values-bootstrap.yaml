@@ -1,0 +1,22 @@
+# Separate controlled database bootstrap jobs (run before runtime deploy).
+# Uses owner credentials (api-debugger-owner-db) and the db-operator ServiceAccount only.
+
+runtime:
+  enabled: false
+
+bootstrapJobs:
+  enabled: true
+  runtimeRole: "app_runtime"
+  migrate:
+    enabled: true
+    includeCorpus: true
+  docsIndex:
+    enabled: true
+    manifestPath: "/app/knowledge/manifest.yaml"
+  seed:
+    enabled: true
+    integration: "lab-demo"
+    fixture: "events"
+    scope: "primary"
+    expectedEvent: "customer.updated"
+    reset: false

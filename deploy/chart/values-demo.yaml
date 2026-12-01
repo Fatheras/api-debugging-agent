@@ -1,0 +1,30 @@
+# Initial private GKE demo values: Gemini stub (DemoTransport) and local artifact settings.
+# Override cloud.*, image.*, cloudSql.*, serviceAccounts.*.gcpServiceAccount, and networkPolicy.cloudSqlCidr
+# from infra/bootstrap and infra/lab outputs before running helm upgrade --install.
+
+runtime:
+  enabled: true
+
+bootstrapJobs:
+  enabled: false
+
+agent:
+  mode: "stub"
+
+artifacts:
+  backend: "local"
+  bucket: ""
+
+worker:
+  replicas: 1
+  pollInterval: "0.5"
+
+api:
+  replicas: 1
+  service:
+    type: ClusterIP
+
+mcp:
+  replicas: 1
+  service:
+    type: ClusterIP

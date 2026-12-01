@@ -1,0 +1,169 @@
+nameOverride: ""
+fullnameOverride: ""
+
+cloud:
+  projectId: "replace-with-gcp-project-id"
+  region: "us-central1"
+  vertexLocation: "us-central1"
+
+image:
+  repository: "us-central1-docker.pkg.dev/replace-with-gcp-project-id/api-debugger/api-debugger"
+  digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  pullPolicy: IfNotPresent
+
+cloudSql:
+  instanceConnectionName: "replace-with-gcp-project-id:us-central1:api-debugger-pg16"
+  proxyPort: 5432
+  healthPort: 9090
+  maxSigtermDelay: "30s"
+  image:
+    repository: "gcr.io/cloud-sql-connectors/cloud-sql-proxy"
+    tag: "2.14.2"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      cpu: "100m"
+      memory: "128Mi"
+      ephemeral-storage: "64Mi"
+    limits:
+      cpu: "100m"
+      memory: "128Mi"
+      ephemeral-storage: "64Mi"
+
+runtime:
+  enabled: true
+
+bootstrapJobs:
+  enabled: false
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  activeDeadlineSeconds: 600
+  runtimeRole: "app_runtime"
+  migrate:
+    enabled: true
+    includeCorpus: true
+  docsIndex:
+    enabled: true
+    manifestPath: "/app/knowledge/manifest.yaml"
+  seed:
+    enabled: true
+    integration: "lab-demo"
+    fixture: "events"
+    scope: "primary"
+    expectedEvent: "customer.updated"
+    reset: false
+  resources:
+    requests:
+      cpu: "500m"
+      memory: "768Mi"
+      ephemeral-storage: "256Mi"
+    limits:
+      cpu: "500m"
+      memory: "768Mi"
+      ephemeral-storage: "256Mi"
+
+app:
+  exposureMode: "private"
+  logLevel: "INFO"
+  logFormat: "json"
+  otelServiceName: "api-debugger"
+  integrationRef: "lab-demo"
+  corpusSnapshotId: "0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d"
+  operatorId: "gke-operator"
+  operatorScopes: '["primary"]'
+  secondaryOperatorCredentialEnabled: false
+  secondaryOperatorId: "secondary-operator"
+  secondaryOperatorScopes: '["secondary"]'
+
+agent:
+  mode: "stub"
+
+artifacts:
+  backend: "local"
+  bucket: ""
+
+secrets:
+  runtimeDb:
+    name: "api-debugger-runtime-db"
+    databaseUrlKey: "DATABASE_URL"
+  mcpAuth:
+    name: "api-debugger-mcp-auth"
+    credentialKey: "MCP_SERVICE_CREDENTIAL"
+  operatorAuth:
+    name: "api-debugger-operator-auth"
+    credentialKey: "APP_OPERATOR_CREDENTIAL"
+    secondaryCredentialKey: "APP_SECONDARY_OPERATOR_CREDENTIAL"
+  ownerDb:
+    name: "api-debugger-owner-db"
+    operatorDatabaseUrlKey: "OPERATOR_DATABASE_URL"
+    corpusDatabaseUrlKey: "CORPUS_DATABASE_URL"
+
+serviceAccounts:
+  create: true
+  annotations: {}
+  api:
+    name: "api-debugger-api"
+    gcpServiceAccount: ""
+  mcp:
+    name: "api-debugger-mcp"
+    gcpServiceAccount: ""
+  worker:
+    name: "api-debugger-worker"
+    gcpServiceAccount: ""
+  dbOperator:
+    name: "api-debugger-db-operator"
+    gcpServiceAccount: ""
+
+api:
+  replicas: 1
+  port: 8000
+  service:
+    type: ClusterIP
+    port: 8000
+  resources:
+    requests:
+      cpu: "250m"
+      memory: "512Mi"
+      ephemeral-storage: "128Mi"
+    limits:
+      cpu: "250m"
+      memory: "512Mi"
+      ephemeral-storage: "128Mi"
+
+mcp:
+  replicas: 1
+  port: 8765
+  primaryCorpusScopes: '["public"]'
+  primaryFixture: "events"
+  service:
+    type: ClusterIP
+    port: 8765
+  resources:
+    requests:
+      cpu: "500m"
+      memory: "768Mi"
+      ephemeral-storage: "256Mi"
+    limits:
+      cpu: "500m"
+      memory: "768Mi"
+      ephemeral-storage: "256Mi"
+
+worker:
+  replicas: 1
+  pollInterval: "0.5"
+  terminationGracePeriodSeconds: 360
+  resources:
+    requests:
+      cpu: "250m"
+      memory: "512Mi"
+      ephemeral-storage: "128Mi"
+    limits:
+      cpu: "250m"
+      memory: "512Mi"
+      ephemeral-storage: "128Mi"
+
+networkPolicy:
+  enabled: true
+  cloudSqlCidr: "10.0.0.0/8"
+  googleApisCidr: "0.0.0.0/0"

@@ -1,0 +1,95 @@
+{{- include "api-debugger.validateValues" . -}}
+{{- if .Values.runtime.enabled }}
+{{- $mcpUrl := include "api-debugger.mcpServiceUrl" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "api-debugger.workerName" . }}
+  labels:
+    {{- include "api-debugger.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+  annotations:
+    api-debugger/agent-mode: {{ .Values.agent.mode | quote }}
+    api-debugger/recovery-model: "confirmed-stop"
+spec:
+  replicas: {{ int .Values.worker.replicas }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "api-debugger.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: worker
+  template:
+    metadata:
+      labels:
+        {{- include "api-debugger.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: worker
+    spec:
+      serviceAccountName: {{ include "api-debugger.workerServiceAccountName" . }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ int .Values.worker.terminationGracePeriodSeconds }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        {{- include "api-debugger.cloudSqlProxySidecar" . | nindent 8 }}
+      containers:
+        - name: worker
+          image: {{ include "api-debugger.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - "worker"
+            - "--poll-interval"
+            - {{ .Values.worker.pollInterval | quote }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "api-debugger.runtimeConfigMapName" . }}
+          env:
+            - name: LANGGRAPH_STRICT_MSGPACK
+              value: "true"
+            - name: MCP_SERVER_URL
+              value: {{ $mcpUrl | quote }}
+            - name: MCP_TRUSTED_URLS
+              value: {{ printf "[%q]" $mcpUrl | quote }}
+            - name: APP_OPERATOR_ID
+              value: {{ .Values.app.operatorId | quote }}
+            - name: APP_OPERATOR_SCOPES
+              value: {{ .Values.app.operatorScopes | quote }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.runtimeDb.name | quote }}
+                  key: {{ .Values.secrets.runtimeDb.databaseUrlKey | quote }}
+            - name: MCP_SERVICE_CREDENTIAL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.mcpAuth.name | quote }}
+                  key: {{ .Values.secrets.mcpAuth.credentialKey | quote }}
+            - name: APP_OPERATOR_CREDENTIAL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.operatorAuth.name | quote }}
+                  key: {{ .Values.secrets.operatorAuth.credentialKey | quote }}
+            {{- if .Values.app.secondaryOperatorCredentialEnabled }}
+            - name: APP_SECONDARY_OPERATOR_ID
+              value: {{ .Values.app.secondaryOperatorId | quote }}
+            - name: APP_SECONDARY_OPERATOR_SCOPES
+              value: {{ .Values.app.secondaryOperatorScopes | quote }}
+            - name: APP_SECONDARY_OPERATOR_CREDENTIAL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.operatorAuth.name | quote }}
+                  key: {{ .Values.secrets.operatorAuth.secondaryCredentialKey | quote }}
+            {{- end }}
+          securityContext:
+            {{- include "api-debugger.appSecurityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}

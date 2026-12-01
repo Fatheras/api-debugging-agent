@@ -1,0 +1,6 @@
+# After the initial local bootstrap apply creates the protected state bucket:
+# 1. Copy backend.tf.example to backend.tf (do not commit project-specific state bucket config if unneeded).
+# 2. Copy this file to backend.hcl and set bucket to the state_bucket_name output.
+# 3. Run: terraform init -migrate-state -backend-config=backend.hcl
+bucket = "replace-with-bootstrap-state-bucket-name"
+prefix = "bootstrap"

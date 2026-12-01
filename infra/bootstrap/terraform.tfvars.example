@@ -1,0 +1,10 @@
+# Copy to terraform.tfvars (gitignored/uncommitted) and supply explicit project and region.
+project_id = "replace-with-gcp-project-id"
+region     = "us-central1"
+
+# Optional overrides:
+# name_prefix                     = "api-debugger"
+# state_bucket_name               = "replace-with-unique-tfstate-bucket"
+# artifact_bucket_name            = "replace-with-unique-artifact-bucket"
+# artifact_registry_repository_id = "api-debugger"
+# github_repository               = "owner/api-debugging-agent-public"

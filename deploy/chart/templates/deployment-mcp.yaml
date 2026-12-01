@@ -1,0 +1,96 @@
+{{- include "api-debugger.validateValues" . -}}
+{{- if .Values.runtime.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "api-debugger.mcpName" . }}
+  labels:
+    {{- include "api-debugger.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mcp
+spec:
+  replicas: {{ int .Values.mcp.replicas }}
+  selector:
+    matchLabels:
+      {{- include "api-debugger.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: mcp
+  template:
+    metadata:
+      labels:
+        {{- include "api-debugger.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: mcp
+    spec:
+      serviceAccountName: {{ include "api-debugger.mcpServiceAccountName" . }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        {{- include "api-debugger.cloudSqlProxySidecar" . | nindent 8 }}
+      containers:
+        - name: mcp
+          image: {{ include "api-debugger.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - "serve-mcp"
+          ports:
+            - name: mcp
+              containerPort: {{ int .Values.mcp.port }}
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: {{ include "api-debugger.runtimeConfigMapName" . }}
+          env:
+            - name: MCP_BIND_HOST
+              value: "0.0.0.0"
+            - name: MCP_PORT
+              value: {{ .Values.mcp.port | quote }}
+            - name: MCP_ALLOWED_HOSTS
+              value: {{ include "api-debugger.mcpAllowedHosts" . | quote }}
+            - name: MCP_ALLOWED_ORIGINS
+              value: {{ include "api-debugger.mcpAllowedOrigins" . | quote }}
+            - name: MCP_PRIMARY_CORPUS_SCOPES
+              value: {{ .Values.mcp.primaryCorpusScopes | quote }}
+            - name: MCP_PRIMARY_FIXTURE
+              value: {{ .Values.mcp.primaryFixture | quote }}
+            - name: MCP_LOCAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.mcpAuth.name | quote }}
+                  key: {{ .Values.secrets.mcpAuth.credentialKey | quote }}
+            - name: CORPUS_READ_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.runtimeDb.name | quote }}
+                  key: {{ .Values.secrets.runtimeDb.databaseUrlKey | quote }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.runtimeDb.name | quote }}
+                  key: {{ .Values.secrets.runtimeDb.databaseUrlKey | quote }}
+          startupProbe:
+            tcpSocket:
+              port: mcp
+            periodSeconds: 3
+            failureThreshold: 30
+          readinessProbe:
+            tcpSocket:
+              port: mcp
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: mcp
+            periodSeconds: 15
+            failureThreshold: 3
+          securityContext:
+            {{- include "api-debugger.appSecurityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.mcp.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}

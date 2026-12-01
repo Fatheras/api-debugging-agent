@@ -1,0 +1,5 @@
+# Optional remote backend migration once google_storage_bucket.terraform_state exists.
+# Copy to backend.tf and run: terraform init -migrate-state -backend-config=backend.hcl
+terraform {
+  backend "gcs" {}
+}

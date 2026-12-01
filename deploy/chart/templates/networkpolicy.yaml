@@ -1,0 +1,214 @@
+{{- include "api-debugger.validateValues" . -}}
+{{- if .Values.networkPolicy.enabled }}
+{{- if .Values.runtime.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "api-debugger.mcpName" . }}
+  labels:
+    {{- include "api-debugger.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mcp
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "api-debugger.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: mcp
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "api-debugger.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: api
+        - podSelector:
+            matchLabels:
+              {{- include "api-debugger.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: worker
+      ports:
+        - protocol: TCP
+          port: {{ int .Values.mcp.port }}
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.254/32
+      ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 988
+    - to:
+        - ipBlock:
+            cidr: {{ .Values.networkPolicy.cloudSqlCidr | quote }}
+      ports:
+        - protocol: TCP
+          port: 3307
+    - to:
+        - ipBlock:
+            cidr: {{ .Values.networkPolicy.googleApisCidr | quote }}
+      ports:
+        - protocol: TCP
+          port: 443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "api-debugger.apiName" . }}
+  labels:
+    {{- include "api-debugger.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "api-debugger.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: api
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Private ClusterIP access only (kubectl port-forward and kubelet health probes).
+    - ports:
+        - protocol: TCP
+          port: {{ int .Values.api.port }}
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "api-debugger.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: mcp
+      ports:
+        - protocol: TCP
+          port: {{ int .Values.mcp.port }}
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.254/32
+      ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 988
+    - to:
+        - ipBlock:
+            cidr: {{ .Values.networkPolicy.cloudSqlCidr | quote }}
+      ports:
+        - protocol: TCP
+          port: 3307
+    - to:
+        - ipBlock:
+            cidr: {{ .Values.networkPolicy.googleApisCidr | quote }}
+      ports:
+        - protocol: TCP
+          port: 443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "api-debugger.workerName" . }}
+  labels:
+    {{- include "api-debugger.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "api-debugger.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: worker
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "api-debugger.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: mcp
+      ports:
+        - protocol: TCP
+          port: {{ int .Values.mcp.port }}
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.254/32
+      ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 988
+    - to:
+        - ipBlock:
+            cidr: {{ .Values.networkPolicy.cloudSqlCidr | quote }}
+      ports:
+        - protocol: TCP
+          port: 3307
+    - to:
+        - ipBlock:
+            cidr: {{ .Values.networkPolicy.googleApisCidr | quote }}
+      ports:
+        - protocol: TCP
+          port: 443
+{{- end }}
+{{- if .Values.bootstrapJobs.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "%s-bootstrap-jobs" (include "api-debugger.fullname" .) | trunc 63 | trimSuffix "-" }}
+  labels:
+    {{- include "api-debugger.labels" . | nindent 4 }}
+    app.kubernetes.io/component: db-operator
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values:
+          - db-migrate
+          - docs-index
+          - seed-integration
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.254/32
+      ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 988
+    - to:
+        - ipBlock:
+            cidr: {{ .Values.networkPolicy.cloudSqlCidr | quote }}
+      ports:
+        - protocol: TCP
+          port: 3307
+    - to:
+        - ipBlock:
+            cidr: {{ .Values.networkPolicy.googleApisCidr | quote }}
+      ports:
+        - protocol: TCP
+          port: 443
+{{- end }}
+{{- end }}

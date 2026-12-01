@@ -1,0 +1,20 @@
+{{- include "api-debugger.validateValues" . -}}
+{{- if .Values.runtime.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "api-debugger.apiName" . }}
+  labels:
+    {{- include "api-debugger.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  type: {{ .Values.api.service.type }}
+  selector:
+    {{- include "api-debugger.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+  ports:
+    - name: http
+      port: {{ int .Values.api.service.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}

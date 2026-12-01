@@ -1,0 +1,4 @@
+# Copy to backend.hcl (uncommitted) and set bucket to infra/bootstrap output state_bucket_name.
+# Run: terraform init -backend-config=backend.hcl
+bucket = "replace-with-bootstrap-state-bucket-name"
+prefix = "lab"

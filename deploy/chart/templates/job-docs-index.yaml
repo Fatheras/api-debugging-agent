@@ -1,0 +1,57 @@
+{{- include "api-debugger.validateValues" . -}}
+{{- if and .Values.bootstrapJobs.enabled .Values.bootstrapJobs.docsIndex.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "%s-docs-index" (include "api-debugger.fullname" .) | trunc 63 | trimSuffix "-" }}
+  labels:
+    {{- include "api-debugger.labels" . | nindent 4 }}
+    app.kubernetes.io/component: docs-index
+spec:
+  backoffLimit: {{ int .Values.bootstrapJobs.backoffLimit }}
+  ttlSecondsAfterFinished: {{ int .Values.bootstrapJobs.ttlSecondsAfterFinished }}
+  activeDeadlineSeconds: {{ int .Values.bootstrapJobs.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "api-debugger.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: docs-index
+    spec:
+      serviceAccountName: {{ include "api-debugger.dbOperatorServiceAccountName" . }}
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        {{- include "api-debugger.cloudSqlProxySidecar" . | nindent 8 }}
+      containers:
+        - name: docs-index
+          image: {{ include "api-debugger.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - "docs-index"
+            - "--manifest"
+            - {{ .Values.bootstrapJobs.docsIndex.manifestPath | quote }}
+          env:
+            - name: APP_EXPOSURE_MODE
+              value: {{ .Values.app.exposureMode | quote }}
+            - name: POSTGRES_TRUSTED_HOSTS
+              value: "[]"
+            - name: CORPUS_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.ownerDb.name | quote }}
+                  key: {{ .Values.secrets.ownerDb.corpusDatabaseUrlKey | quote }}
+          securityContext:
+            {{- include "api-debugger.appSecurityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.bootstrapJobs.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}

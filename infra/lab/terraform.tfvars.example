@@ -1,0 +1,19 @@
+# Copy to terraform.tfvars (uncommitted) and supply explicit project, region,
+# bootstrap outputs, and operator CIDRs before running plan/apply.
+project_id                      = "replace-with-gcp-project-id"
+region                          = "us-central1"
+vertex_location                 = "us-central1"
+artifact_bucket_name            = "replace-with-bootstrap-artifact-bucket-name"
+artifact_registry_repository_id = "api-debugger"
+
+control_plane_authorized_cidrs = [
+  {
+    cidr_block   = "203.0.113.10/32"
+    display_name = "operator-workstation"
+  }
+]
+
+# Optional overrides:
+# gke_private_endpoint             = false
+# sql_instance_name                = "api-debugger-pg16-01"
+# enable_secondary_operator_secret = false

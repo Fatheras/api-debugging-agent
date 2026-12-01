@@ -1,0 +1,6 @@
+apiVersion: v2
+name: api-debugger
+description: Private GKE Autopilot deployment for the API debugging console, MCP server, single worker, and separate bootstrap jobs.
+type: application
+version: 0.1.0
+appVersion: "phase8"

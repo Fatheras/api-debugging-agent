@@ -1,0 +1,23 @@
+{{- include "api-debugger.validateValues" . -}}
+{{- if .Values.runtime.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "api-debugger.runtimeConfigMapName" . }}
+  labels:
+    {{- include "api-debugger.labels" . | nindent 4 }}
+  annotations:
+    api-debugger/cloud-project: {{ .Values.cloud.projectId | quote }}
+    api-debugger/cloud-region: {{ .Values.cloud.region | quote }}
+    api-debugger/vertex-location: {{ .Values.cloud.vertexLocation | quote }}
+    api-debugger/agent-mode: {{ .Values.agent.mode | quote }}
+data:
+  APP_EXPOSURE_MODE: {{ .Values.app.exposureMode | quote }}
+  ARTIFACT_BACKEND: {{ .Values.artifacts.backend | quote }}
+  LOG_LEVEL: {{ .Values.app.logLevel | quote }}
+  LOG_FORMAT: {{ .Values.app.logFormat | quote }}
+  OTEL_SERVICE_NAME: {{ .Values.app.otelServiceName | quote }}
+  POSTGRES_TRUSTED_HOSTS: "[]"
+  CORPUS_SNAPSHOT_ID: {{ .Values.app.corpusSnapshotId | quote }}
+  INVESTIGATION_INTEGRATION_REF: {{ .Values.app.integrationRef | quote }}
+{{- end }}

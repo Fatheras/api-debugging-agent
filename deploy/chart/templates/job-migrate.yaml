@@ -1,0 +1,122 @@
+{{- include "api-debugger.validateValues" . -}}
+{{- if and .Values.bootstrapJobs.enabled .Values.bootstrapJobs.migrate.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "%s-db-migrate" (include "api-debugger.fullname" .) | trunc 63 | trimSuffix "-" }}
+  labels:
+    {{- include "api-debugger.labels" . | nindent 4 }}
+    app.kubernetes.io/component: db-migrate
+spec:
+  backoffLimit: {{ int .Values.bootstrapJobs.backoffLimit }}
+  ttlSecondsAfterFinished: {{ int .Values.bootstrapJobs.ttlSecondsAfterFinished }}
+  activeDeadlineSeconds: {{ int .Values.bootstrapJobs.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "api-debugger.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: db-migrate
+    spec:
+      serviceAccountName: {{ include "api-debugger.dbOperatorServiceAccountName" . }}
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        {{- include "api-debugger.cloudSqlProxySidecar" . | nindent 8 }}
+      containers:
+        - name: db-migrate
+          image: {{ include "api-debugger.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - "/app/.venv/bin/python"
+            - "-c"
+          args:
+            - |
+              import json, os
+              import psycopg
+              from psycopg import sql
+              from api_debugger.config import OperatorDatabaseSettings
+              from api_debugger.execution_database import (
+                  apply_durable_execution_migrations,
+                  execution_connection,
+                  resolve_migrations_dir,
+              )
+
+              settings = OperatorDatabaseSettings.from_environment()
+              role = os.environ["APP_RUNTIME_ROLE"]
+              migrations_dir = resolve_migrations_dir(settings.postgres_migrations_dir)
+              vector_sql = (migrations_dir / "001-vector.sql").read_text(encoding="utf-8")
+
+              with execution_connection(
+                  settings.operator_database_url, trusted_hosts=settings.postgres_trusted_hosts
+              ) as conn:
+                  conn.execute(vector_sql)
+
+              migrated = apply_durable_execution_migrations(
+                  settings.operator_database_url,
+                  include_corpus={{ ternary "True" "False" .Values.bootstrapJobs.migrate.includeCorpus }},
+                  trusted_hosts=settings.postgres_trusted_hosts,
+                  migrations_dir=migrations_dir,
+              )
+
+              with execution_connection(
+                  settings.operator_database_url, trusted_hosts=settings.postgres_trusted_hosts
+              ) as conn:
+                  dbname = conn.info.dbname
+                  role_row = conn.execute(
+                      "SELECT rolsuper, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = %s",
+                      (role,),
+                  ).fetchone()
+                  if role_row is None:
+                      raise SystemExit(f"runtime_role_missing:{role}")
+                  if role_row["rolsuper"] or role_row["rolcreatedb"] or role_row["rolcreaterole"]:
+                      raise SystemExit(f"runtime_role_too_privileged:{role}")
+                  if conn.execute(
+                      "SELECT has_schema_privilege(%s, 'public', 'CREATE') AS pub_create",
+                      (role,),
+                  ).fetchone()["pub_create"]:
+                      conn.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
+                      conn.execute(sql.SQL("REVOKE CREATE ON SCHEMA public FROM {}").format(sql.Identifier(role)))
+                  conn.execute("REVOKE ALL ON SCHEMA app FROM PUBLIC")
+                  conn.execute(sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(
+                      sql.Identifier(dbname), sql.Identifier(role),
+                  ))
+                  conn.execute(sql.SQL("GRANT USAGE ON SCHEMA app TO {}").format(sql.Identifier(role)))
+                  conn.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA app TO {}").format(
+                      sql.Identifier(role),
+                  ))
+                  privs = conn.execute(
+                      "SELECT has_schema_privilege(%s, 'app', 'CREATE') AS app_create, "
+                      "has_schema_privilege(%s, 'public', 'CREATE') AS pub_create",
+                      (role, role),
+                  ).fetchone()
+                  if privs["app_create"] or privs["pub_create"]:
+                      raise SystemExit(f"runtime_role_has_ddl:{role}")
+
+              print(json.dumps({**migrated, "runtime_role": role}, sort_keys=True))
+          env:
+            - name: APP_EXPOSURE_MODE
+              value: {{ .Values.app.exposureMode | quote }}
+            - name: POSTGRES_TRUSTED_HOSTS
+              value: "[]"
+            - name: APP_RUNTIME_ROLE
+              value: {{ .Values.bootstrapJobs.runtimeRole | quote }}
+            - name: OPERATOR_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.ownerDb.name | quote }}
+                  key: {{ .Values.secrets.ownerDb.operatorDatabaseUrlKey | quote }}
+          securityContext:
+            {{- include "api-debugger.appSecurityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.bootstrapJobs.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}

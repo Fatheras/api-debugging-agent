@@ -7,3 +7,10 @@ __pycache__/
 .cache/
 web/node_modules/
 web/dist/
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+infra/*/backend.hcl
+infra/bootstrap/backend.tf
