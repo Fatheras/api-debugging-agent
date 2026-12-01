@@ -24,9 +24,9 @@ class CorpusEmbedding:
     fingerprint: str
 
 
-def corpus_embedding(path: Path) -> CorpusEmbedding:
+def corpus_embedding(path: Path, manifest_path: Path | None = None) -> CorpusEmbedding:
     try:
-        root, manifest = cached_artifact(path)
+        root, manifest = cached_artifact(path, manifest_path=manifest_path)
     except (OSError, ValueError, RuntimeError):
         raise CorpusError("embedding_cache_unavailable") from None
 

@@ -1,0 +1,17 @@
+.git/
+.venv/
+.pytest_cache/
+.uv-cache/
+.env
+.env.*
+**/__pycache__/
+**/*.pyc
+web/node_modules/
+web/dist/
+.cache/embedding-model/.cache/
+eval/
+tests/
+docs/
+scripts/
+README.md
+AGENTS.md

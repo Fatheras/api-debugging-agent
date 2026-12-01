@@ -15,7 +15,7 @@ def main(argv: list[str] | None = None) -> int:
     api = commands.add_parser("serve-api", help="Serve the private investigation API")
     api.add_argument("--port", type=int, default=None)
     index = commands.add_parser("docs-index", help="Index and publish the approved local corpus")
-    index.add_argument("--manifest", type=Path, required=True)
+    index.add_argument("--manifest", type=Path, default=None)
     investigation = commands.add_parser("investigate", help="Investigate a symptom over local MCP")
     investigation.add_argument("symptom")
     mode = investigation.add_mutually_exclusive_group(required=True)

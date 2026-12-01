@@ -8,7 +8,10 @@ from pgvector.psycopg import register_vector
 from psycopg.rows import class_row
 from pydantic import SecretStr
 
-from api_debugger.cached_embedding import DEFAULT_MODEL_PATH, load_cpu_model, valid_vector
+from api_debugger.cached_embedding import (
+    DEFAULT_MODEL_PATH, load_cpu_model, resolve_embedding_manifest_path,
+    resolve_embedding_model_path, valid_vector,
+)
 from api_debugger.config import CorpusReadSettings
 from api_debugger.corpus_database import corpus_connection
 from api_debugger.corpus_embedding import corpus_embedding
@@ -111,7 +114,10 @@ class CorpusRetriever:
         if row is None:
             raise CorpusError("corpus_snapshot_unavailable")
         self.snapshot_id, fingerprint, model_limit = row
-        self._embedding = corpus_embedding(settings.embedding_model_path or DEFAULT_MODEL_PATH)
+        self._embedding = corpus_embedding(
+            resolve_embedding_model_path(settings.embedding_model_path),
+            manifest_path=resolve_embedding_manifest_path(settings.embedding_artifact_manifest),
+        )
         if fingerprint != self._embedding.fingerprint or model_limit != self._embedding.token_limit:
             raise CorpusError("corpus_embedding_incompatible")
         self._model = load_cpu_model(self._embedding.root, self._embedding.manifest)

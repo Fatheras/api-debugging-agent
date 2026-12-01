@@ -141,13 +141,21 @@ async def open_mcp_session(
     url: str, timeout: float, credential: SecretStr | None = None,
 ) -> AsyncIterator[ClientSession]:
     headers = {"Authorization": "Bearer " + credential.get_secret_value()} if credential else {}
-    async with (
-        httpx.AsyncClient(headers=headers, trust_env=False, follow_redirects=False, timeout=timeout) as client,
-        streamable_http_client(url, http_client=client) as (read, write, _),
-        ClientSession(read, write) as session,
-    ):
-        await session.initialize()
-        yield session
+    try:
+        async with (
+            httpx.AsyncClient(headers=headers, trust_env=False, follow_redirects=False, timeout=timeout) as client,
+            streamable_http_client(url, http_client=client) as (read, write, _),
+            ClientSession(read, write) as session,
+        ):
+            await session.initialize()
+            yield session
+    except BaseExceptionGroup as group:
+        leaf: BaseException = group
+        while isinstance(leaf, BaseExceptionGroup) and len(leaf.exceptions) == 1:
+            leaf = leaf.exceptions[0]
+        if not isinstance(leaf, BaseExceptionGroup):
+            raise leaf
+        raise
 
 
 async def discover_tools(

@@ -2,6 +2,7 @@
 
 from collections.abc import Collection, Iterator
 from contextlib import contextmanager
+import os
 from pathlib import Path
 from typing import Any, Literal, LiteralString, cast
 
@@ -18,6 +19,14 @@ from api_debugger.lab.cases import (
 from api_debugger.lab.customer_client import EventSyncConfig
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "deploy" / "postgres"
+
+
+def resolve_migrations_dir(migrations_dir: Path | None = None) -> Path:
+    if migrations_dir is not None:
+        return migrations_dir
+    if env := os.environ.get("POSTGRES_MIGRATIONS_DIR", "").strip():
+        return Path(env)
+    return MIGRATIONS_DIR
 
 
 class ExecutionError(RuntimeError):
@@ -100,21 +109,33 @@ def setup_checkpoint_schema(url: SecretStr, *, trusted_hosts: Collection[str] = 
 
 def apply_durable_execution_migrations(
     url: SecretStr, *, include_corpus: bool = False, trusted_hosts: Collection[str] = (),
+    migrations_dir: Path | None = None,
 ) -> dict[str, object]:
+    sql_dir = resolve_migrations_dir(migrations_dir)
+    if not sql_dir.is_dir():
+        raise ExecutionError("MIGRATION_FILES_UNAVAILABLE")
     applied: list[str] = []
     with execution_connection(url, trusted_hosts=trusted_hosts) as conn:
         has_vector = conn.execute(
             "SELECT 1 FROM pg_extension WHERE extname = 'vector'",
         ).fetchone() is not None
         if include_corpus or has_vector:
-            corpus_sql = MIGRATIONS_DIR / "002-corpus.sql"
-            conn.execute(cast(LiteralString, corpus_sql.read_text()))
+            corpus_sql = sql_dir / "002-corpus.sql"
+            try:
+                statement = corpus_sql.read_text()
+            except OSError:
+                raise ExecutionError("MIGRATION_FILES_UNAVAILABLE") from None
+            conn.execute(cast(LiteralString, statement))
             applied.append(corpus_sql.name)
         for name in (
             "003-durable-execution.sql", "004-investigation-queue.sql", "005-confirmed-stop.sql",
             "006-console-requests.sql",
         ):
-            conn.execute(cast(LiteralString, (MIGRATIONS_DIR / name).read_text()))
+            try:
+                statement = (sql_dir / name).read_text()
+            except OSError:
+                raise ExecutionError("MIGRATION_FILES_UNAVAILABLE") from None
+            conn.execute(cast(LiteralString, statement))
             applied.append(name)
     checkpoint_version = setup_checkpoint_schema(url, trusted_hosts=trusted_hosts)
     applied.append("langgraph-checkpoint-postgres")

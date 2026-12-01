@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 import json
+import os
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -29,6 +30,18 @@ from api_debugger.schema_bridge import discover_tools, open_mcp_session
 RequestKey = Annotated[str, Header(alias="Idempotency-Key", pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")]
 Reference = Annotated[str, FastAPIPath(min_length=1, max_length=300)]
 DEFAULT_WEB_DIST_DIR = Path(__file__).resolve().parents[2] / "web" / "dist"
+
+
+def resolve_web_dist_dir(
+    static_dir: Path | None = None, settings: OperatorAuthSettings | None = None,
+) -> Path:
+    if static_dir is not None:
+        return static_dir
+    if settings is not None and settings.web_dist_dir is not None:
+        return settings.web_dist_dir
+    if env := os.environ.get("WEB_DIST_DIR", "").strip():
+        return Path(env)
+    return DEFAULT_WEB_DIST_DIR
 BUDGET_FIELDS = (
     "max_model_turns", "max_tool_calls", "max_trials", "max_lab_http_requests",
     "max_run_tokens", "max_estimated_run_cost", "max_active_seconds",
@@ -283,7 +296,7 @@ def create_app(
             artifact, data = find_artifact(stored, review, reference)
             return {"artifact": artifact, "data": data}
 
-    web_root = (DEFAULT_WEB_DIST_DIR if static_dir is None else static_dir).resolve()
+    web_root = resolve_web_dist_dir(static_dir, settings).resolve()
     index_html = web_root / "index.html"
     if web_root.is_dir() and index_html.is_file():
         @app.get("/", include_in_schema=False)

@@ -1,6 +1,7 @@
 """Build and atomically publish a versioned local PostgreSQL corpus."""
 
 import json
+import os
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -8,11 +9,17 @@ from pathlib import Path
 import psycopg
 from pgvector.psycopg import register_vector
 
-from api_debugger.cached_embedding import DEFAULT_MODEL_PATH, load_cpu_model, valid_vector
+from api_debugger.cached_embedding import (
+    DEFAULT_MODEL_PATH, load_cpu_model, resolve_embedding_manifest_path,
+    resolve_embedding_model_path, valid_vector,
+)
 from api_debugger.config import CorpusIndexSettings
 from api_debugger.corpus_database import corpus_connection
 from api_debugger.corpus_embedding import corpus_embedding
 from api_debugger.corpus_sources import CorpusError, Document, Section, digest, load_corpus
+
+_REPO_CORPUS_MANIFEST = Path(__file__).resolve().parents[2] / "knowledge" / "manifest.yaml"
+DEFAULT_CORPUS_MANIFEST = _REPO_CORPUS_MANIFEST if _REPO_CORPUS_MANIFEST.is_file() else Path("knowledge/manifest.yaml")
 
 TARGET_TOKENS = 300
 OVERLAP_TOKENS = 32
@@ -118,9 +125,25 @@ def insert_snapshot(
     return inserted is None
 
 
-def index_corpus(manifest_path: Path, settings: CorpusIndexSettings) -> dict[str, object]:
-    documents = load_corpus(manifest_path)
-    embedding = corpus_embedding(settings.embedding_model_path or DEFAULT_MODEL_PATH)
+def resolve_corpus_manifest_path(
+    manifest_path: Path | None = None, settings: CorpusIndexSettings | None = None,
+) -> Path:
+    if manifest_path is not None:
+        return manifest_path
+    if settings is not None and settings.corpus_manifest_path is not None:
+        return settings.corpus_manifest_path
+    if env := os.environ.get("CORPUS_MANIFEST_PATH", "").strip():
+        return Path(env)
+    return DEFAULT_CORPUS_MANIFEST
+
+
+def index_corpus(manifest_path: Path | None, settings: CorpusIndexSettings) -> dict[str, object]:
+    resolved_manifest = resolve_corpus_manifest_path(manifest_path, settings)
+    documents = load_corpus(resolved_manifest)
+    embedding = corpus_embedding(
+        resolve_embedding_model_path(settings.embedding_model_path),
+        manifest_path=resolve_embedding_manifest_path(settings.embedding_artifact_manifest),
+    )
     chunks = build_chunks(documents, embedding.tokenizer, embedding.token_limit)
     embedding_fingerprint = embedding.fingerprint
     snapshot_id = digest({
@@ -150,7 +173,7 @@ def index_corpus(manifest_path: Path, settings: CorpusIndexSettings) -> dict[str
     }
 
 
-def run_docs_index(manifest_path: Path) -> int:
+def run_docs_index(manifest_path: Path | None = None) -> int:
     try:
         settings = CorpusIndexSettings.from_environment()
     except ValueError:

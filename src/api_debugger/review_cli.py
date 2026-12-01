@@ -61,6 +61,7 @@ def run_db_migrate_cli(*, include_corpus: bool = False) -> int:
         result = apply_durable_execution_migrations(
             settings.operator_database_url, include_corpus=include_corpus,
             trusted_hosts=settings.postgres_trusted_hosts,
+            migrations_dir=settings.postgres_migrations_dir,
         )
         return json.dumps(result, sort_keys=True), 0
 

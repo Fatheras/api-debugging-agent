@@ -3,7 +3,7 @@
 import json
 import re
 from asyncio import Lock
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from hmac import compare_digest, digest
@@ -146,6 +146,7 @@ class IntegrationScope:
     fixture: FixtureName = "events"
     revision_override: str | None = None
     saved_override: SavedIntegration | None = None
+    refresh_saved: Callable[[], SavedIntegration] | None = field(default=None, repr=False, compare=False)
 
     @property
     def saved(self) -> SavedIntegration:
@@ -153,6 +154,43 @@ class IntegrationScope:
             self.snapshot.integration_ref, self.fixture, self.seed, self.snapshot.config,
             revision_override=self.revision_override,
         )
+
+
+def populate_observation_evidence(scope: IntegrationScope, credentials: tuple[str, ...]) -> None:
+    """Populate deterministic request/delivery evidence excerpts for the active snapshot."""
+    snapshot = scope.snapshot
+    for index, row in enumerate(snapshot.requests):
+        ref = snapshot.request_ref(index)
+        scope.evidence[ref] = evidence_text({"request_ref": ref} | request_details(row), credentials)
+    for index, row in enumerate(snapshot.deliveries):
+        ref = snapshot.delivery_ref(index)
+        scope.evidence[ref] = evidence_text({"delivery_ref": ref} | delivery_details(row), credentials)
+
+
+async def refresh_scope(scope: IntegrationScope, credentials: tuple[str, ...]) -> None:
+    """Reload DB-backed integration state when the saved revision changes."""
+    if scope.refresh_saved is None:
+        return
+    async with scope.diagnostic_lock:
+        try:
+            loaded = await run_in_threadpool(scope.refresh_saved)
+        except Exception:
+            raise ToolFailure("SCOPE_UNAVAILABLE") from None
+        current = scope.saved
+        if (
+            loaded.revision == current.revision
+            and loaded.seed == scope.seed
+            and loaded.fixture == scope.fixture
+            and loaded.config == current.config
+        ):
+            return
+        scope.snapshot = loaded.observe()
+        scope.seed = loaded.seed
+        scope.fixture = loaded.fixture
+        scope.revision_override = loaded.revision
+        scope.saved_override = None
+        scope.evidence.clear()
+        populate_observation_evidence(scope, credentials)
 
 
 def request_metadata(row: RequestObservation) -> dict[str, object]:
@@ -382,13 +420,7 @@ def observation_app(
     cursor_key = token_bytes(32)
     credentials = tuple(scopes)
     for scope in scopes.values():
-        snapshot = scope.snapshot
-        for index, row in enumerate(snapshot.requests):
-            ref = snapshot.request_ref(index)
-            scope.evidence[ref] = evidence_text({"request_ref": ref} | request_details(row), credentials)
-        for index, row in enumerate(snapshot.deliveries):
-            ref = snapshot.delivery_ref(index)
-            scope.evidence[ref] = evidence_text({"delivery_ref": ref} | delivery_details(row), credentials)
+        populate_observation_evidence(scope, credentials)
     # Hash before comparing so an untrusted header has a fixed comparison length.
     token_key = token_bytes(32)
     authorized = [(digest(token_key, token.encode(), "sha256"), scope) for token, scope in scopes.items()]
@@ -399,12 +431,14 @@ def observation_app(
         if not isinstance(request, Request):
             raise ToolFailure("NOT_AUTHORIZED")
         scope: IntegrationScope = request.state.integration_scope
-        binding = {INVESTIGATION_SCOPE_META: {
-            "integration_ref": scope.snapshot.integration_ref,
-            "corpus_snapshot_id": corpus.snapshot_id if corpus is not None else None,
-            "fixture": scope.fixture,
-            "baseline_revision": scope.saved.revision,
-        }}
+        await refresh_scope(scope, credentials)
+        async with scope.diagnostic_lock:
+            binding = {INVESTIGATION_SCOPE_META: {
+                "integration_ref": scope.snapshot.integration_ref,
+                "corpus_snapshot_id": corpus.snapshot_id if corpus is not None else None,
+                "fixture": scope.fixture,
+                "baseline_revision": scope.saved.revision,
+            }}
         return [
             types.Tool(name=name, description=description, inputSchema=model.model_json_schema(),
                        _meta=binding if name == "get_integration_context" else None,
@@ -426,18 +460,21 @@ def observation_app(
             if name not in tools:
                 raise ToolFailure("UNSUPPORTED_OPERATION")
             args = tools[name][0].model_validate(arguments)
+            await refresh_scope(scope, credentials)
             if isinstance(args, (ProbeArguments, TrialArguments)):
                 payload = await run_diagnostic(scope, args, credentials)
             elif isinstance(args, EvidenceArguments):
-                payload = await run_in_threadpool(read_evidence, scope, args, corpus, credentials)
+                async with scope.diagnostic_lock:
+                    payload = await run_in_threadpool(read_evidence, scope, args, corpus, credentials)
             elif isinstance(args, SearchArguments) and corpus is not None:
                 payload = await run_in_threadpool(search_docs, corpus, scope, args)
             else:
-                payload = read_observation(scope.snapshot, args, cursor_key, tool_names)
-                if isinstance(args, ContextArguments):
-                    data = payload["data"]
-                    assert isinstance(data, dict)
-                    data.update(fixture=scope.fixture, baseline_revision=scope.saved.revision)
+                async with scope.diagnostic_lock:
+                    payload = read_observation(scope.snapshot, args, cursor_key, tool_names)
+                    if isinstance(args, ContextArguments):
+                        data = payload["data"]
+                        assert isinstance(data, dict)
+                        data.update(fixture=scope.fixture, baseline_revision=scope.saved.revision)
             payload = scrub_payload(payload, credentials)
         except (ValidationError, OverflowError):
             payload = envelope({"code": "INVALID_ARGUMENT"}, status="error")
@@ -511,22 +548,32 @@ def serve_local_mcp() -> int:
             from api_debugger.corpus_retrieval import CorpusRetriever
 
             corpus = CorpusRetriever(settings)
-        primary = load_runtime_integration(
-            "lab-demo", settings.mcp_primary_fixture, settings.database_url,
-            trusted_hosts=settings.postgres_trusted_hosts,
-        )
+        def load_scope(integration_ref: str, fixture: FixtureName) -> SavedIntegration:
+            return load_runtime_integration(
+                integration_ref, fixture, settings.database_url,
+                trusted_hosts=settings.postgres_trusted_hosts,
+            )
+
+        primary = load_scope("lab-demo", settings.mcp_primary_fixture)
         scopes = {settings.mcp_local_token.get_secret_value(): IntegrationScope(
             primary.observe(), primary.seed, corpus_scopes=settings.mcp_primary_corpus_scopes,
             fixture=primary.fixture, revision_override=primary.revision,
+            refresh_saved=(
+                (lambda: load_scope("lab-demo", settings.mcp_primary_fixture))
+                if settings.database_url is not None
+                else None
+            ),
         )}
         if settings.mcp_secondary_token is not None:
-            secondary = load_runtime_integration(
-                "lab-secondary", settings.mcp_secondary_fixture, settings.database_url,
-                trusted_hosts=settings.postgres_trusted_hosts,
-            )
+            secondary = load_scope("lab-secondary", settings.mcp_secondary_fixture)
             scopes[settings.mcp_secondary_token.get_secret_value()] = IntegrationScope(
                 secondary.observe(), secondary.seed, corpus_scopes=settings.mcp_secondary_corpus_scopes,
                 fixture=secondary.fixture, revision_override=secondary.revision,
+                refresh_saved=(
+                    (lambda: load_scope("lab-secondary", settings.mcp_secondary_fixture))
+                    if settings.database_url is not None
+                    else None
+                ),
             )
         app = observation_app(
             scopes, corpus,

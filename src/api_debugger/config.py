@@ -215,8 +215,11 @@ class CommonSettings(BaseSettings):
     artifact_backend: Literal["local", "gcs"] = "local"
     artifact_bucket: Identifier | None = None
     artifact_directory: Path | None = None
+    corpus_manifest_path: Path | None = None
     embedding_artifact_manifest: Path | None = None
     embedding_model_path: Path | None = None
+    postgres_migrations_dir: Path | None = None
+    web_dist_dir: Path | None = None
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     log_format: Literal["json", "text"] = "json"
     otel_service_name: Identifier = "api-debugger"
