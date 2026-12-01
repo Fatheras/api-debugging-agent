@@ -87,8 +87,8 @@ def local_database_ready(settings: OperatorAuthSettings, connection: Investigati
         settings.database_url, read_only=True, trusted_hosts=settings.postgres_trusted_hosts,
     ) as conn:
         conn.execute("""
-            SELECT t.reservations, j.recovery_error, o.verification_requests
-            FROM app.runs, app.investigation_threads t, app.jobs j, app.operations o,
+            SELECT r.agent_backend, t.reservations, j.recovery_error, o.verification_requests
+            FROM app.runs r, app.investigation_threads t, app.jobs j, app.operations o,
                  app.proposals, app.approvals, app.verification_results, app.console_requests,
                  app.job_recoveries, app.integration_revisions
             LIMIT 0

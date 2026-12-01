@@ -76,6 +76,7 @@ def test_helm_chart_values_and_templates_enforce_private_single_worker_boundarie
     chart = yaml.safe_load((CHART_DIR / "Chart.yaml").read_text(encoding="utf-8"))
     values = yaml.safe_load((CHART_DIR / "values.yaml").read_text(encoding="utf-8"))
     demo = yaml.safe_load((CHART_DIR / "values-demo.yaml").read_text(encoding="utf-8"))
+    live = yaml.safe_load((CHART_DIR / "values-live.yaml").read_text(encoding="utf-8"))
     bootstrap = yaml.safe_load((CHART_DIR / "values-bootstrap.yaml").read_text(encoding="utf-8"))
 
     assert chart["apiVersion"] == "v2"
@@ -96,6 +97,21 @@ def test_helm_chart_values_and_templates_enforce_private_single_worker_boundarie
     assert demo["worker"]["replicas"] == 1
     assert demo["api"]["service"]["type"] == "ClusterIP"
     assert demo["mcp"]["service"]["type"] == "ClusterIP"
+
+    assert live["runtime"]["enabled"] is True
+    assert live["bootstrapJobs"]["enabled"] is False
+    assert live["cloud"]["vertexLocation"] == "global"
+    assert live["agent"]["mode"] == "live"
+    assert live["agent"]["live"]["modelId"] == "gemini-3.8-flash"
+    assert live["agent"]["live"]["modelApiVersion"] == "v1"
+    assert live["agent"]["live"]["probeInputTokenAllowance"] == 45000
+    assert live["agent"]["live"]["maxRunTokens"] == 300000
+    assert live["agent"]["live"]["maxEstimatedRunCost"] == "0.30"
+    assert live["agent"]["live"]["probePricingRevision"] == "vertex-gemini-3.8-flash-global-2026-11-29"
+    assert live["artifacts"]["backend"] == "local"
+    assert live["worker"]["replicas"] == 1
+    assert live["api"]["service"]["type"] == "ClusterIP"
+    assert live["mcp"]["service"]["type"] == "ClusterIP"
 
     assert bootstrap["runtime"]["enabled"] is False
     assert bootstrap["bootstrapJobs"]["enabled"] is True
@@ -118,8 +134,19 @@ def test_helm_chart_values_and_templates_enforce_private_single_worker_boundarie
 
     worker_tpl = (CHART_DIR / "templates" / "deployment-worker.yaml").read_text(encoding="utf-8")
     assert "type: Recreate" in worker_tpl
+    assert "AGENT_MODE" in worker_tpl
+    assert "AGENT_MODEL_ID" in worker_tpl
+    assert "GOOGLE_CLOUD_PROJECT" in worker_tpl
+    assert "PROBE_PRICING_REVISION" in worker_tpl
     assert "LANGGRAPH_STRICT_MSGPACK" in worker_tpl
     assert "confirmed-stop" in worker_tpl
+
+    for non_worker_tpl in ("deployment-api.yaml", "deployment-mcp.yaml", "configmap.yaml"):
+        text = (CHART_DIR / "templates" / non_worker_tpl).read_text(encoding="utf-8")
+        assert "AGENT_MODE" not in text, non_worker_tpl
+        assert "AGENT_MODEL_ID" not in text, non_worker_tpl
+        assert "GOOGLE_CLOUD_PROJECT" not in text, non_worker_tpl
+        assert "PROBE_PRICING_REVISION" not in text, non_worker_tpl
 
     for job_tpl in ("job-migrate.yaml", "job-docs-index.yaml", "job-seed.yaml"):
         text = (CHART_DIR / "templates" / job_tpl).read_text(encoding="utf-8")

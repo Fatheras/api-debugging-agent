@@ -180,7 +180,7 @@ def run_queue_cli(args: Namespace) -> int:
         principal = authenticate_operator(credential, settings)
         if args.run_command == "enqueue":
             connection = InvestigationConnectionSettings.from_environment()
-            run_ref = enqueue_investigation(args.symptom, connection, settings, principal)
+            run_ref = enqueue_investigation(args.symptom, connection, settings, principal, agent_backend="stub")
             result = {"status": "queued", "run_ref": run_ref, "thread_id": run_ref}
         elif args.run_command == "status":
             result = investigation_status(args.run_ref, settings, principal)

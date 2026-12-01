@@ -78,6 +78,7 @@ class RunContext(BaseModel):
     integration_ref: str
     corpus_snapshot_id: SnapshotID
     model_id: str
+    agent_backend: Literal["stub", "live"] = "stub"
     run_ref: str = Field(default_factory=lambda: f"run-{uuid4().hex}")
     fixture: FixtureName | None = None
     baseline_revision: SnapshotID | None = None

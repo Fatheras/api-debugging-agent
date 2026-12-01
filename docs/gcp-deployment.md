@@ -6,8 +6,10 @@ Compose smoke slice (`build(deploy): package the investigation console and
 worker`).
 
 This slice prepares and validates configuration and rendered manifests **before**
-cloud provisioning. The initial Helm demo renders with the nonbillable Gemini
-stub (`DemoTransport`) and current local artifact backend
+cloud provisioning. The default Helm demo renders with the nonbillable Gemini
+stub (`values-demo.yaml`, `agent.mode=stub` / `DemoTransport`), and an explicit
+live Vertex AI worker profile is provided in `values-live.yaml`
+(`agent.mode=live`), while both use the current local artifact backend
 (`ARTIFACT_BACKEND=local`).
 
 ## Stack separation and inputs
@@ -121,7 +123,7 @@ with no defaults. `infra/lab/` also requires explicit `vertex_location`,
    `Complete`, then run `docs-index` and `seed-integration` and confirm the
    printed `snapshot_id` matches `app.corpusSnapshotId`.
 
-6. **Deploy runtime workloads** (`values-demo.yaml`):
+6. **Deploy runtime workloads** (`values-demo.yaml` for `stub`, or `values-live.yaml` for live Vertex AI):
    ```bash
    helm upgrade --install api-debugger deploy/chart \
      -n api-debugger \
@@ -137,6 +139,10 @@ with no defaults. `infra/lab/` also requires explicit `vertex_location`,
      --set "serviceAccounts.worker.gcpServiceAccount=$WORKER_GSA" \
      --set "networkPolicy.cloudSqlCidr=${SQL_PRIVATE_IP}/32"
    ```
+   To run the live Vertex AI worker using the verified Phase 6 `profile-45000`
+   ceilings, replace `-f deploy/chart/values-demo.yaml` with
+   `-f deploy/chart/values-live.yaml` (making sure `cloud.vertexLocation` and
+   `agent.live.*` match your target Vertex AI region and pricing revision).
    Keep `api-debugger-owner-db` unused by runtime deployments; delete the
    completed bootstrap Jobs and remove `api-debugger-owner-db` from the runtime
    namespace once bootstrap finishes if desired.
@@ -148,6 +154,49 @@ with no defaults. `infra/lab/` also requires explicit `vertex_location`,
    Open `http://127.0.0.1:8000/` and enter `APP_OPERATOR_CREDENTIAL` (stored in
    React memory only). `api-debugger-mcp` remains strictly internal (`ClusterIP`
    and `NetworkPolicy` allowing only `api` and `worker` pods).
+
+## Worker agent modes (stub vs live Vertex AI)
+
+Backend selection lives strictly in worker deployment configuration (`AGENT_MODE`
+in the worker process environment, wired from Helm `agent.mode`):
+
+- `AGENT_MODE=stub` (default in `WorkerEnvironmentSettings` and `values-demo.yaml`):
+  runs `DemoTransport` (`model_id=scripted-gemini`) without cloud credentials or
+  Vertex AI settings.
+- `AGENT_MODE=live` (`values-live.yaml`): runs the live Vertex AI adapter
+  (`model_client` with `google-genai`, `pack_content`/`unpack_content` provider
+  history serialization, `LocalAttemptLimits` budget admission, and `settle_model`
+  usage accounting).
+
+`api` (`serve-api`) and `mcp` (`serve-mcp`) keep their existing startup
+requirements and do not receive `AGENT_MODE` or Vertex AI variables. Both
+`worker` and `runs work-once` validate `WorkerRuntimeSettings` (including
+`LiveProbeSettings` and per-request budget admission ceilings) before calling
+`claim_job`, leaving queued jobs `queued` if live configuration is incomplete.
+
+When `agent.mode=live`, `deploy/chart/templates/deployment-worker.yaml` injects
+these worker-only variables alongside `LANGGRAPH_STRICT_MSGPACK=true`:
+
+- Model target (via Vertex AI ADC / GKE Workload Identity `roles/aiplatform.user`):
+  `AGENT_MODEL_ID`, `AGENT_MODEL_API_VERSION`, `GOOGLE_CLOUD_PROJECT`,
+  `GOOGLE_CLOUD_LOCATION`.
+- Execution & token/cost budgets: `MAX_MODEL_TURNS`, `MAX_TOOL_CALLS`,
+  `MAX_TRIALS`, `MAX_LAB_HTTP_REQUESTS`, `MAX_RUN_TOKENS`,
+  `MAX_MODEL_OUTPUT_TOKENS`, `MAX_ATTEMPTS_PER_REQUEST`, `MAX_ACTIVE_SECONDS`,
+  `MAX_ESTIMATED_RUN_COST`.
+- Per-request probe timeout and pricing estimate:
+  `PROBE_REQUEST_TIMEOUT_SECONDS`, `PROBE_INPUT_TOKEN_ALLOWANCE`,
+  `PROBE_INPUT_USD_PER_MILLION`, `PROBE_OUTPUT_USD_PER_MILLION`,
+  `PROBE_PRICING_REVISION`.
+
+Runs submitted through `POST /api/runs` start with `app.runs.agent_backend = NULL`
+and bind atomically when claimed by a `stub` or `live` worker. Once bound, a
+paused or recovered run (`clarification_required`, `candidate_ready_for_review`,
+`runs recover`) persists `app.runs.agent_backend`, `app.runs.model_id`,
+`app.investigation_threads.budget`, and `RunContext.agent_backend`, so only a
+worker matching the same backend, model ID, and Vertex target (`api_version`,
+`project`, `location`) can claim and resume it. Legacy demo runs default to
+`stub` (`runs enqueue --demo` pins `agent_backend="stub"`).
 
 ## Confirmed-stop recovery in GKE
 
@@ -237,17 +286,16 @@ explicitly archiving/removing retained bucket contents and disabling
 
 ## Remaining cloud acceptance work (Phase 8 cloud gate)
 
-The rendered demo in this slice uses the supported Gemini stub and
+The Helm chart supports both the Gemini stub (`values-demo.yaml`) and explicit
+live Vertex AI worker configuration (`values-live.yaml`), using
 `ARTIFACT_BACKEND=local`. Before closing the Phase 8 cloud gate in
 [implementation-plan.md](implementation-plan.md#phase-8-cloud-gate), the
-following cloud implementation and live verification items remain:
+following cloud verification items remain:
 
-1. **Live Vertex AI worker execution:** Replace the `DemoTransport` stub path in
-   `investigation_worker.py` with explicit live-mode Vertex AI configuration
-   (`AGENT_MODEL_ID`, `AGENT_MODEL_API_VERSION`, `GOOGLE_CLOUD_PROJECT`,
-   `GOOGLE_CLOUD_LOCATION`, explicit live budget ceilings), using the `worker`
-   Workload Identity (`roles/aiplatform.user`) and validating `NetworkPolicy`
-   egress to the Vertex AI endpoint.
+1. **In-cluster Vertex AI Workload Identity & network egress:** Run the
+   `agent.mode=live` worker (`values-live.yaml`) inside GKE Autopilot using the
+   `worker` Workload Identity (`roles/aiplatform.user`) and verify
+   `NetworkPolicy` HTTPS egress (`443`) to the Vertex AI endpoint.
 2. **Persistent GCS artifact backend (`ARTIFACT_BACKEND=gcs`):** Implement GCS
    artifact read/write and preflight identity/bucket verification against the
    retained `artifact_bucket_name` (currently `local_checks.py` returns

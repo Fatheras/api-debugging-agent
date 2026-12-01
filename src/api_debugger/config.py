@@ -454,61 +454,6 @@ class InvestigationMCPSettings(LocalDependencySettings):
     mcp_service_credential: SecretStr = Field()
 
 
-class WorkerEnvironmentSettings(InvestigationMCPSettings):
-    """Worker-specific MCP and serialization environment requirements."""
-
-    langgraph_strict_msgpack: Literal["true"]
-
-
-class WorkerRuntimeSettings(WorkerEnvironmentSettings, OperatorAuthSettings):
-    """Complete settings validated before a worker process may claim a job."""
-
-    mcp_service_credential: SecretStr = Field()
-
-    @field_validator("mcp_service_credential")
-    @classmethod
-    def valid_worker_mcp_bearer(cls, value: SecretStr) -> SecretStr:
-        checked = LocalMCPSettings.local_bearer_token(value)
-        assert checked is not None
-        return checked
-
-    @classmethod
-    def from_operator_settings(cls, settings: OperatorAuthSettings) -> Self:
-        env_kwargs: dict[str, Any] = {}
-        if (
-            settings.mcp_trusted_urls
-            and "MCP_TRUSTED_URLS" not in os.environ
-            and "mcp_trusted_urls" not in os.environ
-        ):
-            env_kwargs["mcp_trusted_urls"] = settings.mcp_trusted_urls
-        env_worker = WorkerEnvironmentSettings(**env_kwargs)
-        merged = {name: getattr(settings, name) for name in OperatorAuthSettings.model_fields}
-        merged.update({
-            "mcp_server_url": env_worker.mcp_server_url,
-            "mcp_service_credential": env_worker.mcp_service_credential,
-            "langgraph_strict_msgpack": env_worker.langgraph_strict_msgpack,
-            "mcp_trusted_urls": env_worker.mcp_trusted_urls,
-        })
-        return cls.model_validate(merged)
-
-
-class InvestigationConnectionSettings(InvestigationMCPSettings):
-    """Explicit run scope matched against authenticated MCP discovery."""
-
-    investigation_integration_ref: Identifier
-    corpus_snapshot_id: SnapshotID
-    investigation_expected_event: EventType | None = None
-    investigation_required_api_version: Literal["v1", "v2"] | None = None
-    database_url: SecretStr | None = None
-
-    @field_validator("database_url")
-    @classmethod
-    def trusted_investigation_db(cls, value: SecretStr | None, info: ValidationInfo) -> SecretStr | None:
-        if value is not None:
-            return validate_postgres_url(value, info.data.get("postgres_trusted_hosts", ()))
-        return None
-
-
 class LiveWorkerSettings(CommonSettings):
     """Explicit ceilings; no production budget defaults or provider fallback."""
 
@@ -536,25 +481,6 @@ class LiveWorkerSettings(CommonSettings):
         return self
 
 
-def load_settings(
-    component: Literal["lab", "worker"], mode: Literal["deterministic", "live"]
-) -> CommonSettings:
-    """Instantiate the same classes future component startup will use."""
-    if component == "lab" and mode == "deterministic":
-        return LabSettings.from_environment()
-    if component == "worker" and mode == "live":
-        return LiveWorkerSettings.from_environment()
-    raise ValueError("unsupported component/mode")
-
-
-def safe_validation_errors(error: ValidationError) -> list[dict[str, str]]:
-    """Never include input, messages, context, URLs, or raw exception strings."""
-    return [
-        {"field": ".".join(str(part) for part in item["loc"]) or "$", "type": item["type"]}
-        for item in error.errors(include_input=False, include_context=False, include_url=False)
-    ]
-
-
 class LiveProbeSettings(LiveWorkerSettings):
     """Manual probe allowances and operator-supplied versioned pricing estimate."""
 
@@ -576,3 +502,110 @@ class CheckpointRestartSettings(LiveProbeSettings):
         if url.scheme not in ("postgres", "postgresql") or url.hostname not in ("127.0.0.1", "localhost", "::1"):
             raise ValueError("local PostgreSQL URL required")
         return value
+
+
+class WorkerEnvironmentSettings(InvestigationMCPSettings):
+    """Worker-specific MCP, serialization, and backend mode requirements."""
+
+    langgraph_strict_msgpack: Literal["true"]
+    agent_mode: Literal["stub", "live"] = "stub"
+
+
+def _validate_live_worker_budget(live: LiveProbeSettings) -> None:
+    per_request_tokens = live.probe_input_token_allowance + live.max_model_output_tokens
+    per_request_cost = (
+        Decimal(live.probe_input_token_allowance) * live.probe_input_usd_per_million
+        + Decimal(live.max_model_output_tokens) * live.probe_output_usd_per_million
+    ) / Decimal(1_000_000)
+    if per_request_tokens > live.max_run_tokens:
+        raise ValueError("per-request token allowance exceeds max_run_tokens")
+    if per_request_cost > live.max_estimated_run_cost:
+        raise ValueError("per-request cost allowance exceeds max_estimated_run_cost")
+
+
+class WorkerRuntimeSettings(WorkerEnvironmentSettings, OperatorAuthSettings):
+    """Complete settings validated before a worker process may claim a job."""
+
+    mcp_service_credential: SecretStr = Field()
+    live_settings: LiveProbeSettings | None = None
+
+    @field_validator("mcp_service_credential")
+    @classmethod
+    def valid_worker_mcp_bearer(cls, value: SecretStr) -> SecretStr:
+        checked = LocalMCPSettings.local_bearer_token(value)
+        assert checked is not None
+        return checked
+
+    @model_validator(mode="after")
+    def validate_live_backend_settings(self) -> Self:
+        if self.agent_mode == "live":
+            if self.live_settings is None:
+                raise ValueError("live worker settings required")
+            _validate_live_worker_budget(self.live_settings)
+        elif self.live_settings is not None:
+            raise ValueError("unexpected live worker settings in stub mode")
+        return self
+
+    @classmethod
+    def from_environment(cls) -> Self:
+        env_worker = WorkerEnvironmentSettings.from_environment()
+        live = LiveProbeSettings.from_environment() if env_worker.agent_mode == "live" else None
+        return cls(live_settings=live)
+
+    @classmethod
+    def from_operator_settings(cls, settings: OperatorAuthSettings) -> Self:
+        env_kwargs: dict[str, Any] = {}
+        if (
+            settings.mcp_trusted_urls
+            and "MCP_TRUSTED_URLS" not in os.environ
+            and "mcp_trusted_urls" not in os.environ
+        ):
+            env_kwargs["mcp_trusted_urls"] = settings.mcp_trusted_urls
+        env_worker = WorkerEnvironmentSettings(**env_kwargs)
+        live = LiveProbeSettings.from_environment() if env_worker.agent_mode == "live" else None
+        merged = {name: getattr(settings, name) for name in OperatorAuthSettings.model_fields}
+        merged.update({
+            "mcp_server_url": env_worker.mcp_server_url,
+            "mcp_service_credential": env_worker.mcp_service_credential,
+            "langgraph_strict_msgpack": env_worker.langgraph_strict_msgpack,
+            "agent_mode": env_worker.agent_mode,
+            "mcp_trusted_urls": env_worker.mcp_trusted_urls,
+            "live_settings": live,
+        })
+        return cls.model_validate(merged)
+
+
+class InvestigationConnectionSettings(InvestigationMCPSettings):
+    """Explicit run scope matched against authenticated MCP discovery."""
+
+    investigation_integration_ref: Identifier
+    corpus_snapshot_id: SnapshotID
+    investigation_expected_event: EventType | None = None
+    investigation_required_api_version: Literal["v1", "v2"] | None = None
+    database_url: SecretStr | None = None
+
+    @field_validator("database_url")
+    @classmethod
+    def trusted_investigation_db(cls, value: SecretStr | None, info: ValidationInfo) -> SecretStr | None:
+        if value is not None:
+            return validate_postgres_url(value, info.data.get("postgres_trusted_hosts", ()))
+        return None
+
+
+def load_settings(
+    component: Literal["lab", "worker"], mode: Literal["deterministic", "live"]
+) -> CommonSettings:
+    """Instantiate the same classes future component startup will use."""
+    if component == "lab" and mode == "deterministic":
+        return LabSettings.from_environment()
+    if component == "worker" and mode == "live":
+        return LiveWorkerSettings.from_environment()
+    raise ValueError("unsupported component/mode")
+
+
+def safe_validation_errors(error: ValidationError) -> list[dict[str, str]]:
+    """Never include input, messages, context, URLs, or raw exception strings."""
+    return [
+        {"field": ".".join(str(part) for part in item["loc"]) or "$", "type": item["type"]}
+        for item in error.errors(include_input=False, include_context=False, include_url=False)
+    ]

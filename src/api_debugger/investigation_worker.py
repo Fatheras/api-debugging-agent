@@ -8,7 +8,7 @@ import os
 import signal
 import threading
 import time
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import UUID, uuid4
 
 from google.oauth2.credentials import Credentials
@@ -78,9 +78,9 @@ def validate_checkpoint_schema(conn: Connection[DictRow]) -> None:
     expected_version = len(PostgresSaver.MIGRATIONS) - 1
     try:
         conn.execute("""
-            SELECT t.reservations, j.recovery_error, o.verification_requests,
+            SELECT r.agent_backend, t.reservations, j.recovery_error, o.verification_requests,
                    m.v, c.thread_id, b.channel, w.task_path
-            FROM app.integrations, app.integration_revisions, app.runs,
+            FROM app.integrations, app.integration_revisions, app.runs r,
                  app.investigation_threads t, app.jobs j, app.proposals,
                  app.approvals, app.operations o, app.verification_results,
                  app.job_recoveries,
@@ -150,6 +150,7 @@ def validate_worker_runtime(
 def enqueue_investigation(
     symptom: str, connection: InvestigationConnectionSettings, settings: OperatorAuthSettings,
     principal: OperatorPrincipal, *, request_connection: Connection[DictRow] | None = None,
+    agent_backend: Literal["stub", "live"] | None = None,
 ) -> str:
     symptom = symptom.strip()
     if not 0 < len(symptom) <= MAX_SYMPTOM_CHARS:
@@ -180,13 +181,13 @@ def enqueue_investigation(
         conn.execute(
             """
             INSERT INTO app.runs (
-                run_ref, integration_ref, authorized_scope, corpus_snapshot_id, model_id, fixture,
+                run_ref, integration_ref, authorized_scope, corpus_snapshot_id, model_id, agent_backend, fixture,
                 baseline_revision, required_api_version, expected_event,
                 status, terminal_reason, summary, diagnosis_explanation, report
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued', '', '', '', '{}')
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued', '', '', '', '{}')
             """,
             (run_ref, integration["integration_ref"], integration["authorized_scope"], connection.corpus_snapshot_id,
-             budget.agent_model_id, integration["fixture"], integration["config_revision"],
+             budget.agent_model_id, agent_backend, integration["fixture"], integration["config_revision"],
              integration["required_api_version"],
              connection.investigation_expected_event),
         )
@@ -366,7 +367,7 @@ def _checkpoint_input(
         state["evidence_received"] = []
         return True, state
     saved_context: RunContext = before.values["context"]
-    for pin in ("run_ref", "integration_ref", "corpus_snapshot_id", "fixture", "baseline_revision", "model_id"):
+    for pin in ("run_ref", "integration_ref", "corpus_snapshot_id", "fixture", "baseline_revision", "model_id", "agent_backend"):
         if getattr(saved_context, pin) != getattr(context, pin):
             raise ExecutionError("CHECKPOINT_MISMATCH")
     if approval is not None and before.next == ("review",) and len(before.interrupts) == 1:
@@ -503,9 +504,13 @@ async def _invoke_investigation(
                 or binding.baseline_revision != context.baseline_revision or saved.revision != context.baseline_revision
             ):
                 raise ExecutionError("SCOPE_MISMATCH")
-            client = model_client(
-                budget, credentials=Credentials(token="nonbillable-local-demo"),
-                transport=httpx.MockTransport(DemoTransport()),
+            client = (
+                model_client(budget)
+                if context.agent_backend == "live"
+                else model_client(
+                    budget, credentials=Credentials(token="nonbillable-local-demo"),
+                    transport=httpx.MockTransport(DemoTransport()),
+                )
             )
             stack.callback(client.close)
             stack.push_async_callback(client.aio.aclose)
@@ -585,11 +590,30 @@ def run_one_job(settings: OperatorAuthSettings, credential: SecretStr) -> dict:
     ):
         if not acquired:
             raise ExecutionError("WORKER_BUSY")
-        job = claim_job(conn, uuid4(), principal.allowed_scopes)
+        job = claim_job(
+            conn, uuid4(), principal.allowed_scopes,
+            agent_backend=runtime_settings.agent_mode,
+            live_settings=runtime_settings.live_settings,
+        )
         if job is None:
             return {"status": "idle"}
         run = authorized_run_row(conn, job["run_ref"], principal)
         budget = LiveProbeSettings.model_validate(run["budget"])
+        if run["agent_backend"] != runtime_settings.agent_mode:
+            raise ExecutionError("CHECKPOINT_MISMATCH")
+        if runtime_settings.agent_mode == "live":
+            assert runtime_settings.live_settings is not None
+            live = runtime_settings.live_settings
+            if (
+                run["model_id"] != live.agent_model_id
+                or budget.agent_model_id != live.agent_model_id
+                or budget.agent_model_api_version != live.agent_model_api_version
+                or budget.google_cloud_project != live.google_cloud_project
+                or budget.google_cloud_location != live.google_cloud_location
+            ):
+                raise ExecutionError("CHECKPOINT_MISMATCH")
+        elif run["model_id"] != "scripted-gemini":
+            raise ExecutionError("CHECKPOINT_MISMATCH")
         limits = _remaining_limits(conn, job, run, budget)
         recovery = conn.execute(
             "SELECT worker_pid FROM app.job_recoveries WHERE job_id = %s ORDER BY confirmed_at DESC LIMIT 1",
@@ -609,6 +633,15 @@ def run_one_job(settings: OperatorAuthSettings, credential: SecretStr) -> dict:
         execute = None
         if approval is not None and approval["decision"] == "approved":
             decision = approval
+            apply_settings = (
+                settings.model_copy(update={
+                    "max_lab_http_requests": budget.max_lab_http_requests,
+                    "max_active_seconds": budget.max_active_seconds,
+                    "probe_request_timeout_seconds": budget.probe_request_timeout_seconds,
+                })
+                if runtime_settings.agent_mode == "live"
+                else settings
+            )
 
             def apply_review() -> ApplyOutcome:
                 return apply_approved_proposal(
@@ -616,7 +649,7 @@ def run_one_job(settings: OperatorAuthSettings, credential: SecretStr) -> dict:
                     operation_id=job["operation_id"], integration_ref=run["integration_ref"],
                     expected_baseline_revision=decision["baseline_revision"],
                     expected_candidate_fingerprint=decision["candidate_fingerprint"],
-                    credential=credential, settings=settings, worker_claim_id=job["claim_id"],
+                    credential=credential, settings=apply_settings, worker_claim_id=job["claim_id"],
                 )
 
             execute = apply_review

@@ -129,7 +129,7 @@ def apply_durable_execution_migrations(
             applied.append(corpus_sql.name)
         for name in (
             "003-durable-execution.sql", "004-investigation-queue.sql", "005-confirmed-stop.sql",
-            "006-console-requests.sql",
+            "006-console-requests.sql", "007-worker-backend.sql",
         ):
             try:
                 statement = (sql_dir / name).read_text()

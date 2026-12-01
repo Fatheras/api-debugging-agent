@@ -1,0 +1,52 @@
+# Live Vertex AI worker demo values reusing the verified Phase 6 profile-45000 ceilings.
+# Override cloud.projectId, image.*, cloudSql.*, serviceAccounts.*.gcpServiceAccount,
+# and networkPolicy.cloudSqlCidr from infra/bootstrap and infra/lab outputs before apply.
+
+cloud:
+  projectId: "replace-with-gcp-project-id"
+  region: "us-central1"
+  vertexLocation: "global"
+
+runtime:
+  enabled: true
+
+bootstrapJobs:
+  enabled: false
+
+agent:
+  mode: "live"
+  live:
+    modelId: "gemini-3.8-flash"
+    modelApiVersion: "v1"
+    maxModelTurns: 15
+    maxToolCalls: 25
+    maxTrials: 3
+    maxLabHttpRequests: 100
+    maxRunTokens: 300000
+    maxModelOutputTokens: 4096
+    maxAttemptsPerRequest: 3
+    maxActiveSeconds: 300
+    maxEstimatedRunCost: "0.30"
+    probeRequestTimeoutSeconds: 30
+    probeInputTokenAllowance: 45000
+    probeInputUsdPerMillion: "0.75"
+    probeOutputUsdPerMillion: "3.75"
+    probePricingRevision: "vertex-gemini-3.8-flash-global-2026-11-29"
+
+artifacts:
+  backend: "local"
+  bucket: ""
+
+worker:
+  replicas: 1
+  pollInterval: "0.5"
+
+api:
+  replicas: 1
+  service:
+    type: ClusterIP
+
+mcp:
+  replicas: 1
+  service:
+    type: ClusterIP

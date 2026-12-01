@@ -3,11 +3,14 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 import os
+from typing import Literal
 from uuid import UUID, uuid4
 
 from psycopg import Connection
 from psycopg.rows import DictRow
+from psycopg.types.json import Jsonb
 
+from api_debugger.config import LiveProbeSettings
 from api_debugger.execution_database import ExecutionError
 
 # A session lock serializes local workers across processes. It never requeues
@@ -27,16 +30,58 @@ def local_worker_slot(conn: Connection[DictRow]) -> Iterator[bool]:
             conn.execute("SELECT pg_advisory_unlock(%s)", (WORKER_LOCK_ID,))
 
 
-def claim_job(conn: Connection[DictRow], worker_id: UUID, scopes: tuple[str, ...]) -> DictRow | None:
+def claim_job(
+    conn: Connection[DictRow],
+    worker_id: UUID,
+    scopes: tuple[str, ...],
+    *,
+    agent_backend: Literal["stub", "live"] = "stub",
+    live_settings: LiveProbeSettings | None = None,
+) -> DictRow | None:
+    if agent_backend == "live" and live_settings is None:
+        raise ExecutionError("INVALID_LIVE_CONFIGURATION")
+    target_model_id = live_settings.agent_model_id if live_settings is not None else "scripted-gemini"
+    target_api_version = live_settings.agent_model_api_version if live_settings is not None else ""
+    target_project = live_settings.google_cloud_project if live_settings is not None else ""
+    target_location = live_settings.google_cloud_location if live_settings is not None else ""
     with conn.transaction():
         job = conn.execute(
             """
-            SELECT j.job_id FROM app.jobs j JOIN app.runs r USING (run_ref)
-            WHERE j.status = 'queued' AND r.authorized_scope = ANY(%s)
+            SELECT j.job_id, j.kind, j.run_ref, r.agent_backend
+            FROM app.jobs j
+            JOIN app.runs r USING (run_ref)
+            JOIN app.investigation_threads t USING (run_ref)
+            WHERE j.status = 'queued'
+              AND r.authorized_scope = ANY(%s)
+              AND (
+                  (r.agent_backend IS NULL AND j.kind = 'start')
+                  OR (
+                      r.agent_backend = %s
+                      AND (
+                          (%s = 'stub' AND r.model_id = 'scripted-gemini')
+                          OR (
+                              %s = 'live'
+                              AND r.model_id = %s
+                              AND t.budget->>'agent_model_api_version' = %s
+                              AND t.budget->>'google_cloud_project' = %s
+                              AND t.budget->>'google_cloud_location' = %s
+                          )
+                      )
+                  )
+              )
             ORDER BY j.queued_at, j.job_id
             LIMIT 1 FOR UPDATE OF j SKIP LOCKED
             """,
-            (list(scopes),),
+            (
+                list(scopes),
+                agent_backend,
+                agent_backend,
+                agent_backend,
+                target_model_id,
+                target_api_version,
+                target_project,
+                target_location,
+            ),
         ).fetchone()
         if job is None:
             return None
@@ -49,11 +94,36 @@ def claim_job(conn: Connection[DictRow], worker_id: UUID, scopes: tuple[str, ...
             (worker_id, uuid4(), os.getpid(), job["job_id"]),
         ).fetchone()
         assert claimed is not None
-        if conn.execute(
-            "UPDATE app.runs SET status = 'running', updated_at = clock_timestamp() "
-            "WHERE run_ref = %s AND status = 'queued'",
-            (claimed["run_ref"],),
-        ).rowcount != 1:
+        if job["agent_backend"] is None:
+            if agent_backend == "live":
+                assert live_settings is not None
+                updated = conn.execute(
+                    "UPDATE app.runs SET status = 'running', agent_backend = 'live', model_id = %s, "
+                    "updated_at = clock_timestamp() WHERE run_ref = %s AND status = 'queued'",
+                    (live_settings.agent_model_id, claimed["run_ref"]),
+                ).rowcount
+                conn.execute(
+                    "UPDATE app.investigation_threads SET budget = %s, remaining_active_seconds = %s "
+                    "WHERE run_ref = %s",
+                    (
+                        Jsonb(live_settings.model_dump(mode="json")),
+                        live_settings.max_active_seconds,
+                        claimed["run_ref"],
+                    ),
+                )
+            else:
+                updated = conn.execute(
+                    "UPDATE app.runs SET status = 'running', agent_backend = 'stub', "
+                    "updated_at = clock_timestamp() WHERE run_ref = %s AND status = 'queued'",
+                    (claimed["run_ref"],),
+                ).rowcount
+        else:
+            updated = conn.execute(
+                "UPDATE app.runs SET status = 'running', updated_at = clock_timestamp() "
+                "WHERE run_ref = %s AND status = 'queued'",
+                (claimed["run_ref"],),
+            ).rowcount
+        if updated != 1:
             raise ExecutionError("INVALID_RUN_STATE")
         return claimed
 

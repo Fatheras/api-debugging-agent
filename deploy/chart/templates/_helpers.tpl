@@ -32,8 +32,32 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if ne .Values.app.exposureMode "private" -}}
 {{- fail (printf "app.exposureMode must be 'private', got %q" .Values.app.exposureMode) -}}
 {{- end -}}
-{{- if ne .Values.agent.mode "stub" -}}
-{{- fail (printf "agent.mode=%q is not supported in this slice; use 'stub' until live Vertex worker support is implemented" .Values.agent.mode) -}}
+{{- if not (or (eq .Values.agent.mode "stub") (eq .Values.agent.mode "live")) -}}
+{{- fail (printf "agent.mode must be 'stub' or 'live', got %q" .Values.agent.mode) -}}
+{{- end -}}
+{{- if eq .Values.agent.mode "live" -}}
+{{- $live := required "agent.live is required when agent.mode=live" .Values.agent.live -}}
+{{- if or (not $live.modelId) (not $live.modelApiVersion) (not $live.probePricingRevision) -}}
+{{- fail "agent.live.modelId, agent.live.modelApiVersion, and agent.live.probePricingRevision must be non-empty when agent.mode=live" -}}
+{{- end -}}
+{{- if or (le (int $live.maxModelTurns) 0) (le (int $live.maxToolCalls) 0) (le (int $live.maxTrials) 0) (le (int $live.maxLabHttpRequests) 0) -}}
+{{- fail "agent.live maxModelTurns, maxToolCalls, maxTrials, and maxLabHttpRequests must be positive integers" -}}
+{{- end -}}
+{{- if or (le (int $live.maxRunTokens) 0) (le (int $live.maxModelOutputTokens) 0) (le (int $live.probeInputTokenAllowance) 0) -}}
+{{- fail "agent.live token ceilings must be positive integers" -}}
+{{- end -}}
+{{- if gt (int $live.maxModelOutputTokens) (int $live.maxRunTokens) -}}
+{{- fail "agent.live.maxModelOutputTokens cannot exceed agent.live.maxRunTokens" -}}
+{{- end -}}
+{{- if gt (add (int $live.probeInputTokenAllowance) (int $live.maxModelOutputTokens)) (int $live.maxRunTokens) -}}
+{{- fail "agent.live per-request token allowance exceeds agent.live.maxRunTokens" -}}
+{{- end -}}
+{{- if or (lt (int $live.maxAttemptsPerRequest) 1) (gt (int $live.maxAttemptsPerRequest) 3) (gt (int $live.maxAttemptsPerRequest) (int $live.maxModelTurns)) -}}
+{{- fail "agent.live.maxAttemptsPerRequest must be between 1 and 3 and <= maxModelTurns" -}}
+{{- end -}}
+{{- if or (le (float64 $live.maxActiveSeconds) 0.0) (le (float64 $live.probeRequestTimeoutSeconds) 0.0) (le (float64 $live.maxEstimatedRunCost) 0.0) (le (float64 $live.probeInputUsdPerMillion) 0.0) (le (float64 $live.probeOutputUsdPerMillion) 0.0) -}}
+{{- fail "agent.live duration and USD rate/cost ceilings must be strictly positive" -}}
+{{- end -}}
 {{- end -}}
 {{- if ne .Values.artifacts.backend "local" -}}
 {{- fail (printf "artifacts.backend=%q is not yet implemented in runtime/preflight; use 'local' for this initial demo" .Values.artifacts.backend) -}}

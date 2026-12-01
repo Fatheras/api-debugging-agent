@@ -46,6 +46,46 @@ spec:
             - configMapRef:
                 name: {{ include "api-debugger.runtimeConfigMapName" . }}
           env:
+            - name: AGENT_MODE
+              value: {{ .Values.agent.mode | quote }}
+            {{- if eq .Values.agent.mode "live" }}
+            - name: AGENT_MODEL_ID
+              value: {{ .Values.agent.live.modelId | quote }}
+            - name: AGENT_MODEL_API_VERSION
+              value: {{ .Values.agent.live.modelApiVersion | quote }}
+            - name: GOOGLE_CLOUD_PROJECT
+              value: {{ .Values.cloud.projectId | quote }}
+            - name: GOOGLE_CLOUD_LOCATION
+              value: {{ .Values.cloud.vertexLocation | quote }}
+            - name: MAX_MODEL_TURNS
+              value: {{ .Values.agent.live.maxModelTurns | quote }}
+            - name: MAX_TOOL_CALLS
+              value: {{ .Values.agent.live.maxToolCalls | quote }}
+            - name: MAX_TRIALS
+              value: {{ .Values.agent.live.maxTrials | quote }}
+            - name: MAX_LAB_HTTP_REQUESTS
+              value: {{ .Values.agent.live.maxLabHttpRequests | quote }}
+            - name: MAX_RUN_TOKENS
+              value: {{ .Values.agent.live.maxRunTokens | quote }}
+            - name: MAX_MODEL_OUTPUT_TOKENS
+              value: {{ .Values.agent.live.maxModelOutputTokens | quote }}
+            - name: MAX_ATTEMPTS_PER_REQUEST
+              value: {{ .Values.agent.live.maxAttemptsPerRequest | quote }}
+            - name: MAX_ACTIVE_SECONDS
+              value: {{ .Values.agent.live.maxActiveSeconds | quote }}
+            - name: MAX_ESTIMATED_RUN_COST
+              value: {{ .Values.agent.live.maxEstimatedRunCost | quote }}
+            - name: PROBE_REQUEST_TIMEOUT_SECONDS
+              value: {{ .Values.agent.live.probeRequestTimeoutSeconds | quote }}
+            - name: PROBE_INPUT_TOKEN_ALLOWANCE
+              value: {{ .Values.agent.live.probeInputTokenAllowance | quote }}
+            - name: PROBE_INPUT_USD_PER_MILLION
+              value: {{ .Values.agent.live.probeInputUsdPerMillion | quote }}
+            - name: PROBE_OUTPUT_USD_PER_MILLION
+              value: {{ .Values.agent.live.probeOutputUsdPerMillion | quote }}
+            - name: PROBE_PRICING_REVISION
+              value: {{ .Values.agent.live.probePricingRevision | quote }}
+            {{- end }}
             - name: LANGGRAPH_STRICT_MSGPACK
               value: "true"
             - name: MCP_SERVER_URL

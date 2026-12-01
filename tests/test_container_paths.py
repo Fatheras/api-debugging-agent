@@ -125,7 +125,7 @@ def test_configured_asset_paths_work_from_arbitrary_cwd(tmp_path, monkeypatch):
 def test_repo_default_loaders_work_from_arbitrary_cwd(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert resolve_migrations_dir().is_dir()
-    assert (resolve_migrations_dir() / "006-console-requests.sql").is_file()
+    assert (resolve_migrations_dir() / "007-worker-backend.sql").is_file()
     assert resolve_corpus_manifest_path().is_file()
     assert resolve_embedding_manifest_path().is_file()
     assert (resolve_web_dist_dir() / "index.html").is_file()
