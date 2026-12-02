@@ -1,7 +1,7 @@
 """Local, read-only GenerateContent investigation over authenticated MCP."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import AsyncExitStack
 from decimal import Decimal
 import json
@@ -36,6 +36,10 @@ from api_debugger.schema_bridge import (
 
 INVESTIGATION_TOOLS = (LAB_TOOLS - {"run_client_trial"}) | {"search_docs"}
 MAX_TOOL_RESULT_BYTES = 16_384
+MODEL_SEARCH_MAX_RESULTS = 5
+MODEL_SEARCH_EXCERPT_BYTES = 768
+MODEL_SEARCH_MAX_BYTES = 5_632
+MODEL_READ_EVIDENCE_EXCERPT_BYTES = 2_048
 MAX_SYMPTOM_CHARS = 2_000
 COMPACT_CHUNK_ID = re.compile(r"[a-f0-9]{64}")
 TerminalReason = Literal[
@@ -257,6 +261,165 @@ def observed_evidence(
     ]
 
 
+def _truncate_utf8(text: str, max_bytes: int) -> tuple[str, bool]:
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text, False
+    return encoded[:max_bytes].decode("utf-8", errors="ignore"), True
+
+
+def _record_seen_observation(
+    tool_name: str, observation: dict[str, Any], seen_doc_chunks: set[str], seen_full_refs: set[str],
+) -> None:
+    if tool_name == "search_docs":
+        for hit in observation.get("data", {}).get("results", ()):
+            if isinstance(hit, dict) and isinstance(chunk_id := hit.get("chunk_id"), str):
+                seen_doc_chunks.add(chunk_id)
+                if not hit.get("excerpt_truncated") and not hit.get("already_seen"):
+                    seen_full_refs.add(chunk_id)
+    elif tool_name in ("get_request_details", "inspect_event_delivery", "probe_api"):
+        for ref in observation.get("evidence_refs", ()):
+            if isinstance(ref, str):
+                seen_full_refs.add(ref)
+    elif tool_name == "read_evidence":
+        data = observation.get("data", {})
+        if (isinstance(data, dict) and data.get("offset", 0) == 0
+                and not observation.get("truncated") and not data.get("already_seen")):
+            for ref in observation.get("evidence_refs", ()):
+                if isinstance(ref, str):
+                    seen_full_refs.add(ref)
+
+
+def _seen_model_retrieval(history: Sequence[str]) -> tuple[set[str], set[str]]:
+    seen_doc_chunks: set[str] = set()
+    seen_full_refs: set[str] = set()
+    for item in history:
+        content = unpack_content(item)
+        if content.role != "user":
+            continue
+        for part in content.parts or ():
+            if part.text and part.text.startswith(FIXED_EVIDENCE_PREFIX):
+                try:
+                    prefetched = json.loads(part.text.removeprefix(FIXED_EVIDENCE_PREFIX))
+                except json.JSONDecodeError:
+                    prefetched = None
+                if isinstance(prefetched, dict):
+                    for tool_name, observation in prefetched.items():
+                        if isinstance(tool_name, str) and isinstance(observation, dict):
+                            _record_seen_observation(tool_name, observation, seen_doc_chunks, seen_full_refs)
+            response = part.function_response
+            if response is not None and isinstance(response.response, dict) and response.response.get("status") == "passed":
+                observation = response.response.get("observation")
+                if response.name and isinstance(observation, dict):
+                    _record_seen_observation(response.name, observation, seen_doc_chunks, seen_full_refs)
+    return seen_doc_chunks, seen_full_refs
+
+
+def _bound_search_docs(
+    observation: dict[str, Any], seen_doc_chunks: set[str], seen_full_refs: set[str],
+) -> dict[str, Any]:
+    data = observation["data"]
+    raw_hits = data.get("results", ())[:MODEL_SEARCH_MAX_RESULTS]
+    refs = [hit["chunk_id"] for hit in raw_hits]
+    base_truncated = bool(observation.get("truncated")) or len(data.get("results", ())) > len(raw_hits)
+
+    def build(excerpt_limit: int) -> dict[str, Any]:
+        batch_seen = set(seen_doc_chunks)
+        results = []
+        for hit in raw_hits:
+            chunk_id = hit["chunk_id"]
+            if chunk_id in batch_seen:
+                results.append({
+                    "chunk_id": chunk_id,
+                    "api_version": hit["api_version"],
+                    "section_anchor": hit["section_anchor"],
+                    "excerpt": "[already returned earlier in this run]",
+                    "excerpt_truncated": True,
+                    "already_seen": True,
+                })
+                continue
+            batch_seen.add(chunk_id)
+            if excerpt_limit == 0:
+                excerpt, was_cut = "[excerpt omitted for size]", True
+            else:
+                excerpt, was_cut = _truncate_utf8(hit["excerpt"], excerpt_limit)
+            results.append(dict(hit) | {
+                "excerpt": excerpt,
+                "excerpt_truncated": bool(hit.get("excerpt_truncated")) or was_cut,
+            })
+        return {
+            **observation,
+            "data": {"snapshot_id": data["snapshot_id"], "results": results},
+            "evidence_refs": refs,
+            "truncated": base_truncated or any(bool(item.get("excerpt_truncated")) for item in results),
+        }
+
+    bounded = build(MODEL_SEARCH_EXCERPT_BYTES)
+    if len(json.dumps(bounded, ensure_ascii=True).encode()) > MODEL_SEARCH_MAX_BYTES:
+        for limit in (640, 512, 384, 256, 128, 64, 0):
+            if limit >= MODEL_SEARCH_EXCERPT_BYTES:
+                continue
+            bounded = build(limit)
+            if len(json.dumps(bounded, ensure_ascii=True).encode()) <= MODEL_SEARCH_MAX_BYTES:
+                break
+    _record_seen_observation("search_docs", bounded, seen_doc_chunks, seen_full_refs)
+    return bounded
+
+
+def _bound_read_evidence(observation: dict[str, Any], seen_full_refs: set[str]) -> dict[str, Any]:
+    data = dict(observation["data"])
+    refs = observation.get("evidence_refs", ())
+    offset = data.get("offset", 0)
+    if (isinstance(refs, list) and len(refs) == 1 and isinstance(refs[0], str)
+            and refs[0] in seen_full_refs and offset == 0):
+        compact = {key: data[key] for key in ("offset", "total_bytes") if key in data}
+        compact.update({
+            "excerpt": "[already returned in full earlier in this run]",
+            "next_offset": None,
+            "already_seen": True,
+        })
+        return {**observation, "data": compact, "truncated": True}
+    excerpt = data.get("excerpt")
+    if isinstance(excerpt, str):
+        bounded_excerpt, was_cut = _truncate_utf8(excerpt, MODEL_READ_EVIDENCE_EXCERPT_BYTES)
+        if was_cut:
+            data["excerpt"] = bounded_excerpt
+            total_bytes = data.get("total_bytes")
+            if isinstance(offset, int) and isinstance(total_bytes, int):
+                end = offset + len(bounded_excerpt.encode("utf-8"))
+                data["next_offset"] = end if end < total_bytes else None
+            return {**observation, "data": data, "truncated": True}
+    _record_seen_observation("read_evidence", observation, set(), seen_full_refs)
+    return observation
+
+
+def _model_facing_observation(
+    tool_name: str, observation: dict[str, Any], *, seen_doc_chunks: set[str], seen_full_refs: set[str],
+) -> dict[str, Any]:
+    if tool_name == "search_docs":
+        return _bound_search_docs(observation, seen_doc_chunks, seen_full_refs)
+    if tool_name == "read_evidence":
+        return _bound_read_evidence(observation, seen_full_refs)
+    _record_seen_observation(tool_name, observation, seen_doc_chunks, seen_full_refs)
+    return observation
+
+
+def _model_facing_result(
+    tool_name: str, result: dict[str, Any], *, seen_doc_chunks: set[str], seen_full_refs: set[str],
+) -> dict[str, Any]:
+    if result.get("status") != "passed":
+        return result
+    observation = result.get("observation")
+    if not isinstance(observation, dict):
+        return result
+    bounded = _model_facing_observation(
+        tool_name, observation, seen_doc_chunks=seen_doc_chunks, seen_full_refs=seen_full_refs,
+    )
+    if bounded is observation:
+        return result
+    return {**result, "observation": bounded}
+
+
 class MCPAttempt:
     """Reserve at the bridge's tools/call boundary, after schema validation."""
 
@@ -360,13 +523,28 @@ def validate_patch(
     )
 
 
+def _replace_const_with_enum(node: Any) -> Any:
+    if isinstance(node, dict):
+        return {
+            ("enum" if key == "const" else key): ([value] if key == "const" else _replace_const_with_enum(value))
+            for key, value in node.items()
+        }
+    if isinstance(node, list):
+        return [_replace_const_with_enum(item) for item in node]
+    return node
+
+
 def patch_declaration() -> types.FunctionDeclaration:
-    # Use inline JSON Schema alternatives without the OpenAPI discriminator.
+    # Inline JSON Schema alternatives without OpenAPI discriminator, converting
+    # JSON Schema `const` to single-value `enum` for Gemini/Vertex declarations.
     schema = ProposeConfigPatch.model_json_schema()
     definitions = schema.pop("$defs")
     items = schema["properties"]["changes"]["items"]
     schema["properties"]["changes"]["items"] = {
-        "anyOf": [definitions[branch["$ref"].rsplit("/", 1)[1]] for branch in items["oneOf"]],
+        "anyOf": [
+            _replace_const_with_enum(definitions[branch["$ref"].rsplit("/", 1)[1]])
+            for branch in items["oneOf"]
+        ],
     }
     return types.FunctionDeclaration(
         name="propose_config_patch", description=ProposeConfigPatch.__doc__, parameters_json_schema=schema,
@@ -512,7 +690,15 @@ def investigation_graph(
             _, reason = await collect("search_docs", {
                 "api_version": context.required_api_version, "query": fixed_evidence.documentation_query,
             })
-        material = json.dumps({receipt.tool: receipt.observation for receipt in receipts}, ensure_ascii=False)
+        seen_doc_chunks, seen_full_refs = _seen_model_retrieval(state["provider_history"])
+        model_observations = {
+            receipt.tool: _model_facing_observation(
+                receipt.tool, receipt.observation,
+                seen_doc_chunks=seen_doc_chunks, seen_full_refs=seen_full_refs,
+            )
+            for receipt in receipts
+        }
+        material = json.dumps(model_observations, ensure_ascii=False)
         user = unpack_content(state["provider_history"][0])
         user.parts = [*(user.parts or ()), types.Part(text=FIXED_EVIDENCE_PREFIX + material)]
         return {
@@ -530,6 +716,7 @@ def investigation_graph(
         trace = state["action_trace"].copy()
         proposals = state.get("proposals", {}).copy()
         receipts = state["evidence_received"].copy() if "evidence_received" in state else None
+        seen_doc_chunks, seen_full_refs = _seen_model_retrieval(state["provider_history"])
         pending = None
         responses = []
         reason: TerminalReason | None = None
@@ -542,6 +729,7 @@ def investigation_graph(
                 continue
             name = call.name or "unknown_tool"
             trace_name = name if name in ACTIONS or name in catalog.tools or name == "propose_config_patch" else "unknown_tool"
+            model_response: dict[str, Any] | None = None
             if reason is not None:
                 result = dispatch_error("INVESTIGATION_STOPPED")
             elif pending is not None:
@@ -596,12 +784,15 @@ def investigation_graph(
                 previous[key] = value
                 if receipts is not None and result["status"] == "passed":
                     receipts.append(EvidenceReceipt(tool=name, trace_index=len(trace), observation=result["observation"]))
+                model_response = _model_facing_result(
+                    name, result, seen_doc_chunks=seen_doc_chunks, seen_full_refs=seen_full_refs,
+                )
             trace.append(TraceEntry(
                 action=trace_name, outcome=result.get("error", {}).get("type", result["status"]),
                 selected_by_model_attempt=limits.model_requests,
             ))
             responses.append(types.Part(function_response=types.FunctionResponse(
-                name=name, id=call.id, response=result,
+                name=name, id=call.id, response=result if model_response is None else model_response,
             )))
         update = {
             "provider_history": [
