@@ -21,6 +21,19 @@ resource "google_artifact_registry_repository_iam_member" "gke_nodes_ar_reader" 
   member     = google_service_account.gke_nodes.member
 }
 
+data "google_compute_default_service_account" "default" {
+  project    = var.project_id
+  depends_on = [google_project_service.lab_apis]
+}
+
+resource "google_artifact_registry_repository_iam_member" "autopilot_default_node_ar_reader" {
+  project    = var.project_id
+  location   = var.region
+  repository = var.artifact_registry_repository_id
+  role       = "roles/artifactregistry.reader"
+  member     = data.google_compute_default_service_account.default.member
+}
+
 resource "google_container_cluster" "lab" {
   project             = var.project_id
   name                = "${var.name_prefix}-gke"
@@ -60,14 +73,13 @@ resource "google_container_cluster" "lab" {
     workload_pool = "${var.project_id}.svc.id.goog"
   }
 
-  node_config {
-    service_account = google_service_account.gke_nodes.email
-    oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
-  }
-
+  # GKE Autopilot manages node provisioning directly (ignoring node_config and
+  # rejecting cluster_autoscaling overrides) using the default node SA; node
+  # workloads still use dedicated per-component Workload Identity GSAs.
   depends_on = [
     google_project_service.lab_apis,
     google_project_iam_member.gke_nodes_default,
     google_artifact_registry_repository_iam_member.gke_nodes_ar_reader,
+    google_artifact_registry_repository_iam_member.autopilot_default_node_ar_reader,
   ]
 }

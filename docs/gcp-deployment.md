@@ -68,19 +68,21 @@ with no defaults. `infra/lab/` also requires explicit `vertex_location`,
 
 4. **Create PostgreSQL roles and populate Secret Manager out-of-band** (no
    credential values ever enter Terraform state or Helm values):
-   - Connect to the private Cloud SQL instance over Cloud SQL Auth Proxy (from a
-     trusted workstation/bastion with `roles/cloudsql.client`) as `postgres` or
-     create `db_owner_operator`:
+   - Because `infra/lab/` provisions Cloud SQL with `ipv4_enabled = false`,
+     `db_owner_operator` can be created via Cloud SQL Admin API while
+     `CREATE ROLE app_runtime` must connect inside the private VPC via Cloud SQL
+     Auth Proxy `--private-ip` (for example, an ephemeral `api-debugger-db-operator`
+     Job in GKE):
      ```bash
      gcloud sql users create db_owner_operator \
        --instance="$SQL_INSTANCE_NAME" \
        --password="$(read -rs -p 'Owner DB password: ' p && printf '%s' "$p")"
      ```
    - Create `app_runtime` directly in SQL so it is **not** a member of
-     `cloudsqlsuperuser` and has zero DDL/superuser/createdb privileges:
+     `cloudsqlsuperuser` and has zero DDL/superuser/createdb/createrole privileges:
      ```sql
      CREATE ROLE app_runtime WITH LOGIN PASSWORD '<runtime-password>'
-       NOCREATEDB NOSUPERUSER NOCREATEROLE;
+       NOCREATEDB NOSUPERUSER NOCREATEROLE NOINHERIT;
      ```
    - Populate the Secret Manager containers created by `infra/lab/` with
      loopback TCP DSNs (`127.0.0.1:5432`, consumed via each pod's Cloud SQL
@@ -99,8 +101,10 @@ with no defaults. `infra/lab/` also requires explicit `vertex_location`,
      - `api-debugger-mcp-auth` (`MCP_SERVICE_CREDENTIAL`)
      - `api-debugger-operator-auth` (`APP_OPERATOR_CREDENTIAL`)
 
-5. **Run the separate controlled bootstrap Jobs** (`values-bootstrap.yaml`) and
-   verify completion in order before deploying runtime workloads:
+5. **Run the separate controlled bootstrap Jobs** (`values-bootstrap.yaml`) one
+   step at a time (`db-migrate` → `docs-index` → `seed-integration`), passing
+   `--set "networkPolicy.cloudSqlCidr=${SQL_PRIVATE_IP}/32"` because PSA peering
+   may allocate an IP outside `10.0.0.0/8` (for example `172.18.0.3`):
    ```bash
    gcloud container clusters get-credentials "$CLUSTER_NAME" --region "$REGION" --project "$PROJECT_ID"
    kubectl create namespace api-debugger --dry-run=client -o yaml | kubectl apply -f -
@@ -113,15 +117,17 @@ with no defaults. `infra/lab/` also requires explicit `vertex_location`,
      --set "cloud.vertexLocation=$VERTEX_LOCATION" \
      --set "image.repository=${REPO_URL}/api-debugger" \
      --set "image.digest=$IMAGE_DIGEST" \
+     --set "cloudSql.image.digest=$PROXY_DIGEST" \
      --set "cloudSql.instanceConnectionName=$SQL_CONNECTION_NAME" \
      --set "serviceAccounts.dbOperator.gcpServiceAccount=$DB_OP_GSA" \
+     --set "networkPolicy.cloudSqlCidr=${SQL_PRIVATE_IP}/32" \
      > /tmp/bootstrap-jobs.yaml
    ```
-   Apply/run `db-migrate` first (installs `vector` via `001-vector.sql`, runs
-   `db-migrate --include-corpus`, grants DML-only access on schema `app` to
+   Render and run `db-migrate` first (installs `vector` via `001-vector.sql`,
+   runs `db-migrate --include-corpus`, grants DML-only access on schema `app` to
    `app_runtime`, and asserts `app_runtime` cannot execute DDL), wait for
-   `Complete`, then run `docs-index` and `seed-integration` and confirm the
-   printed `snapshot_id` matches `app.corpusSnapshotId`.
+   `Complete`, then render/run `docs-index` and `seed-integration`, and pass
+   the printed `snapshot_id` as `app.corpusSnapshotId`.
 
 6. **Deploy runtime workloads** (`values-demo.yaml` for `stub`, or `values-live.yaml` for live Vertex AI):
    ```bash
