@@ -32,6 +32,15 @@ jobs:
           terraform_version: '1.17.2'
           terraform_wrapper: false
       - run: uv sync --frozen
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Build web console
+        working-directory: web
+        run: |
+          npm install --global pnpm@12.23.0
+          pnpm install --frozen-lockfile
+          pnpm build
       - name: Check deployment configuration offline
         run: |
           uv run --offline --frozen python -m api_debugger.cli preflight --component lab --mode deterministic
