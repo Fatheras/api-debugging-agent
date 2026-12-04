@@ -501,6 +501,38 @@ See the [GCP deployment lifecycle and teardown runbook](gcp-deployment.md).
 
 See the [GCP deployment lifecycle and teardown runbook](gcp-deployment.md).
 
+### Phase 8 GKE recovery and database restore (2026-12-03)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| Completed-run durability after GKE worker restart | passed | Restarted the idle deployment from Pod `api-debugger-worker-786779899c-gfvtm` to `api-debugger-worker-786779899c-6vcpv`. Authorized API reads before and after the restart returned `run-7a182cbe105242a6bc26b2a9078fa52e` as `resolved_verified`, the same GCS `v3` report SHA-256 `f096aa11258ce849f2acec3e1d1a0928f96e3b38ec3684d4f026516bf044c252`, and all 13 evidence objects with matching hashes. Unauthenticated export returned `401`. The source database still had `lab-demo` at `config_seq=2`, `customer.updated`. |
+| Interrupted-job confirmed-stop recovery in GKE | passed | Used the same deployed worker image in a one-shot stub Job with a fresh `lab-demo` events seed in disposable database `api_debugger_phase8_fault` on the private PostgreSQL instance. Hooked `_apply_approved_config_tx` as in the integration test and exited after it committed. The fault marker bound review job `483840e9-b679-4cff-8747-d0a3b7ff488e`, worker UUID `cbdac8cb-78d9-466e-8203-b56638c7d99f`, and claim `24c6089a-5483-4a0b-9038-71ea9d4d9dfa` to Pod `api-debugger-isolated-fault-d2bwk`, UID `70fda8be-c72e-4d94-86fa-22c545d09b14`. Recorded `state.terminated` for worker container `containerd://737626d754d51d3e51b658e1fb7f126b88d9848a7545e8c487e747fb9a323136` on a Ready node, exit `137` at `2026-12-04T01:09:07Z`, before confirming the stop at `2026-12-04T01:12:21.945828Z`. At exit, the operation was `applied_pending_verification` with zero verification requests and results. The replacement completed the same review job under new claim `13cff448-cb39-4c4d-b999-fe5ddd00edb3`. SQL confirmed one checkpoint thread and the same run and thread `run-79d417c8f90a4d4082f16e60a15bacbd`, one operation `op-5704227ca6ea496ea5f6e88d0d5e5d1d`, one revision advance `1 → 2`, one passing verification `verify-2f446039bae14dd7842d974af4676c9a` after eight verification HTTP requests, and one recovery record. Removed the temporary Jobs and database after saving the record. The CLI relied on operator attestation backed by Kubernetes evidence. |
+| Cloud SQL backup and disposable PostgreSQL restore | passed | PostgreSQL 16.16 dumped `api_debugger` through the existing API Pod's Cloud SQL proxy. Restored into `api_debugger_phase8_restore` in a separate, network-isolated local pgvector PostgreSQL 16 container. Restored rows matched the dump's source snapshot, including the completed smoke run, exact config revision `a74fa0cea1e01090ab2ad7c918cc7e38f9b540a5491a669766582d524192dcb7`, revision history `1, 2`, one passing verification, completed GCS export metadata, and the run's 17 checkpoints, 75 checkpoint blobs, and 114 checkpoint writes. Stopped the disposable container. The final archive is `$HOME/.local/state/api-debugger/backups/api-debugger-pg16-2026-12-03-final.dump` (363,831 bytes, SHA-256 `ed665ddde3885c9d652a2b5c8b5c6d4cfb0e350e371ec7bf1982a737c040d065`). The adjacent `.verified.json` contains the restore summary. |
+| Lab-only teardown preview | passed | `scripts/lab-down.sh project-d27e705f-8a98-409e-89f project-d27e705f-8a98-409e-89f-api-debugger-tfstate` checked the `lab/default.tfstate` backend and project and displayed `0 to add, 0 to change, 45 to destroy`. |
+| Focused checks | passed | Bash syntax, ShellCheck, eight teardown CLI cases using a Terraform stub, and `git diff --check` passed. Offline deployment, GCS export, and container path tests passed under Python 3.13.18 (**12 passed in 0.72s**) outside the sandbox after the sandboxed run stalled in the async API test. |
+| Lab teardown, recreate, and restore on recreated infrastructure | not_run | Manual teardown remains pending. The GKE API, MCP, and live worker deployments each had one ready replica, and Cloud SQL was `RUNNABLE`. |
+
+The exact backup and restore invocations used the loopback tunnel and
+`PGPASSFILE` setup from the [deployment runbook](gcp-deployment.md#back-up-and-verify-the-lab-database).
+The verifier kept the source repeatable-read, read-only transaction open after
+`SELECT pg_export_snapshot()` so the dump and source row checks used the same
+snapshot. `pg_dump` ran on the host from the pgvector image's client binaries:
+
+```bash
+kubectl -n api-debugger port-forward --address 127.0.0.1 deploy/api-debugger-api 15432:5432
+# In the backup process, with SNAPSHOT set to the exported snapshot and PGPASSFILE set.
+DUMP="$HOME/.local/state/api-debugger/backups/api-debugger-pg16-2026-12-03-final.dump"
+pg_dump --host 127.0.0.1 --port 15432 --username db_owner_operator --dbname api_debugger \
+  --format=custom --no-owner --no-privileges --snapshot="$SNAPSHOT" > "$DUMP"
+docker run --rm -d --network=none --name api-debugger-phase8-restore \
+  -e POSTGRES_HOST_AUTH_METHOD=trust \
+  pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
+docker exec api-debugger-phase8-restore createdb -U postgres api_debugger_phase8_restore
+docker exec -i api-debugger-phase8-restore pg_restore -U postgres -d api_debugger_phase8_restore \
+  --exit-on-error --single-transaction --no-owner --no-privileges < "$DUMP"
+docker stop api-debugger-phase8-restore
+```
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in

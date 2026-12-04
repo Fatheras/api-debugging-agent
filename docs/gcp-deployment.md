@@ -241,35 +241,112 @@ The worker deployment enforces `replicas: 1`, `strategy.type: Recreate`, and
 `terminationGracePeriodSeconds: 360`. On normal `SIGTERM`, the worker stops
 between jobs cleanly and releases its PostgreSQL session advisory lock.
 
-If a worker pod exits abruptly (`SIGKILL`, OOM, or node eviction) while a job is
-`claimed`, the replacement pod leaves the claim parked:
+If a worker container exits abruptly while a job is `claimed`, the replacement
+worker leaves the claim parked:
 
-1. Verify at the Kubernetes control-plane level that the old worker Pod is
-   **completely deleted/terminated** (never `Terminating`, `Unknown`, or
-   node-unreachable):
-   ```bash
-   kubectl get pods -n api-debugger -l app.kubernetes.io/component=worker -o wide
-   ```
-2. Inspect the parked run and claim ID:
+1. Inspect the parked run and claim ID:
    ```bash
    kubectl exec -n api-debugger deploy/api-debugger-api -c api -- \
      /app/.venv/bin/python -m api_debugger.cli runs status --run-ref "$RUN_REF"
    ```
-3. Only after confirming the old Pod no longer exists, run confirmed-stop
-   recovery:
+2. Match the claim to the old worker using the Pod UID, worker container ID,
+   and claim timestamp. Record the matching container's `state.terminated`
+   or `lastState.terminated`, including its finished time and exit code.
+   ```bash
+   kubectl -n api-debugger get pod "$OLD_WORKER_POD" -o json |
+     jq '{pod: .metadata.name, uid: .metadata.uid, node: .spec.nodeName,
+          worker: (.status.containerStatuses[] | select(.name == "worker") |
+            {containerID, state, lastState})}'
+   ```
+3. After recording termination for the container that held the claim, run
+   confirmed-stop recovery:
    ```bash
    kubectl exec -n api-debugger deploy/api-debugger-api -c api -- \
      /app/.venv/bin/python -m api_debugger.cli runs recover \
      --run-ref "$RUN_REF" --claim-id "$CLAIM_ID" --confirm-stopped
    ```
 
-**GKE manual recovery limitation:** Unlike local host execution where the parent
-shell reaps the worker PID directly, container PIDs (`worker_pid`) inside
-separate Kubernetes Pods are isolated per-Pod and commonly repeat (`PID 1`).
-Matching `worker_pid` alone cannot prove the old Pod stopped; the operator must
-confirm Pod removal/termination in Kubernetes before passing
-`--confirm-stopped`. If a node is unreachable or a Pod is stuck `Unknown`, leave
-the claim parked.
+The command records the operator's `--confirm-stopped` attestation and checks
+the claim ID and PostgreSQL advisory lock. Claims hold a worker UUID, PID, and
+timestamp. Kubernetes PIDs can repeat, and the CLI has no Kubernetes lookup.
+Leave the claim parked if you cannot tie it to an exact container with recorded
+termination, including when the node is unreachable or the Pod is `Unknown`.
+
+## Back up and verify the lab database
+
+Use the owner credential from Secret Manager with a loopback Cloud SQL Auth
+Proxy tunnel and PostgreSQL 16 client tools. Use a restricted backup directory
+outside the checkout and lab. This archive contains the database's app data,
+including checkpoints and export metadata. The report and evidence objects
+live in the retained GCS bucket. The restore commands below omit source
+ownership and ACLs so the new owner and runtime role can be set explicitly.
+
+In one terminal, expose the existing API Pod's Cloud SQL proxy on loopback:
+
+```bash
+kubectl -n api-debugger port-forward --address 127.0.0.1 deploy/api-debugger-api 15432:5432
+```
+
+In another terminal, create a mode-0600 password file for the tunnel. The
+following uses the repository's Python environment and keeps the owner DSN
+out of the command arguments and terminal output:
+
+```bash
+umask 077
+BACKUP_DIR="$HOME/.local/state/api-debugger/backups"
+mkdir -p "$BACKUP_DIR"
+DUMP="$BACKUP_DIR/api-debugger-pg16-$(date +%F).dump"
+PGPASSFILE="$(mktemp)"
+export PGPASSFILE
+trap 'rm -f -- "$PGPASSFILE"' EXIT
+gcloud secrets versions access latest --project "$PROJECT_ID" \
+  --secret api-debugger-operator-database-url |
+  uv run --offline --frozen python -c '
+import sys
+from psycopg.conninfo import conninfo_to_dict
+
+dsn = conninfo_to_dict(sys.stdin.read().strip())
+assert dsn["host"] == "127.0.0.1"
+fields = (dsn["host"], "15432", dsn["dbname"], dsn["user"], dsn["password"])
+print(":".join(field.replace("\\", "\\\\").replace(":", "\\:") for field in fields))
+' > "$PGPASSFILE"
+
+pg_dump --host 127.0.0.1 --port 15432 --username db_owner_operator \
+  --dbname api_debugger --format=custom --no-owner --no-privileges --file "$DUMP"
+sha256sum "$DUMP"
+```
+
+Restore the exact file into a separate disposable PostgreSQL 16 server with
+pgvector. This example uses a container with no network or published ports:
+
+```bash
+PG16_IMAGE='pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f'
+RESTORE_CONTAINER=api-debugger-phase8-restore
+RESTORE_DB=api_debugger_phase8_restore
+docker run --rm -d --network=none --name "$RESTORE_CONTAINER" \
+  -e POSTGRES_HOST_AUTH_METHOD=trust "$PG16_IMAGE"
+# Wait for final server startup. The initialization server only accepts a Unix socket.
+until docker exec "$RESTORE_CONTAINER" pg_isready -U postgres -h 127.0.0.1; do sleep 1; done
+docker exec "$RESTORE_CONTAINER" createdb -U postgres "$RESTORE_DB"
+docker exec -i "$RESTORE_CONTAINER" pg_restore -U postgres -d "$RESTORE_DB" \
+  --exit-on-error --single-transaction --no-owner --no-privileges < "$DUMP"
+docker exec -i "$RESTORE_CONTAINER" psql -X -v ON_ERROR_STOP=1 \
+  -U postgres -d "$RESTORE_DB" <<'SQL'
+SELECT r.run_ref, r.status, r.resolved_revision, i.config_seq, i.config_revision,
+       i.config->>'event_type' AS event_type, t.run_ref AS thread_id,
+       (SELECT count(*) FROM app.checkpoints WHERE thread_id=t.run_ref) AS checkpoints,
+       (SELECT count(*) FROM app.checkpoint_blobs WHERE thread_id=t.run_ref) AS checkpoint_blobs,
+       (SELECT count(*) FROM app.checkpoint_writes WHERE thread_id=t.run_ref) AS checkpoint_writes,
+       (SELECT count(*) FROM app.verification_results WHERE run_ref=r.run_ref AND passed) AS verifications
+FROM app.runs r JOIN app.integrations i USING (integration_ref)
+JOIN app.investigation_threads t USING (run_ref)
+WHERE r.run_ref='run-7a182cbe105242a6bc26b2a9078fa52e';
+SQL
+docker stop "$RESTORE_CONTAINER"
+```
+
+Compare the restored rows with the source and retain the dump and its checksum
+before tearing down the lab.
 
 ## Bootstrap and lab teardown order
 
@@ -296,15 +373,21 @@ To tear down the temporary lab (`infra/lab/`) safely:
      api-debugger-operator-auth api-debugger-owner-db --ignore-not-found
    kubectl delete namespace api-debugger --ignore-not-found
    ```
-4. **Destroy `infra/lab/`** (Cloud SQL, GKE Autopilot, PSA peering, VPC, lab SAs,
-   and Secret Manager containers):
+4. **Review and apply the `infra/lab/` destroy plan** from the repository root.
+   Use the project and the state bucket recorded during provisioning:
    ```bash
-   cd infra/lab
-   terraform destroy
+   scripts/lab-down.sh "$PROJECT_ID" "$STATE_BUCKET"
+   scripts/lab-down.sh "$PROJECT_ID" "$STATE_BUCKET" --apply
    ```
+   The first invocation previews the destroy plan. The second builds and
+   displays a fresh saved plan. Type `destroy <project_id>` to apply that
+   exact plan. The script checks the initialized GCS backend, default
+   workspace, state project, and resources in the plan. Lab IAM grants on
+   retained buckets and Artifact Registry are removed with the lab identities.
+
    *(If `google_service_networking_connection.private_vpc_connection` hits a
    GCP service-networking eventual-consistency delay immediately after Cloud SQL
-   deletion, wait 1–2 minutes and re-run `terraform destroy`.)*
+   deletion, wait 1–2 minutes and review a fresh plan.)*
 5. **Verify no stray billable lab resources remain:** Check for leftover disks,
    static addresses, forwarding rules/load balancers, or snapshots outside the
    retained `infra/bootstrap/` buckets and Artifact Registry repository. Note
@@ -321,34 +404,42 @@ Only destroy `infra/bootstrap/` when permanently retiring the project, after
 explicitly archiving/removing retained bucket contents and disabling
 `prevent_destroy` intentionally.
 
+## Recreate the lab and restore a verified dump
+
+1. Reuse the retained bootstrap outputs and the existing `infra/lab/backend.hcl`
+   and `terraform.tfvars`. Run `terraform -chdir=infra/lab init
+   -backend-config=backend.hcl`, then `terraform -chdir=infra/lab plan` and
+   `terraform -chdir=infra/lab apply`. Use a new `sql_instance_name` if the old
+   name is still reserved.
+2. Refresh kubeconfig from the new cluster, recreate the owner and runtime
+   PostgreSQL users, and repopulate Secret Manager versions and Kubernetes
+   Secrets as in the provisioning sequence. Use the in-VPC DB operator Pod
+   from role setup with its Cloud SQL Auth Proxy listening on port 5432 and
+   targeting the new instance with `--private-ip`. Forward the proxy with
+   `kubectl -n api-debugger port-forward --address 127.0.0.1 pod/"$DB_OPERATOR_POD" 15432:5432`.
+   Recreate `PGPASSFILE` from the new owner credential, verify the saved
+   checksum, and restore into the empty target database as the owner:
+   ```bash
+   pg_restore --host 127.0.0.1 --port 15432 --username db_owner_operator \
+     --dbname api_debugger --exit-on-error --single-transaction \
+     --no-owner --no-privileges "$DUMP"
+   ```
+3. Run the `db-migrate` bootstrap Job to verify migrations and reapply the
+   restricted `app_runtime` grants. Use the restored corpus snapshot and
+   integration rows when deploying Helm. Deploy the original image digest or a
+   version verified compatible with the restored schema, set
+   `app.corpusSnapshotId` to the restored snapshot ID, and point the GCS overlay
+   at the retained artifact bucket.
+4. Before submitting new jobs, compare the restored run, revision, and
+   checkpoints with the verified restore, then confirm authorized report and
+   evidence readback through the recreated API.
+
 ## Remaining cloud acceptance work (Phase 8 cloud gate)
 
-The Helm chart defaults to the Gemini stub (`values-demo.yaml`) and
-`ARTIFACT_BACKEND=local`, with opt-in `values-live.yaml` (`agent.mode=live`)
-and `values-gcs.yaml` (`artifacts.backend=gcs`). Before closing the Phase 8 cloud
-gate in [implementation-plan.md](implementation-plan.md#phase-8-cloud-gate), the
-following cloud verification items remain:
-
-1. **In-cluster Vertex AI Workload Identity & network egress:** Run the
-   `agent.mode=live` worker (`values-live.yaml`) inside GKE Autopilot using the
-   `worker` Workload Identity (`roles/aiplatform.user`) and verify
-   `NetworkPolicy` HTTPS egress (`443`) to the Vertex AI endpoint.
-2. **In-cluster GCS artifact upload and API readback (`ARTIFACT_BACKEND=gcs`):**
-   Deploy with `-f deploy/chart/values-gcs.yaml` and the retained
-   `artifact_bucket_name`, then verify in GKE that the `worker` Workload
-   Identity (`roles/storage.objectUser`) uploads completed run reports/evidence,
-   retries cleanly without overwriting, and the `api` Workload Identity
-   (`roles/storage.objectViewer`) serves authorized readback through
-   `/api/runs/<run_ref>/export` and `/api/runs/<run_ref>/export/evidence/<ref>`
-   (plus `preflight --check-dependencies` bucket access).
-3. **Live GKE Autopilot provisioning and runtime checks:**
-   - Provision `infra/bootstrap/` and `infra/lab/`, populate SQL roles and
-     Secret Manager versions, build/push the image digest, and run `db-migrate`,
-     `docs-index`, and `seed-integration` against Cloud SQL PostgreSQL 16.
-   - Verify `vector` extension availability, `app_runtime` non-DDL role isolation,
-     Cloud SQL Auth Proxy loopback TCP connectivity, and `NetworkPolicy`
-     behavior on Dataplane V2 (DNS, GKE Metadata Server `169.254.169.254:988`,
-     Cloud SQL proxy `:3307`, HTTPS `:443`, internal MCP `:8765`).
-   - Run the seeded scenarios end-to-end in GKE via `kubectl port-forward`.
-   - Exercise confirmed-stop recovery after an abrupt worker Pod termination in
-     GKE, plus full lab teardown, recreate, and database restore.
+The [compatibility log](compatibility.md#phase-8-private-gke-live-vertex-and-gcs-smoke-2026-12-02)
+records the private live webhook smoke, GCS upload and authorized readback,
+and the subsequent [restart, recovery, and backup checks](compatibility.md#phase-8-gke-recovery-and-database-restore-2026-12-03).
+The operator still needs to apply the lab destroy plan, recreate the lab, and
+verify restore and export readback on the recreated infrastructure. In-cluster
+GCS retry after an injected upload failure and seeded scenarios beyond the
+webhook case were outside these live checks.
