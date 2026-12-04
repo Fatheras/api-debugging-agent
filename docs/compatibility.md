@@ -177,7 +177,7 @@ inputs and denied cross-scope requests.
 | Whitespace and type checks | passed | `git diff --check` exited 0. Pyright returned **0 errors, 0 warnings, 0 informations** for the indexer and shared embedding modules. |
 | Hybrid retrieval and labeled query evaluation | not_run | This slice builds and publishes the corpus. Retrieval and evaluation belong to the next slice. |
 
-See the [local indexing example](../README.md#index-the-local-documentation-corpus).
+See the [local indexing example](local-development.md#index-the-local-documentation-corpus).
 
 ### Phase 3 local hybrid retrieval (2026-11-18)
 
@@ -224,7 +224,7 @@ citations. The evaluation measures retrieval on this snapshot.
 | Whitespace and types | passed | `git diff --check` exited 0. After correcting type errors, Pyright reported **0 errors, 0 warnings, 0 informations** for the investigation, CLI, settings, and MCP server modules. |
 | Billable provider and verified application | not_run | The local run used a fixed script over the regular SDK transport and graph. Live provider behavior, model diagnostic quality, and verified application remain deferred. |
 
-See the [local investigation command](../README.md#run-a-local-investigation).
+See the [local investigation command](local-development.md#run-a-local-investigation).
 
 ### Phase 4 isolated candidate trial (2026-11-19)
 
@@ -310,7 +310,7 @@ Frozen targeted pytest over `test_phase4_smoke.py`, `test_investigation.py`,
 | Offline preflight and whitespace | passed | Deterministic lab preflight exited 0 on Python 3.13.18. Optional dependency and live checks were `not_run`. `git diff --check` exited 0. |
 | Confirmed-stop worker reconciliation, full evals, and live Vertex | not_run | The queue leaves unfinished claims parked. The existing Phase 0 restart probe covers its own controlled checkpoint scenario. |
 
-See the [worker commands](../README.md#run-the-webhook-investigation-with-a-local-worker).
+See the [worker commands](local-development.md#run-the-webhook-investigation-with-a-local-worker).
 
 ### Phase 5 confirmed-stop worker recovery (2026-11-29)
 
@@ -323,7 +323,7 @@ See the [worker commands](../README.md#run-the-webhook-investigation-with-a-loca
 | Focused regression batch | passed | Frozen offline pytest over `test_worker_recovery.py`, `test_investigation_worker.py`, and the existing stale-baseline and pending-verification tests reported **11 passed in 106.56s** on PostgreSQL 16. Deterministic offline preflight and `git diff --check` passed. |
 | Further Phase 5 and release checks | not_run | Restricted runtime SQL roles and grants, persisted cancellation and retry handling, live Vertex, and GKE recovery were outside this local slice. |
 
-See the [local worker recovery procedure](../README.md#recover-a-stopped-local-worker).
+See the [local worker recovery procedure](local-development.md#recover-a-stopped-local-worker).
 
 ### Phase 6 versioned evaluation suite (2026-11-29)
 
@@ -334,7 +334,7 @@ See the [local worker recovery procedure](../README.md#recover-a-stopped-local-w
 | Focused offline checks | passed | **135 passed, 1 deselected**. Tests check schema and split validation, fixture independence, supported patch definitions, and selection errors before connecting to services. Targeted Pyright, deterministic lab preflight, and `git diff --check` passed. |
 | Held-out execution and release evaluation | not_run | Release scoring, additional baselines and retrieval ablations, repeated held-out trials, and live Gemini remain deferred. |
 
-See the [evaluation commands](../README.md#validate-and-run-the-phase-6-evaluation-suite).
+See the [evaluation commands](local-development.md#validate-and-run-the-phase-6-evaluation-suite).
 
 ### Phase 6 scoring and comparison (2026-11-29)
 
@@ -346,7 +346,7 @@ See the [evaluation commands](../README.md#validate-and-run-the-phase-6-evaluati
 | Focused offline batch | passed | **15 passed in 12.05s** on the seeded local PostgreSQL and loopback lab with the Gemini stub, including the legacy smoke path and stale baseline/tamper guards. Deterministic preflight, targeted Pyright, and `git diff --check` passed. |
 | Held-out, human review, and live provider | not_run | The three-trial held-out run, real diagnosis and citation annotations, and live Vertex execution remain pending. The development sample supports no release-quality estimate. |
 
-See the [comparison and scoring commands](../README.md#run-and-score-the-comparison).
+See the [comparison and scoring commands](local-development.md#run-and-score-the-comparison).
 
 ### Phase 6 held-out benchmark (2026-11-29)
 
@@ -412,7 +412,7 @@ See the [follow-up report and reproduction commands](../eval/phase6-follow-up/RE
 | Focused local checks | passed | **150 tests passed in 126.51s** across the HTTP console, worker, recovery, durable review and preflight. Deterministic lab preflight, targeted Pyright, the offline uv lock check, and `git diff --check` passed. |
 | Live provider and cloud checks | not_run | The HTTP flow used the seeded local worker and Gemini stub. |
 
-See the [local API startup and endpoint contract](../README.md#serve-the-local-investigation-api).
+See the [local API startup and endpoint contract](local-development.md#serve-the-local-investigation-api).
 
 ### Phase 7 local investigation console (2026-11-29)
 
@@ -555,6 +555,14 @@ Autopilot pod requests, and USD 0.10/hour for the GKE cluster fee.
 Usage-based backup storage, logging, egress, and taxes are separate.
 [Cloud SQL list pricing](https://cloud.google.com/sql/pricing)
 [GKE list pricing](https://cloud.google.com/kubernetes-engine/pricing)
+
+### Phase 9 reviewer package (2026-12-04)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| README quickstart and webhook walkthrough | passed | Ran the README's commands with the local dependency and image caches and a fresh Compose volume. The built UI assets loaded, and the API returned passing database and MCP readiness checks. Drove the equivalent console requests over HTTP with the Gemini stub. The run paused for clarification, retrieved delivery and corpus evidence, presented the `/event_type` diff, accepted approval, and reached `resolved_verified` with eight verification requests. PostgreSQL recorded `config_seq=2` and `customer.updated`. Removed the disposable stack and volume. |
+| Recorded examples and benchmark | passed | Compared the sanitized webhook example with the Phase 8 backup restored in a disposable local database and checked the recovery example against the saved termination and verification record. Cross-checked both archived held-out score summaries and the seven follow-up review annotations. Offline `eval-validate` reported 36 cases, 20 templates, and 12 held-out cases. |
+| Repository links and formatting | passed | Checked repo-relative Markdown paths and section anchors and ran `git diff --check`. |
 
 ### Phase 0 environment and full-suite reproduction
 

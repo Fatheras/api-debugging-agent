@@ -85,7 +85,7 @@ malformed/unsafe manifests with networking forbidden.
 Later checks remain `not_run` with precise prerequisites in the CLI:
 
 - Corpus validation and publication run through the separate
-  [local indexing command](../README.md#index-the-local-documentation-corpus).
+  [local indexing command](local-development.md#index-the-local-documentation-corpus).
 - Phase 5 runtime identity/grants: migrations, restricted app/lab roles, and
   the required object grant contract. SQLAlchemy persistence types also need the
   persistence implementation before their type check applies.

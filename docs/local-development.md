@@ -1,0 +1,598 @@
+# Local development and reproduction
+
+Phase 0 implements offline configuration preflight and bounded probes for
+Gemini/MCP, structured output, PostgreSQL checkpoint restart, durable accounting
+and CPU embeddings. See the [compatibility record](compatibility.md) for
+verified results and deferred checks. Use uv and CPython 3.13.18, pinned in
+`.python-version`:
+
+```bash
+uv sync --frozen
+uv run python -m api_debugger.cli preflight --component lab --mode deterministic
+# Bash: explicitly export the example local profile (replace example IDs for real use).
+set -a
+source .env.example
+set +a
+uv run python -m api_debugger.cli preflight --component worker --mode live
+uv run --offline --frozen pytest -q -m offline
+```
+
+Once installed, both preflight commands work offline. Set `UV_OFFLINE=1` to
+also disable uv's network access. Live mode checks configuration only; success
+does not prove authentication, model access, or strict-msgpack serializer behavior.
+The JSON report marks those probes `not_run`. Plain preflight does not import
+the provider adapter or read credentials. Explicit `--live-probe` enables the
+bounded Gemini/MCP experiment; see [manual settings and command](live-probe.md).
+Explicit `--check-dependencies` checks the configured local checkpoint
+database connection, identity and probe grants, and discovers the configured
+local MCP tools without inference. Configured
+local artifact directories and embedding manifests are checked offline; the
+dependency flag also exercises artifact directory read/write access. See
+[local preflight checks](local-preflight.md) for settings, scope and deferred
+component prerequisites.
+Only lab/deterministic and worker/live are currently supported.
+
+`config.py` owns reusable Pydantic settings validation for startup and preflight.
+The CLI reads process environment, then defaults; it never automatically reads
+`.env`. Explicit local callers may pass `_env_file=...` to the settings classes;
+precedence is constructor values, process environment, that file, defaults.
+Deployment should inject environment settings and never pass `_env_file`.
+Export `LANGGRAPH_STRICT_MSGPACK=true` before any future serializer imports.
+No settings dumps or exception text are emitted. Validation failures contain
+only field paths and error types (`$` denotes a cross-field validation error).
+
+Every live budget in `.env.example` is required, finite, and strictly positive.
+Counts must be integers. Bootstrap safety upper bounds are 1,000,000 for model,
+tool, trial, HTTP and per-output token counts; 1,000,000,000 run tokens; 3
+transport attempts; 86,400 active seconds; and USD 1,000 estimated run cost.
+These are validation guardrails, not measured provider limits. Output tokens
+cannot exceed run tokens; transport attempts cannot exceed model attempts.
+Costs use `Decimal` in USD. Example ceilings are explicit local examples, not
+production defaults or a provider-account billing cap.
+
+Exposure currently permits only `private`; artifact backend permits `local` or
+`gcs` (the latter requires a nonempty bucket). See the [GKE runbook](gcp-deployment.md) for GCS export verification.
+The current local preflight settings and future component settings are documented
+in `.env.example`. Owner settings must remain in a separate operator environment.
+
+Contributor instructions: read [AGENTS.md](../AGENTS.md) and the relevant public
+documentation, keep `uv.lock` with dependency changes, run focused offline
+tests, and record actual [compatibility outcomes](compatibility.md).
+
+The reusable synthetic pagination scenario uses the existing real loopback HTTP
+server and client with three fixture pages. Run its integration test separately:
+
+```bash
+uv run --offline --frozen pytest -q -m integration tests/integration/test_pagination.py
+```
+
+This requires permission to bind a loopback socket, but needs no cloud access or
+credentials. The test checks the same client against the same fixture with an
+incorrect and a corrected continuation-field configuration, asserting both IDs
+and the server-observed request targets. Expected IDs remain in the test fixture.
+The test also resets the same running scenario and repeats both imports. See
+[local setup and reset](pagination-scenario.md) to use it from Python.
+The runtime code lives in `src/api_debugger/lab/`; configuration preflight remains
+offline and does not run the HTTP experiment.
+
+The same lab also serves v2 records under `data.customers`. The seeded API
+version mismatch scenario requests v2 with the v1 records selector; changing
+only the selector restores a complete import. See the
+[versioned contract and focused reproduction](pagination-scenario.md#versioned-http-contract).
+
+The event scenario demonstrates a valid subscription to the wrong topic: a
+creation event arrives, while the intended customer update is missed. Resetting
+and changing only the subscription delivers and consumes the update in isolated
+customer output. See the [event contract and local reproduction](pagination-scenario.md#event-subscriptions-and-delivery).
+
+`serve-mcp` runs the deterministic event flow at startup and serves its
+observations over loopback Streamable HTTP. The service can probe the customer
+list, run isolated baseline trials, and read the resulting evidence. Use the
+official Python client to discover and call the tools in the
+[local MCP example](pagination-scenario.md#read-only-mcp-observations).
+
+The checkpoint integration probe uses the pinned local PostgreSQL 16 Compose
+service and the same Gemini stub/MCP setup:
+
+```bash
+docker compose up -d --wait postgres
+uv run --offline --frozen pytest -q tests/integration/test_checkpoint_restart.py
+```
+
+It creates and removes an isolated test database, checkpoints primitive history
+envelopes in its private `app` schema, and starts process B only after process A
+has exited. The children export strict msgpack before LangGraph imports and test
+the configured serializer's type reconstruction boundary. No real inference is
+used. PostgreSQL listens on `127.0.0.1:55432`; the local-only connection defaults
+are in `compose.yaml`. An optional `CHECKPOINT_DATABASE_URL` may select another
+loopback PostgreSQL 16 instance; its test role needs `CREATEDB`. Stop the local
+service with `docker compose stop postgres` when finished.
+
+For the CPU embedding/pgvector smoke probe, explicitly download the pinned public
+model once, then run the integration test with the cached model:
+
+```bash
+uv sync --frozen
+uv run --frozen python scripts/cache_embedding_model.py
+docker compose up -d --wait postgres
+uv run --offline --frozen pytest -q -s tests/integration/test_embedding_smoke.py
+```
+
+The shared PostgreSQL 16 service now uses the pinned pgvector image, retaining
+its existing volume. New volumes enable `vector` through the init SQL; for an
+existing volume, run `docker compose exec -T postgres psql -U checkpoint -d
+checkpoint_probe -c 'CREATE EXTENSION IF NOT EXISTS vector'`. The test installs
+`vector` independently in its isolated database. Model files stay under ignored
+`.cache/embedding-model`; their pinned revision and SHA-256 hashes are recorded
+in `knowledge/embedding-manifest.json` and checked before every smoke run.
+`EMBEDDING_MODEL_PATH` can select another directory with those exact files.
+The test spawns a fresh CPU process, blocks Python network access, measures load
+time and RSS, and queries real pgvector cosine distance. Plain preflight remains
+offline and does not import FastEmbed or load/download models.
+
+## Index the local documentation corpus
+
+From the repository root, prepare the pinned model cache and start PostgreSQL.
+Apply the corpus migration as the local database owner, then publish the
+approved corpus with the corpus writer connection string. These commands use
+the Compose example credentials.
+
+```bash
+uv run --frozen python scripts/cache_embedding_model.py
+docker compose up -d --wait postgres
+docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U checkpoint -d checkpoint_probe \
+  < deploy/postgres/002-corpus.sql
+export CORPUS_DATABASE_URL=postgresql://checkpoint:checkpoint-local@127.0.0.1:55432/checkpoint_probe
+uv run --offline --frozen python -m api_debugger.cli docs-index --manifest knowledge/manifest.yaml
+```
+
+For an older database volume, enable `vector` using the command above before
+applying the corpus migration. The indexer uses the verified local cache and
+reports the active snapshot ID, embedding fingerprint, and document and chunk
+counts. Repeating the command with identical inputs reuses the snapshot.
+Content and vectors from earlier snapshots remain addressable by snapshot ID.
+The [corpus manifest](../knowledge/manifest.yaml) lists the approved public sources.
+
+### Search and evaluate the corpus
+
+After indexing, configure a local corpus reader to enable `search_docs` in
+`serve-mcp`. The same setting lets the local evaluation run both retrieval
+methods against one pinned snapshot. Use a database role with read access to
+the corpus tables. The Compose example uses the local owner.
+
+```bash
+export CORPUS_READ_DATABASE_URL=postgresql://checkpoint:checkpoint-local@127.0.0.1:55432/checkpoint_probe
+# Optional: export CORPUS_SNAPSHOT_ID=<snapshot ID printed by docs-index>
+uv run --offline --frozen python scripts/eval_retrieval.py
+```
+
+The MCP server and evaluator resolve the active snapshot once at startup
+unless `CORPUS_SNAPSHOT_ID` selects a prior snapshot. See the
+[MCP search and citation example](pagination-scenario.md#search-the-corpus)
+and the [measured retrieval results](compatibility.md#phase-3-local-hybrid-retrieval-2026-11-18).
+
+## Run a local investigation
+
+Index the corpus as above and export the snapshot ID from `docs-index`. Start
+the MCP server in one terminal with the corpus reader, the pinned snapshot, and
+a local bearer credential.
+
+```bash
+export CORPUS_READ_DATABASE_URL=postgresql://checkpoint:checkpoint-local@127.0.0.1:55432/checkpoint_probe
+export CORPUS_SNAPSHOT_ID='<snapshot_id from docs-index>'
+export MCP_PRIMARY_FIXTURE=events
+export MCP_LOCAL_TOKEN="$(uv run --offline --frozen python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+uv run --offline --frozen python -m api_debugger.cli serve-mcp
+```
+
+In a second terminal, export the same snapshot and credential (as
+`MCP_SERVICE_CREDENTIAL`). Run the scripted Gemini demo through the normal
+investigation command.
+
+```bash
+export CORPUS_SNAPSHOT_ID='<same snapshot_id>'
+export MCP_SERVICE_CREDENTIAL='<same MCP_LOCAL_TOKEN>'
+export MCP_SERVER_URL=http://127.0.0.1:8765/mcp
+export INVESTIGATION_INTEGRATION_REF=lab-demo
+export INVESTIGATION_EXPECTED_EVENT=customer.updated
+uv run --offline --frozen python -m api_debugger.cli investigate --demo \
+  'Customer updates are missing from the sync. The integration should consume customer.updated.'
+```
+
+The demo uses three model attempts, three MCP calls, and one synthetic trial
+with no cloud credentials or billing. It observes the saved subscription,
+retrieves the v1 delivery contract, and proposes `/event_type` changing from
+`customer.created` to `customer.updated`. The runner tests the baseline, exact
+candidate, healthy one-page regression, and original baseline on four
+independent loopback fixtures. The report shows the original missed update,
+successful delivery and consumption by the candidate, and the repeat baseline
+that still misses the update. It includes the exact diff, candidate fingerprint,
+citations, and 18 lab HTTP attempts.
+
+`candidate_ready_for_review` means that the exact candidate passed the synthetic
+checks. Approval and application come later. The other report statuses are
+`diagnosed`, `partial`, and `clarification_required`.
+
+Pass `--live` in place of `--demo` to authorize Gemini requests for an arbitrary
+symptom. Set the verified target, ADC, pricing and explicit budget variables
+described in the [Gemini probe setup](live-probe.md), adjusting caps for the
+number of turns and tool calls you intend to allow. The CLI uses process-local
+reservations with one transport attempt per decision. Completed calls with
+usable provider usage release unused token and cost allowance. Reports
+keep cumulative reservations and charged amounts separately. An input-size
+refusal reports the serialized byte estimate, its limit, and the remaining
+model allowance. MCP discovery verifies
+the configured integration and snapshot before inference. Model and MCP calls
+use the smaller of the per-request timeout and remaining active time. The
+authenticated MCP server controls which corpus scopes are searchable.
+
+Set `MCP_PRIMARY_FIXTURE=pagination` or `MCP_PRIMARY_FIXTURE=version` on the
+server to investigate the other Phase 1 scenarios with `--live`. The agent
+can propose bounded changes to `/pagination/records_path`,
+`/pagination/continuation_token_field`, `/pagination/cursor_parameter`,
+`/pagination/max_requests`, and `/event_type` as applicable. The saved API
+version is pinned. Set `INVESTIGATION_REQUIRED_API_VERSION` to assert an explicit
+version requirement. Set `INVESTIGATION_EXPECTED_EVENT` when the user has
+specified which event the integration must consume. Missing event intent calls
+for clarification before a trial. The backend uses the same trial and HTTP
+budgets for checks and regressions as for the baseline and candidate.
+
+## Compare the Phase 4 workflows
+
+Start PostgreSQL and index the corpus as above. The smoke command starts a fresh
+authenticated loopback MCP server and seeded lab for each run. It pins the
+selected snapshot for all six runs and uses the cached embedding model.
+
+```bash
+docker compose up -d --wait postgres
+export CORPUS_READ_DATABASE_URL=postgresql://checkpoint:checkpoint-local@127.0.0.1:55432/checkpoint_probe
+# Optional: export CORPUS_SNAPSHOT_ID='<snapshot_id from docs-index>'
+uv run --offline --frozen python -m api_debugger.cli eval-smoke --stub --max-runs 6 > phase4-smoke.json
+```
+
+The fixed workflow prefetches integration context, one request or delivery
+observation, and versioned docs before the first model turn. The adaptive
+workflow chooses when to request that evidence. Both use the same provider mode,
+case inputs, corpus scope, run budgets, proposal validation, and verifier.
+The report includes evidence attached to model attempts, the decision trace,
+independent diagnosis and citation checks, trial or clarification results,
+physical attempts, and elapsed time. MCP attempt counts cover `tools/call`.
+The report records the fresh fixture's setup HTTP requests separately from
+investigation attempts. See the [measured comparison](compatibility.md#phase-4-paired-smoke-evaluation-2026-11-19).
+
+To opt in to six billable Gemini runs, set verified target and ADC credentials,
+explicit per-run budgets, and current token prices as described in the
+[Gemini probe setup](live-probe.md). The total run cap must allow the full
+pair for all three cases. Keep the corpus settings above. For example, with
+the target and pricing variables already set, use these per-run caps.
+
+```bash
+export MAX_MODEL_TURNS=5 MAX_TOOL_CALLS=8 MAX_TRIALS=2 MAX_LAB_HTTP_REQUESTS=30
+export MAX_ATTEMPTS_PER_REQUEST=1 MAX_RUN_TOKENS=250000 MAX_MODEL_OUTPUT_TOKENS=1024
+export PROBE_INPUT_TOKEN_ALLOWANCE=48000 PROBE_REQUEST_TIMEOUT_SECONDS=20
+export MAX_ACTIVE_SECONDS=120 MAX_ESTIMATED_RUN_COST=0.50
+uv run --offline --frozen python -m api_debugger.cli eval-smoke --live --max-runs 6 > phase4-live-smoke.json
+```
+
+The live command uses Gemini over the network even though uv runs offline.
+It reserves attempts and estimated cost through the existing provider adapter.
+A passing isolated candidate is reported as `candidate_ready_for_review`.
+
+## Validate and run the Phase 6 evaluation suite
+
+The [versioned suite](../eval/investigations-v1.json) contains 36 cases in 20
+scenario templates. Each template belongs to one split. Fixture recipes define
+the executable lab and observable evidence. Grading expectations are used
+after investigation, and the symptom and explicit integration requirements
+are the user input.
+
+Validate all definitions without PostgreSQL, MCP, or model calls.
+
+```bash
+uv run --offline --frozen python -m api_debugger.cli eval-validate
+```
+
+With the indexed local corpus and reader settings from the smoke setup above,
+run two development cases with the nonbillable Gemini stub.
+
+```bash
+uv run --offline --frozen python -m api_debugger.cli eval-smoke --stub \
+  --case pg-first-batch --case amb-event-wrong-kind --max-runs 4
+```
+
+Repeat `--case` to select stable IDs or use `--split development`,
+`--split validation`, or `--split held-out`. The default `eval-smoke` still
+runs the six Phase 4 investigations. A selected suite run uses two
+invocations per case. The fixed workflow prefetches its standard evidence
+and can use the same MCP tools as the adaptive workflow within the shared
+limits. Each invocation gets a fresh copy of the selected fixture.
+
+The JSON report includes the suite version, case split, workflow, raw
+outcome, evidence and trial references, counters, and per-case checks.
+`candidate_ready_for_review` records a passing isolated trial.
+`resolved_verified` requires recorded post-apply verification. Suite
+execution reports `completed` when the selected runs return, with the
+individual expectation checks alongside each outcome. Use the comparison
+command below for post-apply scoring.
+
+### Run and score the comparison
+
+`eval-run` records adaptive, fixed, deterministic, and blind attempts. It
+also runs hybrid and keyword-only retrieval against the same pinned corpus,
+public scope, top-five limit, and [34 labeled queries](../eval/retrieval-queries.json).
+The deterministic baseline checks the saved configuration and tests mismatches
+against public contract values. The blind baseline tries one-field changes in
+the fixed order of selector, continuation field, cursor key, request cap, then
+event topic. Its finite candidate catalog uses the documented names, a few
+common alternatives, the seeded lab's one-to-three-page cap, and the two
+supported topics. Both baselines use the production patch policy, trial limit,
+and verifier.
+
+Opt in to apply with `--apply` and point `EVAL_DATABASE_URL` at a disposable
+local database with the execution migrations. Keep the corpus reader
+settings from the smoke setup. This example creates the evaluation database
+once.
+
+```bash
+docker compose exec -T postgres createdb -U checkpoint phase6_eval
+export EVAL_DATABASE_URL=postgresql://checkpoint:checkpoint-local@127.0.0.1:55432/phase6_eval
+OPERATOR_DATABASE_URL="$EVAL_DATABASE_URL" \
+  uv run --offline --frozen python -m api_debugger.cli db-migrate
+
+uv run --offline --frozen python -m api_debugger.cli eval-run --stub --apply \
+  --case pg-first-batch --case amb-event-wrong-kind --trials 1 --max-runs 8 \
+  > phase6-comparison.json
+```
+
+Each attempt gets a fresh integration and a separate operator scope.
+Eligible candidates go through persisted proposal review, approval, apply,
+and post-apply verification. The database keeps the evidence for inspection.
+Omit `--apply` to run through isolated trials and export trial-stage results
+without writing evaluation integration rows. Select cases or a split
+explicitly. The cap must cover four workflows per case per trial.
+`--trials 3` schedules independent attempts for a repeated comparison.
+
+Score a saved report offline, optionally with human review annotations.
+
+```bash
+uv run --offline --frozen python -m api_debugger.cli eval-score \
+  --report phase6-comparison.json --reviews phase6-reviews.json \
+  > phase6-scored.json
+```
+
+The review file is a JSON array. Each annotation has an `attempt_id`
+from the report, a `reviewer`, and Boolean `diagnosis_correct` and
+`citations_supported` judgments. Optional `claims_resolution` can flag
+a claim expressed in prose, and `notes` can explain the judgment.
+Omit `--reviews` to score the report as saved.
+
+Mechanical repair metrics use all scheduled supported attempts.
+First-candidate success requires a verified resolution from the first
+proposal. Verified credit requires a matching saved revision, operation,
+and passing outcome and regression checks. False resolution counts claims
+that lack that evidence. Clarification and escalation use the ambiguous
+and unsupported cases. Unnecessary changes count healthy cases with an
+attempted proposal or apply. Diagnosis, citation support, and joint repair
+quality use reviewed denominators. The report also counts unreviewed
+attempts and retains individual failures and skipped applies.
+
+Use `--checkpoint PATH` to save a benchmark cell before dispatch and its
+result on completion. Reusing the path continues missing cells with the same
+source, corpus, suite, model profile, and budgets. Use repeated
+`--workflow` filters to execute part of the planned matrix. A cell with
+an interrupted dispatch remains visible as unknown. `eval-score --review-packet`
+exports evidence and annotation drafts. The [Phase 6 benchmark
+report](../eval/phase6-benchmark/REPORT.md) records the observed results and
+the live validation blocker.
+
+## Review, approve, and apply a tested candidate
+
+Apply `deploy/postgres/003-durable-execution.sql` (or run `db-migrate` with
+`OPERATOR_DATABASE_URL`), index the corpus, and seed the target integration
+into `app.integrations`. In local Compose development, all URLs below can point
+to `checkpoint_probe`, keeping `APP_OPERATOR_CREDENTIAL` distinct from
+`MCP_LOCAL_TOKEN`.
+
+```bash
+docker compose up -d --wait postgres
+export OPERATOR_DATABASE_URL=postgresql://checkpoint:checkpoint-local@127.0.0.1:55432/checkpoint_probe
+export DATABASE_URL="$OPERATOR_DATABASE_URL"
+export CORPUS_DATABASE_URL="$OPERATOR_DATABASE_URL"
+export CORPUS_READ_DATABASE_URL="$DATABASE_URL"
+export APP_OPERATOR_CREDENTIAL="$(uv run --offline --frozen python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export APP_OPERATOR_ID=local-operator
+
+uv run --offline --frozen python -m api_debugger.cli db-migrate --include-corpus
+export CORPUS_SNAPSHOT_ID="$(uv run --offline --frozen python -c '
+import json, subprocess, sys
+out = subprocess.check_output([sys.executable, "-m", "api_debugger.cli", "docs-index", "--manifest", "knowledge/manifest.yaml"], text=True)
+print(json.loads(out)["snapshot_id"])
+')"
+uv run --offline --frozen python -m api_debugger.cli seed-integration \
+  --integration lab-demo --fixture events --expected-event customer.updated --required-version v1
+```
+
+Run `serve-mcp` and `investigate --demo` as above (`investigate` and `eval-smoke`
+remain read-only with respect to `app.integrations`; optionally export
+`DATABASE_URL` so runtime reads the current persisted revision). Persist the
+`candidate_ready_for_review` report for review, inspect the diff, approve the
+exact proposal revision, and apply/verify with a stable operation ID:
+
+```bash
+uv run --offline --frozen python -m api_debugger.cli investigate --demo \
+  'Customer updates are missing from the sync. The integration should consume customer.updated.' \
+  > phase4-report.json
+PROPOSAL_REF="$(uv run --offline --frozen python -c '
+import json, subprocess, sys
+out = subprocess.check_output([sys.executable, "-m", "api_debugger.cli", "review", "submit", "--report", "phase4-report.json"], text=True)
+print(json.loads(out)["proposal_ref"])
+')"
+uv run --offline --frozen python -m api_debugger.cli review show --proposal-ref "$PROPOSAL_REF"
+uv run --offline --frozen python -m api_debugger.cli review approve --proposal-ref "$PROPOSAL_REF" --proposal-revision 1
+uv run --offline --frozen python -m api_debugger.cli review apply --proposal-ref "$PROPOSAL_REF" --proposal-revision 1 --operation-id op-webhook-1
+# Replaying the same operation ID returns the stored outcome without re-applying:
+uv run --offline --frozen python -m api_debugger.cli review apply --proposal-ref "$PROPOSAL_REF" --proposal-revision 1 --operation-id op-webhook-1
+```
+
+Use `review reject --proposal-ref ...` to close a proposal while preserving the
+diagnosis. If post-application loopback verification fails, the failure is
+persisted and the previous config is restored as a new revision only when a
+compare-and-swap confirms the applied revision is still current.
+
+## Run the webhook investigation with a local worker
+
+Use the PostgreSQL, corpus, seed, and authenticated `serve-mcp` setup above.
+Run `db-migrate --include-corpus` again on an existing local database to add
+the queue tables. In the worker shell, keep the same database URL, operator
+credential, and MCP URL and credential. Set
+`INVESTIGATION_INTEGRATION_REF=lab-demo` and export the indexed
+`CORPUS_SNAPSHOT_ID`. Clear the event setting to exercise clarification.
+
+```bash
+export LANGGRAPH_STRICT_MSGPACK=true
+unset INVESTIGATION_EXPECTED_EVENT
+uv run --offline --frozen python -m api_debugger.cli runs enqueue --demo \
+  'A customer event is missing from the sync.'
+# Set RUN_REF to the run_ref printed by enqueue.
+uv run --offline --frozen python -m api_debugger.cli runs work-once
+uv run --offline --frozen python -m api_debugger.cli runs status --run-ref "$RUN_REF"
+# Set QUESTION_ID to the question_id printed by status.
+uv run --offline --frozen python -m api_debugger.cli runs reply \
+  --run-ref "$RUN_REF" --question-id "$QUESTION_ID" --event customer.updated
+uv run --offline --frozen python -m api_debugger.cli runs work-once
+# Set PROPOSAL_REF to report.proposals[0].proposal_ref in the worker output.
+uv run --offline --frozen python -m api_debugger.cli review show \
+  --proposal-ref "$PROPOSAL_REF" --proposal-revision 1
+uv run --offline --frozen python -m api_debugger.cli review approve \
+  --proposal-ref "$PROPOSAL_REF" --proposal-revision 1
+uv run --offline --frozen python -m api_debugger.cli runs work-once
+uv run --offline --frozen python -m api_debugger.cli runs status --run-ref "$RUN_REF"
+```
+
+Each `work-once` invocation uses its own worker and claims at most one job.
+The first two invocations save a checkpoint and return
+`clarification_required` and `candidate_ready_for_review`. The final one
+uses the stored decision and operation ID, then records
+`resolved_verified` after loopback verification. Use `review reject` in
+place of `review approve` to end with the stored diagnosis on the next
+worker invocation. Repeating the same reply or decision reuses its record.
+An unfinished claim stays `claimed` after a worker exits. Use the
+confirmed-stop procedure below to continue it.
+
+### Recover a stopped local worker
+
+Run `db-migrate` with the owner profile to install the recovery migration.
+Inspect the run with the same operator profile used for review. The claimed
+job includes its claim ID, worker ID, PID, and claim timestamp.
+
+```bash
+uv run --offline --frozen python -m api_debugger.cli runs status --run-ref "$RUN_REF"
+```
+
+On the worker host, match the PID and claim time to the worker you launched.
+If it is still running, stop it through the terminal or supervisor that
+launched it. Confirm exit by reaping the worker with `wait` when it is
+your shell's child, or by checking the supervisor's recorded exit for that
+process. With a launcher such as uv, confirm that the reported Python
+worker also exited. If the process identity or exit cannot be established,
+leave the claim parked. A free database lock or an unreachable host cannot
+establish process exit.
+
+Set `CLAIM_ID` to the exact claim ID from the status response after matching
+it to the stopped worker.
+
+```bash
+uv run --offline --frozen python -m api_debugger.cli runs recover \
+  --run-ref "$RUN_REF" --claim-id "$CLAIM_ID" --confirm-stopped
+uv run --offline --frozen python -m api_debugger.cli runs work-once
+uv run --offline --frozen python -m api_debugger.cli runs status --run-ref "$RUN_REF"
+```
+
+Recovery records the authenticated operator and confirmation time, then
+requeues the same job. Repeating the command with the old claim ID returns
+that record. If the checkpoint already holds a question or report, the
+worker publishes it. If apply committed, the worker uses the recorded
+operation and completes pending verification or returns the stored
+verification result. Conflicting mutation records leave the claim parked
+with `recovery_required` and a `recovery_error` in the job status.
+
+Outbound reservations stay charged across restarts. For an interrupted
+investigation, the worker conservatively charges time through stop
+confirmation and freezes the remaining active time while the job is queued.
+Verification keeps its original deadline and request allowance once
+verification begins. An older claim without durable accounting can require
+operator attention when its spent allowance cannot be established.
+
+## Serve the local investigation API
+
+Use the PostgreSQL and corpus setup under
+[Review, approve, and apply a tested candidate](#review-approve-and-apply-a-tested-candidate).
+Run the current `db-migrate --include-corpus` before starting the API so the
+database has the request-key table. Seed a fresh `lab-demo` events integration
+with `--expected-event customer.updated` and build the `web/` console once with
+pnpm so `serve-api` serves the production UI over the same origin.
+
+```bash
+pnpm --dir web install --frozen-lockfile
+pnpm --dir web build
+```
+
+Start MCP against that seeded baseline and the pinned corpus snapshot.
+
+```bash
+# MCP terminal, with DATABASE_URL, CORPUS_READ_DATABASE_URL and CORPUS_SNAPSHOT_ID exported.
+export MCP_PRIMARY_FIXTURE=events
+export MCP_LOCAL_TOKEN='<local MCP token>'
+uv run --offline --frozen python -m api_debugger.cli serve-mcp
+```
+
+In the API and worker terminals, export the same `DATABASE_URL` and
+`CORPUS_SNAPSHOT_ID` used above.
+
+```bash
+export MCP_SERVER_URL=http://127.0.0.1:8765/mcp
+export MCP_SERVICE_CREDENTIAL='<same local MCP token>'
+export APP_OPERATOR_CREDENTIAL='<distinct local operator token>'
+export INVESTIGATION_INTEGRATION_REF=lab-demo
+export LANGGRAPH_STRICT_MSGPACK=true
+unset INVESTIGATION_EXPECTED_EVENT
+
+# API terminal (serves the built console at http://127.0.0.1:8000/ and /api)
+uv run --offline --frozen python -m api_debugger.cli serve-api
+
+# Worker terminal (polls continuously between jobs and stops cleanly on SIGINT/SIGTERM)
+uv run --offline --frozen python -m api_debugger.cli worker
+```
+
+Use `runs work-once` in place of `worker` when stepping one queued job at a
+time. Both invoke the same single-worker claim and confirmed-stop recovery
+service. Open `http://127.0.0.1:8000/` in a browser and enter
+`APP_OPERATOR_CREDENTIAL`; the console holds the bearer token in React session
+memory only.
+
+`serve-api` listens on `127.0.0.1:8000`. Use `--port` to select another port.
+The API saves requests and reads results while the worker runs the seeded
+investigation with the Gemini stub. To exercise scope checks, set
+`APP_SECONDARY_OPERATOR_CREDENTIAL` to a second operator token before starting
+the API. That operator defaults to the `secondary` scope.
+
+Send `Authorization: Bearer <operator token>` to `/api` endpoints. Every POST
+also requires an `Idempotency-Key` header. Use one key per logical submission
+and reuse it with the same payload to retry. A successful replay returns the
+original reference with `reused: true`. Conflicting keys or stale decisions
+return HTTP 409. The two health endpoints are public on loopback.
+
+| Endpoint | Request or result |
+| --- | --- |
+| `POST /api/runs` | Send `symptom` and optionally `integration_ref` and `expected_event`. Returns HTTP 202 with `run_ref` and a status URL in `Location`. Omit the event to use the configured default, or send `null` to leave the intent unspecified. |
+| `GET /api/runs/{run_ref}` | Read status, budget and usage, the pending clarification, and any saved proposal with its exact diff and trial summary. |
+| `GET /api/runs/{run_ref}/events` | Page through the recorded action trace with `after` and `limit` (1–100). Use `next_after` to continue polling after the worker publishes another stage. |
+| `POST /api/runs/{run_ref}/answers` | Send the displayed `question_id` and selected `event`. |
+| `POST /api/runs/{run_ref}/approvals` | Send `proposal_ref`, `proposal_revision`, and `decision` (`approved` or `rejected`), with an optional `reason`. |
+| `GET /api/runs/{run_ref}/report` | Read the latest published report and any recorded post-apply verification. Returns HTTP 404 until the worker publishes the first report. |
+| `GET /api/evidence/{id}` | Use a run-qualified ID from `artifacts` to read a saved citation, observation, trial, or verification from the same authorized run. |
+| `GET /health/live`, `GET /health/ready` | Liveness reports the HTTP process. Readiness checks the local database schema and seed and the authenticated MCP tool catalog and pinned scope. |
+
+The verified report has top-level status `resolved_verified` and records the
+saved revision and regression checks in `proposal.verification`. The OpenAPI
+schema is at `/openapi.json`.

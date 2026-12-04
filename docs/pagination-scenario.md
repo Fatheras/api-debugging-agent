@@ -317,7 +317,7 @@ followed by a single content item containing the ordered function responses.
 ### Search the corpus
 
 Export `CORPUS_READ_DATABASE_URL` from the
-[local corpus setup](../README.md#search-and-evaluate-the-corpus) before running
+[local corpus setup](local-development.md#search-and-evaluate-the-corpus) before running
 the MCP example above. This enables `search_docs`. Without the reader setting,
 the server exposes the seven lab tools. The process pins the active snapshot at
 startup, or uses the snapshot selected by `CORPUS_SNAPSHOT_ID`.
