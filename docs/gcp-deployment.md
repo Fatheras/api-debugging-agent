@@ -25,6 +25,37 @@ with no defaults. `infra/lab/` also requires explicit `vertex_location`,
 `artifact_bucket_name`, and `control_plane_authorized_cidrs` (wildcard
 `0.0.0.0/0` and `::/0` are rejected).
 
+## CI and image release
+
+The [deployment workflow](../.github/workflows/deployment.yml) runs deterministic
+preflight, the focused offline tests, shell checks, Terraform validation
+without initializing the remote backend, and Helm lint on pull requests and
+pushes to `main`. To build a release image, manually dispatch the
+workflow on the default branch. It fetches the pinned embedding files and
+checks their hashes, builds the `linux/amd64` image, and runs its preflight
+with networking disabled.
+
+To publish from GitHub Actions, configure the optional bootstrap
+`github_repository` Workload Identity provider for the intended repository and
+set these Actions repository variables from the bootstrap outputs:
+
+| Variable | Value |
+| --- | --- |
+| `GCP_AR_IMAGE` | `artifact_registry_url` followed by `/api-debugger` |
+| `GCP_WIF_PROVIDER` | `workload_identity_provider` |
+| `GCP_DEPLOYER_SERVICE_ACCOUNT` | `deployer_service_account_email` |
+
+With all three unset, manual dispatch builds and checks the image locally on
+the runner. With all three set, the release job obtains a short-lived Google
+access token through GitHub OIDC, pushes an immutable tag containing the commit
+and workflow run and attempt IDs, then records the registry's
+`repository@sha256:...` reference in the job summary. Pull-request jobs run
+with repository read access.
+
+From the authorized operator network, pass the summary's repository and
+digest as Helm's `image.repository` and `image.digest`. Use the controlled
+database Jobs and private cluster rollout below.
+
 ## Provisioning sequence (for a later cloud apply)
 
 1. **Apply `infra/bootstrap/`** with explicit `project_id` and `region` in an
@@ -387,12 +418,15 @@ To tear down the temporary lab (`infra/lab/`) safely:
 
    *(If `google_service_networking_connection.private_vpc_connection` hits a
    GCP service-networking eventual-consistency delay immediately after Cloud SQL
-   deletion, wait 1–2 minutes and review a fresh plan.)*
-5. **Verify no stray billable lab resources remain:** Check for leftover disks,
-   static addresses, forwarding rules/load balancers, or snapshots outside the
-   retained `infra/bootstrap/` buckets and Artifact Registry repository. Note
-   that Cloud SQL instance names may remain reserved for up to 7 days after
-   deletion; override `sql_instance_name` on rapid lab recreate.
+   deletion, wait 1–2 minutes and review a fresh plan. A partial destroy can
+   clear the project's Terraform output before network removal. If that
+   happens, the helper stops at the project check. Inspect the remaining
+   `infra/lab` state and the project IDs in a fresh destroy plan before
+   proceeding manually.)*
+5. **Verify the lab state and resources:** Check `terraform -chdir=infra/lab
+   state list`, GKE and Cloud SQL, and any leftover VPC, peering, address, disk,
+   forwarding rule, or snapshot. Cloud SQL permits reusing a deleted instance
+   name. [Cloud SQL deletion behavior](https://docs.cloud.google.com/sql/docs/postgres/delete-instance)
 
 Retained after lab teardown:
 - Protected Terraform state bucket (`<project_id>-api-debugger-tfstate`)
@@ -407,10 +441,16 @@ explicitly archiving/removing retained bucket contents and disabling
 ## Recreate the lab and restore a verified dump
 
 1. Reuse the retained bootstrap outputs and the existing `infra/lab/backend.hcl`
-   and `terraform.tfvars`. Run `terraform -chdir=infra/lab init
-   -backend-config=backend.hcl`, then `terraform -chdir=infra/lab plan` and
-   `terraform -chdir=infra/lab apply`. Use a new `sql_instance_name` if the old
-   name is still reserved.
+   and `terraform.tfvars`. Save and review a plan for the current remote
+   state, then apply the reviewed plan. A partial teardown can leave the VPC,
+   private service access peering, and API entries available for reuse.
+   ```bash
+   terraform -chdir=infra/lab init -backend-config=backend.hcl
+   terraform -chdir=infra/lab plan -out="$RECREATE_PLAN"
+   terraform -chdir=infra/lab show -no-color "$RECREATE_PLAN"
+   # Apply after reviewing the saved plan.
+   terraform -chdir=infra/lab apply "$RECREATE_PLAN"
+   ```
 2. Refresh kubeconfig from the new cluster, recreate the owner and runtime
    PostgreSQL users, and repopulate Secret Manager versions and Kubernetes
    Secrets as in the provisioning sequence. Use the in-VPC DB operator Pod
@@ -424,10 +464,12 @@ explicitly archiving/removing retained bucket contents and disabling
      --dbname api_debugger --exit-on-error --single-transaction \
      --no-owner --no-privileges "$DUMP"
    ```
-3. Run the `db-migrate` bootstrap Job to verify migrations and reapply the
-   restricted `app_runtime` grants. Use the restored corpus snapshot and
-   integration rows when deploying Helm. Deploy the original image digest or a
-   version verified compatible with the restored schema, set
+3. Run the `db-migrate` Job with `-f deploy/chart/values-restore.yaml` and the
+   cloud, image, service account, and network settings from the bootstrap
+   example. This profile reapplies migrations and the restricted
+   `app_runtime` grants. Deploy with the restored corpus snapshot and
+   integration rows. Use the original digest or a version verified compatible
+   with the restored schema, set
    `app.corpusSnapshotId` to the restored snapshot ID, and point the GCS overlay
    at the retained artifact bucket.
 4. Before submitting new jobs, compare the restored run, revision, and
@@ -439,7 +481,7 @@ explicitly archiving/removing retained bucket contents and disabling
 The [compatibility log](compatibility.md#phase-8-private-gke-live-vertex-and-gcs-smoke-2026-12-02)
 records the private live webhook smoke, GCS upload and authorized readback,
 and the subsequent [restart, recovery, and backup checks](compatibility.md#phase-8-gke-recovery-and-database-restore-2026-12-03).
-The operator still needs to apply the lab destroy plan, recreate the lab, and
-verify restore and export readback on the recreated infrastructure. In-cluster
+The [teardown and recreate record](compatibility.md#phase-8-teardown-verification-and-recreate-2026-12-03)
+covers the manual teardown, retained resources, and recreated lab. In-cluster
 GCS retry after an injected upload failure and seeded scenarios beyond the
 webhook case were outside these live checks.

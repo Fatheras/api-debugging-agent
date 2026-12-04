@@ -1,0 +1,12 @@
+# Reapply schema migrations and runtime grants after restoring a database dump.
+runtime:
+  enabled: false
+
+bootstrapJobs:
+  enabled: true
+  migrate:
+    enabled: true
+  docsIndex:
+    enabled: false
+  seed:
+    enabled: false

@@ -533,6 +533,29 @@ docker exec -i api-debugger-phase8-restore pg_restore -U postgres -d api_debugge
 docker stop api-debugger-phase8-restore
 ```
 
+### Phase 8 teardown verification and recreate (2026-12-03)
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| GKE and Cloud SQL removal after manual teardown | passed | Read-only GKE and Cloud SQL inventories showed no clusters or instances in the lab project. No lab subnets, VM instances, disks, forwarding rules, snapshots, routers, or Secret Manager containers were found. The lab service accounts were gone. The retained deployer and default Compute identities remained. |
+| Empty lab Terraform state | failed | Remote `lab/default.tfstate` at serial 13 still had nine managed instances and no outputs. The `api-debugger-vpc` VPC, `api-debugger-sql-psa` reserved range, and active `servicenetworking-googleapis-com` peering still existed. The other six entries tracked APIs configured to stay enabled at teardown. |
+| Retained bootstrap state, registry image, and GCS exports | passed | Read bootstrap outputs and the remote `bootstrap/default.tfstate` object metadata. Resolved app digest `sha256:569d586029eb100cadb5a0342175f1d1c8b4fab25157d8e8d075ce0569214fb2` through Artifact Registry and Buildx. Downloaded the successful smoke's GCS `v3` report and 13 evidence objects. The report SHA-256 matched the original and its status remained `resolved_verified`. |
+| Minimal CI and release validation | passed | Actionlint 1.7.12, Bash syntax, ShellCheck, deterministic preflight, and the 12 focused offline tests passed in the local environment with Python 3.13.18. Terraform 1.17.2 format and validation passed for both stacks from a clean copy initialized with the remote backend disabled. Helm 3.22.1 lint passed for demo, live with GCS, and restore. The restore chart rendered one migration Job and no runtime workloads. Built the `linux/amd64` image locally using the existing Docker build cache and ran its deterministic preflight with `--network none`, including embedding manifest and file checks. `git diff --check` passed. |
+| GitHub-hosted release and OIDC push | not_run | The current bootstrap state has no GitHub OIDC provider, and the repository has no Actions release variables. Locally verified the registry digest lookup. The workflow adds a default-branch manual release path with optional OIDC publishing. Helm runs from the operator network. |
+| Saved Terraform recreate plan and apply | passed | Reviewed and approved `36 to add, 0 to change, 0 to destroy` in `us-central1`. The plan reused the retained lab networking and created `api-debugger-gke`, `api-debugger-pg16`, and the lab-scoped identities and secret containers. Applied the same saved plan, SHA-256 `57d6c2db14b1700979d60494248cc977de03dd614ee6d9d3f3e50c7e4f594876`. Terraform reported `36 added, 0 changed, 0 destroyed`. |
+| Restore into recreated Cloud SQL | passed | Verified the SHA-256 of `$HOME/.local/state/api-debugger/backups/api-debugger-pg16-2026-12-03-final.dump`, then restored it with PostgreSQL 16 `pg_restore --exit-on-error --single-transaction --no-owner --no-privileges` through a loopback port-forward to the in-cluster private proxy. The first port-forward returned `No agent available` during Autopilot startup. After the nodes became ready, the retry succeeded. SQL matched the archive verification summary, including `lab-demo` at `config_seq=2`, the saved `customer.updated` revision, one verification result, 17 checkpoints, 75 checkpoint blobs, and 114 checkpoint writes. The restore profile's migration Job reported checkpoint schema version 9, and the runtime SQL role could read the restored records without either schema's DDL privilege. |
+| Recreated GKE runtime and authorized GCS export readback | passed | Deployed the retained image digest through Helm from the authorized operator network with the nonbillable stub and GCS overlays. API, MCP, and worker rollouts completed. Authorized reads returned the existing `run-7a182cbe105242a6bc26b2a9078fa52e` as `resolved_verified` and fetched its original `v3` GCS report and all 13 evidence objects with matching hashes. The unauthenticated export returned `401`. |
+| Restore cleanup and final lab state | passed | Removed the temporary proxy Pod, migration Helm release, and in-cluster owner Secret copy. The API, MCP, and stub worker each had one ready replica and Cloud SQL was `RUNNABLE`. Final teardown remains manual. |
+
+The reviewed price estimate was about USD 0.24 per hour (USD 5.80 per
+day) before credits, or about USD 0.14 per hour with available GKE
+management credit. It used USD 0.072/hour for zonal Cloud SQL Enterprise
+(one vCPU, 3.75 GiB RAM, 20 GiB SSD), about USD 0.069/hour for the chart's
+Autopilot pod requests, and USD 0.10/hour for the GKE cluster fee.
+Usage-based backup storage, logging, egress, and taxes are separate.
+[Cloud SQL list pricing](https://cloud.google.com/sql/pricing)
+[GKE list pricing](https://cloud.google.com/kubernetes-engine/pricing)
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in

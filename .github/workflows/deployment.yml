@@ -1,0 +1,126 @@
+name: Deployment checks and image release
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          version: '0.13.8'
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: 'v3.22.1'
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: '1.17.2'
+          terraform_wrapper: false
+      - run: uv sync --frozen
+      - name: Check deployment configuration offline
+        run: |
+          uv run --offline --frozen python -m api_debugger.cli preflight --component lab --mode deterministic
+          uv run --offline --frozen pytest -q tests/test_deployment_configs.py tests/test_gcs_exports.py tests/test_container_paths.py
+          bash -n scripts/lab-down.sh
+          shellcheck scripts/lab-down.sh
+      - name: Validate Terraform without a cloud backend
+        run: |
+          terraform fmt -check -recursive infra
+          for stack in infra/bootstrap infra/lab; do
+            terraform -chdir="$stack" init -backend=false -input=false -lockfile=readonly
+            terraform -chdir="$stack" validate
+          done
+      - name: Lint and render the Helm chart
+        run: |
+          chart=deploy/chart
+          helm lint "$chart" -f "$chart/values-demo.yaml"
+          helm lint "$chart" -f "$chart/values-live.yaml" -f "$chart/values-gcs.yaml"
+          helm lint "$chart" -f "$chart/values-restore.yaml"
+          helm template api-debugger-restore "$chart" -f "$chart/values-restore.yaml" |
+            uv run --offline --frozen python -c '
+          import sys
+          import yaml
+
+          documents = [doc for doc in yaml.safe_load_all(sys.stdin) if doc]
+          assert [doc["metadata"]["name"] for doc in documents if doc["kind"] == "Job"] == [
+              "api-debugger-restore-db-migrate",
+          ]
+          assert all(doc["kind"] not in {"Deployment", "Service"} for doc in documents)
+          '
+
+  image:
+    if: github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      IMAGE_REPOSITORY: ${{ vars.GCP_AR_IMAGE }}
+      WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+      DEPLOYER_SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOYER_SERVICE_ACCOUNT }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          version: '0.13.8'
+      - name: Build and smoke-test the release image
+        id: build
+        run: |
+          if [[ -n "$IMAGE_REPOSITORY$WIF_PROVIDER$DEPLOYER_SERVICE_ACCOUNT" ]]; then
+            if [[ ! "$IMAGE_REPOSITORY" =~ ^[a-z0-9-]+-docker\.pkg\.dev/[a-z0-9-]+/[a-z0-9-]+/api-debugger$ ||
+                  -z "$WIF_PROVIDER" || -z "$DEPLOYER_SERVICE_ACCOUNT" ]]; then
+              echo 'Set GCP_AR_IMAGE, GCP_WIF_PROVIDER, and GCP_DEPLOYER_SERVICE_ACCOUNT together.' >&2
+              exit 1
+            fi
+          fi
+          tag="${IMAGE_REPOSITORY:-api-debugger}:sha-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          uv sync --frozen
+          uv run --frozen python scripts/cache_embedding_model.py
+          docker buildx build --platform linux/amd64 --load --tag "$tag" .
+          docker run --rm --network none "$tag" preflight --component lab --mode deterministic
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+      - name: Authenticate to Google Cloud using GitHub OIDC
+        if: vars.GCP_WIF_PROVIDER != ''
+        id: auth
+        uses: google-github-actions/auth@7c6bc330452630f26efc9863cd34933cd6a5a41 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SERVICE_ACCOUNT }}
+          token_format: access_token
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Push and resolve the registry digest
+        if: vars.GCP_WIF_PROVIDER != ''
+        env:
+          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+          IMAGE_TAG: ${{ steps.build.outputs.tag }}
+        run: |
+          registry="${IMAGE_REPOSITORY%%/*}"
+          printf '%s' "$ACCESS_TOKEN" | docker login "$registry" --username oauth2accesstoken --password-stdin
+          trap 'docker logout "$registry" >/dev/null' EXIT
+          docker push "$IMAGE_TAG"
+          digest="$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$IMAGE_TAG" | jq -er .digest)"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf '### Image ready for manual Helm deployment\n\n%s@%s\n' "$IMAGE_REPOSITORY" "$digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Record build-only result
+        if: vars.GCP_WIF_PROVIDER == ''
+        run: echo 'The image passed offline preflight. Configure GitHub OIDC and Artifact Registry variables to publish.' >> "$GITHUB_STEP_SUMMARY"
