@@ -59,6 +59,56 @@ Contributor instructions: read [AGENTS.md](../AGENTS.md) and the relevant public
 documentation, keep `uv.lock` with dependency changes, run focused offline
 tests, and record actual [compatibility outcomes](compatibility.md).
 
+## Shared offline verification
+
+After provisioning the pinned tools once (`uv sync --frozen` with CPython
+3.13.18 and `pnpm --dir web install --frozen-lockfile` with Node.js 24 and
+pnpm 12.23.0), run the same offline gate used by
+[`.github/workflows/quality.yml`](../.github/workflows/quality.yml):
+
+```bash
+./scripts/verify.sh offline
+```
+
+The script resolves the repository root regardless of your current working
+directory, performs no installs or upgrades, uses `--offline --no-sync --frozen`
+for `uv run`, and exits nonzero on the first failed check. It runs:
+
+1. `pnpm --dir web build` (before `pytest`, since default asset-loader tests require `web/dist/index.html`)
+2. `uv run --offline --no-sync --frozen python -m api_debugger.cli preflight --component lab --mode deterministic`
+3. `uv run --offline --no-sync --frozen python -m api_debugger.cli eval-validate`
+4. `uv run --offline --no-sync --frozen pytest -q -ra --tb=short -m offline`
+5. `uv run --offline --no-sync --frozen pyright --project pyrightconfig.json`
+6. `uv run --offline --no-sync --frozen pyright src/api_debugger/config.py src/api_debugger/investigation_trial.py tests/integration/test_reference_repairs.py`
+7. Read-only Git whitespace checks
+
+Note that `uv run --offline` only prevents `uv` from accessing the network; it
+does not guarantee application-level network isolation if you invoke other
+commands or live modes. Only the `offline` mode is currently implemented;
+unsupported modes exit nonzero.
+
+Git whitespace checks stay strictly read-only and never stage, commit, or
+switch branches:
+
+- By default locally, the script inspects unstaged changes, staged changes, and
+  untracked non-ignored regular files (symlinks are skipped and noted). If all
+  three are empty, it logs a notice rather than implying committed changes were
+  checked.
+- To check a committed change range locally, pass `--diff-base <rev>` (and
+  optionally `--diff-head <rev>`, defaulting to `HEAD`):
+  ```bash
+  ./scripts/verify.sh --diff-base main offline
+  ```
+- In GitHub Actions (with full history via `fetch-depth: 0`), pull requests set
+  `VERIFY_DIFF_MODE=merge-base` to check `merge-base(base.sha, head.sha)..head.sha`,
+  and pushes to `main` set `VERIFY_DIFF_MODE=push` to check `before..sha`.
+  Missing, empty, invalid, or all-zero comparison bases fail explicitly (except
+  an all-zero push base on a true initial root commit, which checks against the
+  empty tree).
+
+`.github/workflows/deployment.yml` remains separate for Terraform, Helm, and
+manual image release checks.
+
 The reusable synthetic pagination scenario uses the existing real loopback HTTP
 server and client with three fixture pages. Run its integration test separately:
 
