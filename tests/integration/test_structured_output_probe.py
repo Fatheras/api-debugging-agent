@@ -6,7 +6,7 @@ import pytest
 
 from api_debugger.cli import main
 from api_debugger import live_probe
-from probe_support import probe_settings, stub_model_client
+from probe_support import probe_settings, set_settings_env, stub_model_client
 
 pytestmark = pytest.mark.integration
 
@@ -19,9 +19,7 @@ def test_structured_output_single_request(case, monkeypatch, capsys):
     expected_status = "passed" if case == "valid" else "failed"
     # A single request's budget must suffice; do not reserve two turns.
     settings = probe_settings(max_model_turns=1, max_run_tokens=17000)
-    for key, value in settings.model_dump().items():
-        if value is not None:
-            monkeypatch.setenv(key.upper(), str(value))
+    set_settings_env(monkeypatch, settings)
     outbound = []
 
     def transport(request):
@@ -63,7 +61,10 @@ def test_structured_output_single_request(case, monkeypatch, capsys):
                  "--live-probe", "--probe", "structured-output"])
     captured = capsys.readouterr()
     assert captured.err == "" and "CANARY" not in captured.out
-    result = json.loads(captured.out)["checks"][-1]
+    checks = json.loads(captured.out)["checks"]
+    live_checks = [check for check in checks if check["check"] == "live_probe"]
+    assert len(live_checks) == 1, f"expected one live_probe check, got checks: {[check['check'] for check in checks]}"
+    result = live_checks[0]
     assert result["status"] == expected_status
     assert len(outbound) == 1
     if expected_status == "passed":

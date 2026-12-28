@@ -1,10 +1,37 @@
 """Shared nonbillable Gemini HTTP-transport setup for integration probes."""
 
+from collections.abc import Sequence
+import json
+import os
+
 import httpx
 from google.oauth2.credentials import Credentials
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings
 
 from api_debugger.config import LiveProbeSettings
 from api_debugger.live_probe import model_client
+
+
+def _encode_env_value(value: object) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, SecretStr):
+        return value.get_secret_value()
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        return json.dumps(list(value))
+    return str(value)
+
+
+def set_settings_env(monkeypatch, settings: BaseSettings) -> None:
+    """Populate environment variables using supported settings encodings."""
+    field_names = {name.upper() for name in type(settings).model_fields}
+    for key in list(os.environ):
+        if key.upper() in field_names:
+            monkeypatch.delenv(key, raising=False)
+    for key, value in settings.model_dump().items():
+        if value is not None:
+            monkeypatch.setenv(key.upper(), _encode_env_value(value))
 
 
 def probe_settings(**overrides):
@@ -19,7 +46,12 @@ def probe_settings(**overrides):
         probe_input_usd_per_million="1", probe_output_usd_per_million="5",
         probe_pricing_revision="stub-pricing-v1",
     )
-    return LiveProbeSettings(**(values | overrides))
+    defaults = {
+        name: field.get_default(call_default_factory=True)
+        for name, field in LiveProbeSettings.model_fields.items()
+        if not field.is_required()
+    }
+    return LiveProbeSettings(**(defaults | values | overrides))
 
 
 def stub_model_client(handler):

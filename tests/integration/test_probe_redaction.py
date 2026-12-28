@@ -7,7 +7,7 @@ import pytest
 
 from api_debugger import live_probe
 from api_debugger.cli import main
-from probe_support import probe_settings, stub_model_client
+from probe_support import probe_settings, set_settings_env, stub_model_client
 
 pytestmark = pytest.mark.integration
 
@@ -16,9 +16,7 @@ pytestmark = pytest.mark.integration
 def test_probe_failure_sinks(source, monkeypatch, capsys, caplog):
     caplog.set_level(logging.INFO)
     settings = probe_settings()
-    for key, value in settings.model_dump().items():
-        if value is not None:
-            monkeypatch.setenv(key.upper(), str(value))
+    set_settings_env(monkeypatch, settings)
     sends = []
 
     def transport(request):
@@ -46,5 +44,9 @@ def test_probe_failure_sinks(source, monkeypatch, capsys, caplog):
     captured = capsys.readouterr()
     assert code == 1
     assert len(sends) == 1
-    assert json.loads(captured.out)["checks"][-1]["errors"] == [{"field": "$", "type": "probe_failed"}]
+    checks = json.loads(captured.out)["checks"]
+    live_checks = [check for check in checks if check["check"] == "live_probe"]
+    assert len(live_checks) == 1, f"expected one live_probe check, got checks: {[check['check'] for check in checks]}"
+    assert live_checks[0]["status"] == "failed"
+    assert live_checks[0]["errors"] == [{"field": "$", "type": "probe_failed"}]
     assert "CANARY" not in captured.out + captured.err + caplog.text
