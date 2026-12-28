@@ -559,7 +559,16 @@ class WorkerRuntimeSettings(WorkerEnvironmentSettings, OperatorAuthSettings):
     def from_environment(cls) -> Self:
         env_worker = WorkerEnvironmentSettings.from_environment()
         live = LiveProbeSettings.from_environment() if env_worker.agent_mode == "live" else None
-        return cls(live_settings=live)
+        operator = OperatorAuthSettings.from_environment()
+        return cls(
+            database_url=operator.database_url,
+            app_operator_credential=operator.app_operator_credential,
+            mcp_server_url=env_worker.mcp_server_url,
+            mcp_service_credential=env_worker.mcp_service_credential,
+            langgraph_strict_msgpack=env_worker.langgraph_strict_msgpack,
+            agent_mode=env_worker.agent_mode,
+            live_settings=live,
+        )
 
     @classmethod
     def from_operator_settings(cls, settings: OperatorAuthSettings) -> Self:

@@ -6,11 +6,11 @@ import socket
 import threading
 
 import pytest
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 
 from api_debugger import investigation_worker
 from api_debugger.cli import main
-from api_debugger.config import OperatorAuthSettings, WorkerRuntimeSettings
+from api_debugger.config import OperatorAuthSettings, WorkerRuntimeSettings, safe_validation_errors
 from api_debugger.durable_execution import OperatorPrincipal
 from api_debugger.execution_database import ExecutionError
 from api_debugger.investigation import RunContext
@@ -27,7 +27,7 @@ MCP_URL = "http://127.0.0.1:8765/mcp"
 @pytest.fixture(autouse=True)
 def isolated_worker_env(monkeypatch):
     for key in list(os.environ):
-        if key.startswith((
+        if key.upper().startswith((
             "APP_", "DATABASE_", "OPERATOR_", "MCP_", "POSTGRES_", "LANGGRAPH_",
             "AGENT_", "GOOGLE_", "MAX_", "PROBE_",
         )):
@@ -215,6 +215,51 @@ def test_worker_runtime_settings_accept_complete_live_env(monkeypatch):
     assert runtime.live_settings.google_cloud_project == "demo-project"
     assert runtime.live_settings.google_cloud_location == "global"
     assert runtime.live_settings.probe_pricing_revision == "vertex-gemini-3.8-flash-global-2026-11-29"
+
+
+@pytest.mark.parametrize("env_key", [
+    "DATABASE_URL",
+    "APP_OPERATOR_CREDENTIAL",
+    "MCP_SERVER_URL",
+    "MCP_SERVICE_CREDENTIAL",
+    "LANGGRAPH_STRICT_MSGPACK",
+])
+def test_worker_runtime_settings_require_core_env_fields(monkeypatch, env_key):
+    _worker_env(monkeypatch)
+    monkeypatch.delenv(env_key)
+    with pytest.raises(ValidationError) as err:
+        WorkerRuntimeSettings.from_environment()
+    assert {"field": env_key.lower(), "type": "missing"} in safe_validation_errors(err.value)
+
+
+def test_worker_runtime_settings_ignore_live_settings_env_override(monkeypatch):
+    _worker_env(monkeypatch)
+    monkeypatch.setenv("APP_OPERATOR_ID", "env-operator")
+    monkeypatch.setenv("MAX_LAB_HTTP_REQUESTS", "42")
+    monkeypatch.setenv("LIVE_SETTINGS", "{not-json")
+    stub_runtime = WorkerRuntimeSettings.from_environment()
+    assert stub_runtime.agent_mode == "stub"
+    assert stub_runtime.live_settings is None
+    assert stub_runtime.app_operator_id == "env-operator"
+    assert stub_runtime.max_lab_http_requests == 42
+
+    _live_worker_env(monkeypatch)
+    monkeypatch.setenv("LIVE_SETTINGS", '{"agent_model_id": "spoofed"}')
+    live_runtime = WorkerRuntimeSettings.from_environment()
+    assert live_runtime.live_settings is not None
+    assert live_runtime.live_settings.agent_model_id == "gemini-3.8-flash"
+
+    monkeypatch.setenv("MAX_RUN_TOKENS", "5000")
+    with pytest.raises(ValidationError):
+        WorkerRuntimeSettings.from_environment()
+
+
+def test_worker_runtime_settings_reject_matching_operator_and_mcp_credentials(monkeypatch):
+    _worker_env(monkeypatch)
+    monkeypatch.setenv("MCP_SERVICE_CREDENTIAL", TOKEN)
+    with pytest.raises(ValidationError) as err:
+        WorkerRuntimeSettings.from_environment()
+    assert TOKEN not in json.dumps(safe_validation_errors(err.value))
 
 
 @pytest.mark.parametrize("command", [["worker", "--poll-interval", "0.1"], ["runs", "work-once"]])

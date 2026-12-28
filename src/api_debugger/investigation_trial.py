@@ -286,7 +286,10 @@ def verify_run(
                 row for cursor, page in api.pages.items() if cursor is not None
                 for row in page["customers"] if row["id"] in update_ids
             )
-        api.pages = {None: {"customers": customers_on_page, "next_cursor": None}}
+        regression_pages: dict[str | None, dict] = {
+            None: {"customers": customers_on_page, "next_cursor": None},
+        }
+        api.pages = regression_pages
     pages = deepcopy(api.pages)
     expected = {record["id"]: record for page in pages.values() for record in page["customers"]}
     event_sync = saved.fixture == "events"
