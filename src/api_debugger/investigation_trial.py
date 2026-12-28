@@ -277,8 +277,16 @@ def verify_run(
     scenario = saved.new_scenario()
     api = scenario.api
     if healthy_regression:
-        # A previously healthy one-page response has no continuation; retain its full record values.
-        api.pages = {None: {"customers": api.pages[None]["customers"], "next_cursor": None}}
+        # Keep the regression to one page without orphaning updates to later rows.
+        # Use only pre-event records so a genuinely missing target still fails.
+        customers_on_page = list(api.pages[None]["customers"])
+        if saved.fixture == "events" and expected_event == "customer.updated":
+            update_ids = {event["data"]["id"] for event in api.events if event["type"] == expected_event}
+            customers_on_page.extend(
+                row for cursor, page in api.pages.items() if cursor is not None
+                for row in page["customers"] if row["id"] in update_ids
+            )
+        api.pages = {None: {"customers": customers_on_page, "next_cursor": None}}
     pages = deepcopy(api.pages)
     expected = {record["id"]: record for page in pages.values() for record in page["customers"]}
     event_sync = saved.fixture == "events"
