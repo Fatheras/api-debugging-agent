@@ -89,10 +89,17 @@ async def run_graph(saved, patch_arguments, settings, transcript, *, intent="cus
             "content": {"role": "model", "parts": [call]}, "finishReason": "STOP",
         }]})
 
+    class UnexpectedSession:
+        async def call_tool(self, name, arguments=None, **kwargs):
+            pytest.fail(f"Unexpected MCP call_tool: {name}")
+
+        async def list_tools(self, *args, **kwargs):
+            pytest.fail("Unexpected MCP list_tools")
+
     client = stub_model_client(transport)
     try:
         graph = investigation_graph(
-            None, ToolCatalog({}, (), "unused"), client, settings, LocalAttemptLimits(settings), context,
+            UnexpectedSession(), ToolCatalog({}, (), "unused"), client, settings, LocalAttemptLimits(settings), context,
             "local-test-credential-token", saved,
         )
         return build_report(await graph.ainvoke(state))
