@@ -84,11 +84,59 @@ for `uv run`, and exits nonzero on the first failed check. It runs:
 
 Note that `uv run --offline` only prevents `uv` from accessing the network; it
 does not guarantee application-level network isolation if you invoke other
-commands or live modes. Only the `offline` mode is currently implemented;
-unsupported modes exit nonzero.
+commands or live modes. Only the `offline` and `integration` modes are
+currently implemented; unsupported modes (`eval`, `all`, etc.) exit nonzero.
 
-Git whitespace checks stay strictly read-only and never stage, commit, or
-switch branches:
+## Shared integration verification
+
+After provisioning pinned tools and embedding artifacts once
+(`uv sync --frozen`, `pnpm --dir web install --frozen-lockfile`, and
+`uv run --frozen python scripts/cache_embedding_model.py`), start a disposable
+local PostgreSQL 16 + `pgvector` instance explicitly and pass its loopback URL
+via `CHECKPOINT_DATABASE_URL`:
+
+```bash
+CHECKPOINT_DATABASE_URL=postgresql://checkpoint:checkpoint-local@127.0.0.1:55432/checkpoint_probe \
+  ./scripts/verify.sh integration
+```
+
+`./scripts/verify.sh integration` never installs packages, downloads models, or
+starts, stops, or removes Docker projects or volumes, and it never runs
+migrations against existing corpus (`checkpoint_probe`) or evaluation
+(`portfolio_eval`) databases. The target PostgreSQL instance must still be
+**disposable**: while the script's own prerequisite check is read-only, the
+integration test fixtures create, initialize, and drop temporary
+`phase0_<uuid>` databases and temporary test login roles (such as in
+`test_preflight_dependencies.py`) inside that instance. It runs:
+
+1. Read-only validation and prerequisite checks on `CHECKPOINT_DATABASE_URL`
+   (`SET default_transaction_read_only = on`; requires an explicit `postgres://`
+   or `postgresql://` loopback URL with user and database, no
+   `hostaddr`/`service`, PostgreSQL major version 16, `pgvector` extension
+   available, and `CONNECT`/`CREATE`/`CREATEDB`/`CREATEROLE` privileges)
+2. Local SHA-256 verification of `EMBEDDING_MODEL_PATH` (default
+   `.cache/embedding-model`) against `EMBEDDING_ARTIFACT_MANIFEST` (default
+   `knowledge/embedding-manifest.json`) without network access
+3. `pnpm --dir web build`
+4. `uv run --offline --no-sync --frozen pytest -q -ra --tb=short -m integration`
+   in an isolated environment with both embedding variables set together and
+   inherited database, cloud, provider, diff, and `PYTEST_ADDOPTS` /
+   `PYTEST_PLUGINS` / `PYTEST_DISABLE_PLUGIN_AUTOLOAD` variables stripped
+   (leaving existing corpus and evaluation databases untouched)
+
+The `integration-quality` job in
+[`.github/workflows/quality.yml`](../.github/workflows/quality.yml) runs this
+same command independently alongside `build-and-offline-quality`, using the
+digest-pinned `pgvector/pgvector:pg16` image from `compose.yaml`, disposable
+CI-only credentials, loopback port binding `'127.0.0.1:55432:5432'`, and an
+exact `actions/cache` key derived from
+`hashFiles('knowledge/embedding-manifest.json')`. On cache miss, it invokes
+`scripts/cache_embedding_model.py` and removes `.cache/embedding-model/.cache`
+before caching; `./scripts/verify.sh integration` still verifies checksums on
+every hit or miss.
+
+Git whitespace checks (offline mode only) stay strictly read-only and never
+stage, commit, or switch branches:
 
 - By default locally, the script inspects unstaged changes, staged changes, and
   untracked non-ignored regular files (symlinks are skipped and noted). If all

@@ -20,18 +20,31 @@ ensure_temp_dir() {
 usage() {
   cat <<'EOF'
 Usage: verify.sh [--diff-base <rev>] [--diff-head <rev>] [--diff-mode <mode>] offline
+       verify.sh integration
        verify.sh -h | --help
 
 Run shared repository verification checks from the repository root without
-installing or upgrading dependencies.
+installing packages, downloading models, or managing Docker containers.
 
 Modes:
   offline              Build the web console, run deterministic preflight,
                        validate the evaluation manifest, run pytest (-m offline),
                        run configured and explicit Pyright checks, and verify
                        Git whitespace integrity.
+  integration          Verify CHECKPOINT_DATABASE_URL points to an already
+                       running disposable loopback PostgreSQL 16 instance with
+                       pgvector and required test privileges using read-only
+                       prerequisite checks, verify local embedding cache
+                       checksums without downloading, build the web console,
+                       and run pytest (-m integration) in an isolated
+                       environment. Integration test fixtures create,
+                       initialize, and drop temporary databases and test roles
+                       inside that disposable instance; verify.sh does not run
+                       migrations on existing corpus or evaluation databases
+                       and does not start, stop, or remove Docker projects or
+                       volumes.
 
-Options:
+Options (offline mode only):
   --diff-base <rev>    Compare committed changes from <rev> to --diff-head
                        (defaults to HEAD). May also be set via VERIFY_DIFF_BASE.
   --diff-head <rev>    Target commit for committed-range whitespace checks
@@ -270,7 +283,9 @@ run_offline() {
       eval-validate
 
   run_step "Offline test suite" \
-    uv run --offline --no-sync --frozen pytest -q -ra --tb=short -m offline
+    run_isolated_env \
+      UV_OFFLINE=1 \
+      uv run --offline --no-sync --frozen pytest -q -ra --tb=short -m offline
 
   run_step "Pyright (configured project)" \
     uv run --offline --no-sync --frozen pyright --project pyrightconfig.json
@@ -287,8 +302,167 @@ run_offline() {
   printf '\nOffline verification completed successfully.\n'
 }
 
+run_isolated_env() {
+  local -a env_args=()
+  local var upper
+  while IFS= read -r var; do
+    upper=${var^^}
+    case $upper in
+      DATABASE_*|OPERATOR_*|CORPUS_*|EVAL_*|ARTIFACT_*|EMBEDDING_*|POSTGRES_*|WEB_DIST_DIR|APP_*|MCP_*|INVESTIGATION_*|CHECKPOINT_DATABASE_ROLE|PG*|GOOGLE_*|GEMINI_*|VERTEX_*|AGENT_*|LIVE_SETTINGS|PROBE_*|MAX_*|VERIFY_DIFF_*|PYTEST_ADDOPTS|PYTEST_PLUGINS|PYTEST_DISABLE_PLUGIN_AUTOLOAD)
+        env_args+=(-u "$var")
+        ;;
+    esac
+  done < <(compgen -e)
+  env ${env_args[@]+"${env_args[@]}"} "$@"
+}
+
+check_integration_database() {
+  local db_check_script
+  read -r -d '' db_check_script <<'PY' || true
+# check_integration_database
+import os
+from urllib.parse import urlsplit
+
+import psycopg
+from psycopg.conninfo import conninfo_to_dict
+from pydantic import SecretStr
+
+from api_debugger.config import validate_postgres_url
+
+dsn = os.environ.get("CHECKPOINT_DATABASE_URL", "")
+if not dsn:
+    raise SystemExit("ERROR: CHECKPOINT_DATABASE_URL must be set to a disposable loopback PostgreSQL 16 URL.")
+try:
+    parsed = urlsplit(dsn)
+    params = conninfo_to_dict(dsn)
+    if parsed.scheme not in ("postgres", "postgresql"):
+        raise ValueError("unsupported scheme")
+    validate_postgres_url(SecretStr(dsn))
+except Exception:
+    raise SystemExit(
+        "ERROR: CHECKPOINT_DATABASE_URL must be a valid postgres:// or postgresql:// URL "
+        "targeting an explicit loopback host, user, and database without hostaddr or service."
+    )
+
+host = params["host"].lower()
+port = params.get("port") or "5432"
+dbname = params["dbname"]
+target = f"[{host}]:{port}/{dbname}" if ":" in host else f"{host}:{port}/{dbname}"
+
+try:
+    with psycopg.connect(dsn, connect_timeout=3, autocommit=True) as conn:
+        conn.execute("SET statement_timeout = '3000ms'")
+        conn.execute("SET default_transaction_read_only = on")
+        row = conn.execute(
+            """
+            SELECT current_database(),
+                   current_setting('server_version'),
+                   current_setting('server_version_num')::int,
+                   has_database_privilege(current_user, current_database(), 'CONNECT'),
+                   has_database_privilege(current_user, current_database(), 'CREATE'),
+                   (SELECT rolcreatedb OR rolsuper FROM pg_roles WHERE rolname = current_user),
+                   (SELECT rolcreaterole OR rolsuper FROM pg_roles WHERE rolname = current_user),
+                   (SELECT default_version FROM pg_available_extensions WHERE name = 'vector')
+            """
+        ).fetchone()
+except Exception:
+    raise SystemExit("ERROR: Could not connect to CHECKPOINT_DATABASE_URL or query PostgreSQL prerequisites.")
+
+if row is None:
+    raise SystemExit("ERROR: PostgreSQL prerequisite query returned no result.")
+
+current_db, version_text, version_num, can_connect, can_create, can_createdb, can_createrole, vector_version = row
+if version_num // 10000 != 16:
+    raise SystemExit(f"ERROR: PostgreSQL major version 16 is required (found {version_text}).")
+if not vector_version:
+    raise SystemExit("ERROR: pgvector extension ('vector') is not available in the target PostgreSQL instance.")
+if not (can_connect and can_create and can_createdb and can_createrole):
+    raise SystemExit(
+        "ERROR: Target PostgreSQL role lacks required disposable test privileges "
+        "(CONNECT, CREATE, CREATEDB, CREATEROLE)."
+    )
+
+print(f"Database ready: {target} (db={current_db}, PostgreSQL {version_text}, pgvector {vector_version})")
+PY
+
+  run_isolated_env \
+    CHECKPOINT_DATABASE_URL="$CHECKPOINT_DATABASE_URL" \
+    UV_OFFLINE=1 \
+    uv run --offline --no-sync --frozen python -c "$db_check_script"
+}
+
+check_embedding_cache() {
+  local model_path=$1
+  local manifest_path=$2
+  local embed_check_script
+  read -r -d '' embed_check_script <<'PY' || true
+# check_embedding_cache
+import os
+from pathlib import Path
+
+from api_debugger.cached_embedding import cached_artifact
+
+model_path = Path(os.environ["EMBEDDING_MODEL_PATH"])
+manifest_path = Path(os.environ["EMBEDDING_ARTIFACT_MANIFEST"])
+try:
+    root, manifest = cached_artifact(model_path, manifest_path)
+except Exception:
+    raise SystemExit(
+        "ERROR: Embedding cache verification failed. Provision pinned artifacts explicitly with "
+        "scripts/cache_embedding_model.py or verify EMBEDDING_MODEL_PATH and EMBEDDING_ARTIFACT_MANIFEST."
+    )
+
+print(
+    f"Embedding cache ready: {manifest.model} revision {manifest.revision} "
+    f"({len(manifest.files)} files verified at {root})"
+)
+PY
+
+  run_isolated_env \
+    EMBEDDING_MODEL_PATH="$model_path" \
+    EMBEDDING_ARTIFACT_MANIFEST="$manifest_path" \
+    HF_HUB_OFFLINE=1 \
+    HF_HUB_DISABLE_TELEMETRY=1 \
+    UV_OFFLINE=1 \
+    uv run --offline --no-sync --frozen python -c "$embed_check_script"
+}
+
+run_integration() {
+  local model_path=$1
+  local manifest_path=$2
+
+  require_tool pnpm
+  require_tool uv
+
+  if [[ -z ${CHECKPOINT_DATABASE_URL+x} || -z $CHECKPOINT_DATABASE_URL ]]; then
+    die "CHECKPOINT_DATABASE_URL must be set to an already running disposable loopback PostgreSQL 16 URL."
+  fi
+
+  run_step "Verify disposable PostgreSQL 16 and pgvector (read-only)" \
+    check_integration_database
+
+  run_step "Verify pinned embedding cache integrity" \
+    check_embedding_cache "$model_path" "$manifest_path"
+
+  run_step "Build web console" \
+    pnpm --dir web build
+
+  run_step "Integration test suite" \
+    run_isolated_env \
+      CHECKPOINT_DATABASE_URL="$CHECKPOINT_DATABASE_URL" \
+      EMBEDDING_MODEL_PATH="$model_path" \
+      EMBEDDING_ARTIFACT_MANIFEST="$manifest_path" \
+      HF_HUB_OFFLINE=1 \
+      HF_HUB_DISABLE_TELEMETRY=1 \
+      UV_OFFLINE=1 \
+      uv run --offline --no-sync --frozen pytest -q -ra --tb=short -m integration
+
+  printf '\nIntegration verification completed successfully.\n'
+}
+
 main() {
   local mode=""
+  local diff_cli_set=0
   local diff_base_set=0
   local diff_base=""
   local diff_head_set=0
@@ -317,18 +491,21 @@ main() {
         ;;
       --diff-base)
         (( $# >= 2 )) || usage_error "--diff-base requires a revision argument."
+        diff_cli_set=1
         diff_base_set=1
         diff_base=$2
         shift 2
         ;;
       --diff-head)
         (( $# >= 2 )) || usage_error "--diff-head requires a revision argument."
+        diff_cli_set=1
         diff_head_set=1
         diff_head=$2
         shift 2
         ;;
       --diff-mode)
         (( $# >= 2 )) || usage_error "--diff-mode requires a mode argument."
+        diff_cli_set=1
         diff_mode_set=1
         diff_mode=$2
         shift 2
@@ -356,11 +533,48 @@ main() {
 
   [[ -n $mode ]] || usage_error "Missing mode argument."
 
-  if [[ $mode != offline ]]; then
+  if [[ $mode != offline && $mode != integration ]]; then
     if [[ $mode =~ ^[A-Za-z0-9_.-]{1,32}$ ]]; then
-      usage_error "Unsupported mode '${mode}' (currently supported: offline)."
+      usage_error "Unsupported mode '${mode}' (currently supported: offline, integration)."
     fi
-    usage_error "Unsupported mode (currently supported: offline)."
+    usage_error "Unsupported mode (currently supported: offline, integration)."
+  fi
+
+  local orig_pwd repo_root model_path manifest_path
+  orig_pwd=$(pwd -P)
+  repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+
+  if [[ $mode == integration ]]; then
+    if (( diff_cli_set )); then
+      usage_error "--diff-base, --diff-head, and --diff-mode are only supported in offline mode."
+    fi
+
+    if [[ -n ${EMBEDDING_MODEL_PATH+x} ]]; then
+      [[ -n $EMBEDDING_MODEL_PATH ]] || die "EMBEDDING_MODEL_PATH must not be empty."
+      if [[ $EMBEDDING_MODEL_PATH == /* ]]; then
+        model_path=$EMBEDDING_MODEL_PATH
+      else
+        model_path="${orig_pwd}/${EMBEDDING_MODEL_PATH}"
+      fi
+    else
+      model_path="${repo_root}/.cache/embedding-model"
+    fi
+
+    if [[ -n ${EMBEDDING_ARTIFACT_MANIFEST+x} ]]; then
+      [[ -n $EMBEDDING_ARTIFACT_MANIFEST ]] || die "EMBEDDING_ARTIFACT_MANIFEST must not be empty."
+      if [[ $EMBEDDING_ARTIFACT_MANIFEST == /* ]]; then
+        manifest_path=$EMBEDDING_ARTIFACT_MANIFEST
+      else
+        manifest_path="${orig_pwd}/${EMBEDDING_ARTIFACT_MANIFEST}"
+      fi
+    else
+      manifest_path="${repo_root}/knowledge/embedding-manifest.json"
+    fi
+
+    cd -- "$repo_root"
+    printf 'Running verification mode: %s\n' "$mode"
+    run_integration "$model_path" "$manifest_path"
+    return 0
   fi
 
   if (( ! diff_mode_set )); then
@@ -390,8 +604,6 @@ main() {
       ;;
   esac
 
-  local repo_root
-  repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
   cd -- "$repo_root"
 
   printf 'Running verification mode: %s\n' "$mode"
