@@ -41,15 +41,67 @@ PostgreSQL stores the run, approval, operation, and verification result.
 
 ## Local quickstart
 
-Use Bash, [uv](https://docs.astral.sh/uv/), Docker with Compose v2, `jq`, and a
-browser. Allow downloads for the first setup so uv can install pinned Python
-3.13 and its dependencies, the cache script can fetch the checksummed embedding
-files, and Docker can build the image. The demo uses the nonbillable Gemini
-stub, local PostgreSQL, and real synthetic HTTP tests. It needs no GCP setup.
+Use Bash, [uv](https://docs.astral.sh/uv/), Docker with Compose v2.24.4+ (for
+`!reset` and `!override` merge tags), `jq`, `curl`, `flock`, and a browser. On
+the first run, allow downloads so `uv` can install pinned Python 3.13
+dependencies, `scripts/cache_embedding_model.py` can fetch the checksummed
+embedding files, and Docker can build `api-debugger:managed-demo` and pull
+`pgvector/pgvector:pg16`. Subsequent startups reuse valid local caches and
+preserve existing demo state. The demo uses the nonbillable Gemini **stub**
+(`AGENT_MODE=stub`, scripted transport), local PostgreSQL, and real synthetic
+HTTP tests. It requires no cloud credentials, Vertex AI access, or paid
+inference.
 
-Run from the repository root in a fresh `api-debugger-demo` Compose project.
-The API and PostgreSQL use loopback ports 8000 and 55432. The credentials below
-are disposable values for this local stack.
+Run from anywhere (the script resolves the repository root automatically):
+
+```bash
+./scripts/demo.sh up
+```
+
+The managed stack uses Compose project `api-debugger-managed-demo` and keeps
+PostgreSQL and MCP private on the Compose network (only loopback
+`http://127.0.0.1:8000/` is published, so it does not conflict with PostgreSQL
+on port `55432`). Retrieve the disposable local operator token without printing
+it in routine logs or status output:
+
+```bash
+jq -er '.app_operator_credential' .cache/managed-demo/state.json
+```
+
+Open [the local console](http://127.0.0.1:8000/), paste that token, select
+**Fill webhook demo**, leave the event **Unspecified**, and choose **Start
+Investigation**. Answer the clarification with `customer.updated`. Inspect the
+cited evidence and `/event_type` diff, then choose **Approve & Apply**. The
+report should reach `resolved_verified` (`config_seq` 1 → 2).
+
+```bash
+./scripts/demo.sh status   # Read-only check (exit 0 ready, 3 absent, 1 unhealthy/stopped)
+./scripts/demo.sh down     # Stop runtime; preserve database volume, history, and caches
+./scripts/demo.sh reset    # DESTRUCTIVE (demo DB only): fresh sequence-1 customer.created seed
+```
+
+`up` and `down`/`up` preserve the demo database, repaired revisions, run
+history, approvals, operations, and verification results. `reset` is the only
+command that discards demo business state: it stops the API and worker first,
+checks `app.jobs` and `app.operations`, refuses queued/claimed/unfinished work
+(including stale claims requiring confirmed-stop recovery), discards idle runs
+waiting at `clarification_required` or `candidate_ready_for_review`, removes
+only the verified `api-debugger-managed-demo_checkpoint-postgres` volume, and
+restarts from a fresh sequence-1 broken seed. Startup checks verify ownership,
+port isolation, schema/role/corpus/seed, authenticated MCP scope,
+`GET /health/ready`, the built console HTML and JS bundle, and a post-start
+worker ready event; they do not enqueue or execute an investigation. See
+[docs/demo.md](docs/demo.md#managed-demo-lifecycle-and-troubleshooting) for
+troubleshooting (Docker availability, port `8000` conflicts, active/claimed
+jobs, and state mismatches).
+
+### Manual quickstart (disposable developer stack)
+
+The manual workflow below uses a separate `api-debugger-demo` Compose project
+(distinct from `api-debugger-managed-demo`) and publishes PostgreSQL on
+`127.0.0.1:55432`. Do **not** run it while another Compose project (such as a
+local QA database) holds port `55432`, and do not run `down --volumes` against
+the managed demo or QA projects.
 
 ```bash
 uv sync --frozen
@@ -73,11 +125,9 @@ demo up -d --wait api worker
 ```
 
 Open [the local console](http://127.0.0.1:8000/), enter
-`local-demo-operator-token`, and select **Fill webhook demo** then **Start
-Investigation**. Answer the clarification with `customer.updated`. Inspect
-the cited evidence and proposal, then choose **Approve & Apply**. The report
-should reach `resolved_verified`. Run `demo down --volumes` in the same shell
-to remove the disposable stack and database, including the completed run.
+`local-demo-operator-token`, and follow the same webhook walkthrough. Run
+`demo down --volumes` in the same shell to remove only the disposable manual
+`api-debugger-demo` stack and database.
 
 ## What was measured
 

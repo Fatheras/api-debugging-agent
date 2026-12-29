@@ -769,6 +769,13 @@ operator attention when its spent allowance cannot be established.
 
 ## Serve the local investigation API
 
+For the isolated one-command stub demo (`api-debugger-managed-demo`, PostgreSQL
+internal to Compose, persistent `down`/`up`, safe `reset`), use
+`./scripts/demo.sh up` as documented in [README.md](../README.md#local-quickstart)
+and [docs/demo.md](demo.md#managed-demo-lifecycle-and-troubleshooting). The
+manual commands below bind PostgreSQL on `127.0.0.1:55432` and are separate
+from the managed demo and QA Compose projects.
+
 Use the PostgreSQL and corpus setup under
 [Review, approve, and apply a tested candidate](#review-approve-and-apply-a-tested-candidate).
 Run the current `db-migrate --include-corpus` before starting the API so the

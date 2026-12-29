@@ -9,6 +9,10 @@
 web/node_modules/
 web/dist/
 .cache/embedding-model/.cache/
+.cache/managed-demo/
+.cache/portfolio/
+.cache/preflight-artifacts/
+local-planning/
 eval/
 tests/
 docs/

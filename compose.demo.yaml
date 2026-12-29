@@ -1,0 +1,84 @@
+# Isolated managed demo override. Always pair with compose.yaml and compose.smoke.yaml
+# using project name api-debugger-managed-demo (via scripts/demo.sh).
+# Requires Docker Compose v2.24.4+ for !reset and !override merge tags.
+
+x-demo-labels: &demo-labels
+  com.api-debugger.demo.managed: "true"
+  com.api-debugger.demo.project: "api-debugger-managed-demo"
+
+services:
+  postgres:
+    ports: !reset []
+    environment:
+      POSTGRES_PASSWORD: ${DEMO_POSTGRES_PASSWORD:-}
+    labels:
+      <<: *demo-labels
+
+  db-migrate:
+    image: api-debugger:managed-demo
+    pull_policy: never
+    environment:
+      ARTIFACT_BACKEND: local
+    labels:
+      <<: *demo-labels
+
+  bootstrap-role:
+    image: api-debugger:managed-demo
+    pull_policy: never
+    environment:
+      ARTIFACT_BACKEND: local
+    labels:
+      <<: *demo-labels
+
+  docs-index:
+    image: api-debugger:managed-demo
+    pull_policy: never
+    environment:
+      ARTIFACT_BACKEND: local
+    labels:
+      <<: *demo-labels
+
+  seed-integration:
+    image: api-debugger:managed-demo
+    pull_policy: never
+    environment:
+      ARTIFACT_BACKEND: local
+    labels:
+      <<: *demo-labels
+
+  mcp:
+    image: api-debugger:managed-demo
+    pull_policy: never
+    environment:
+      ARTIFACT_BACKEND: local
+    labels:
+      <<: *demo-labels
+
+  api:
+    image: api-debugger:managed-demo
+    pull_policy: never
+    ports: !override
+      - "127.0.0.1:8000:8000"
+    environment:
+      ARTIFACT_BACKEND: local
+    labels:
+      <<: *demo-labels
+
+  worker:
+    image: api-debugger:managed-demo
+    pull_policy: never
+    environment:
+      AGENT_MODE: stub
+      ARTIFACT_BACKEND: local
+    labels:
+      <<: *demo-labels
+
+volumes:
+  checkpoint-postgres:
+    labels:
+      <<: *demo-labels
+
+networks:
+  default:
+    labels:
+      <<: *demo-labels
