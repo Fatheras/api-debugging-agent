@@ -483,6 +483,34 @@ exports evidence and annotation drafts. The [Phase 6 benchmark
 report](../eval/phase6-benchmark/REPORT.md) records the observed results and
 the live validation blocker.
 
+### Check evaluation report integrity offline
+
+Run `scripts/check_eval.py` against a completed evaluation artifact directory
+containing `{development,validation,held-out}.{smoke,checkpoint,scored}.json`
+without PostgreSQL, Docker, network access, or model calls:
+
+```bash
+uv run --offline --no-sync --frozen python scripts/check_eval.py \
+  --artifacts-dir .cache/portfolio/<run-dir> \
+  --suite eval/investigations-v1.json
+```
+
+Pass `--expected-revision <40-hex-sha>` and `--expected-snapshot <64-hex-sha>`
+to assert exact provenance values (and optional `--retrieval-labels <path>` to
+override the default `eval/retrieval-queries.json`). Historical runs are not
+required to match the current checkout `HEAD`. The default `stub-matrix` profile
+checks schema and suite versions, fingerprints, cross-artifact provenance, stub
+mode and model identity, complete unique keys (36 unique cases, 72 smoke
+attempts, and 144 matrix attempts), global cross-split matrix attempt and
+integration uniqueness, execution/accounting/HTTP budgets, complete retrieval
+evidence and recomputed retrieval metrics, raw checkpoint vs scored equality,
+recomputed `summary`/`per_attempt`/`coverage` via `load_report()` and
+`score_report()`, and recomputed smoke grades via `grade_suite()`. Untrusted
+report identifiers, unexpected keys, and raw payloads are redacted from failure
+diagnostics. It exits nonzero on integrity failures and explicitly sets
+`semantic_correctness_verified: false` (full semantic repair verification is
+deferred to Stage 2.3B).
+
 ## Review, approve, and apply a tested candidate
 
 Apply `deploy/postgres/003-durable-execution.sql` (or run `db-migrate` with
