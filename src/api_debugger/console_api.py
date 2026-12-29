@@ -20,8 +20,8 @@ from api_debugger.config import (
 )
 from api_debugger.console_requests import submit_once
 from api_debugger.console_views import (
-    build_run_report_view, export_summary, find_artifact, proposal_view, published_report, recorded_usage,
-    run_status, saved_artifacts,
+    build_run_report_view, decision_model_id, export_summary, find_artifact, proposal_view,
+    proposal_view_with_sequences, published_report, recorded_usage, run_status, saved_artifacts,
 )
 from api_debugger.durable_execution import Decision, OperatorPrincipal, authenticate_operator, record_proposal_decision
 from api_debugger.execution_database import ExecutionError, execution_connection
@@ -232,16 +232,19 @@ def create_app(
     def status(run_ref: Reference, principal: Annotated[OperatorPrincipal, Depends(operator)]) -> dict[str, Any]:
         with read_queued_run(run_ref, settings, principal) as (conn, run):
             report = published_report(run)
-            review = proposal_view(conn, run, report, principal)
+            review, sequences = proposal_view_with_sequences(conn, run, report, principal)
             current = run_status(conn, run)
             question = report.clarification if report is not None and current == "clarification_required" else None
             return {
                 "run_ref": run_ref, "status": current, "integration_ref": run["integration_ref"],
+                "agent_backend": run.get("agent_backend"), "model_id": decision_model_id(run),
+                "symptom": run["goal"],
                 "terminal_reason": run["terminal_reason"], "summary": run["summary"],
                 "budget": {name: run["budget"][name] for name in BUDGET_FIELDS},
                 "usage": recorded_usage(run, report), "remaining_active_seconds": run["remaining_active_seconds"],
                 "clarification": {"question_id": run["question_id"], **question.model_dump()} if question else None,
                 "proposal": review,
+                "operation_sequences": sequences,
                 "artifacts": [artifact for artifact, _ in saved_artifacts(report, review).values()],
                 "export": export_summary(conn, run),
             }

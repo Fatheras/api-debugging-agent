@@ -383,6 +383,58 @@ def test_stale_baseline_and_tampered_proposal_rejected(checkpoint_database, monk
     assert outcome_b.status == "apply_rejected" and outcome_b.error_code == "PROPOSAL_FINGERPRINT_MISMATCH"
 
 
+def test_stale_proposal_can_be_rejected_but_not_approved(checkpoint_database, monkeypatch, capsys):
+    snapshot = _setup_execution_db(checkpoint_database, with_corpus=True)
+    assert snapshot is not None
+    seed_integration(
+        SecretStr(checkpoint_database), "lab-demo", "events",
+        expected_event="customer.updated", required_api_version="v1",
+    )
+    op_settings = _operator_settings(checkpoint_database)
+    report = _run_demo_webhook_investigation(checkpoint_database, snapshot, monkeypatch, capsys, save_review=True)
+    proposal_ref = report["proposals"][0]["proposal_ref"]
+
+    # Mutate saved integration so proposal rev 1 becomes stale before any decision.
+    changed = seed_integration(
+        SecretStr(checkpoint_database), "lab-demo", "events",
+        expected_event="customer.updated", required_api_version="v1", reset=True,
+    )
+    assert changed["config_seq"] == 2
+
+    with pytest.raises(ExecutionError) as err:
+        record_proposal_decision(
+            proposal_ref, "approved", proposal_revision=1,
+            credential=op_settings.app_operator_credential, settings=op_settings,
+        )
+    assert err.value.code == "STALE_BASELINE"
+
+    stale_view = get_proposal_for_review(
+        proposal_ref, credential=op_settings.app_operator_credential, settings=op_settings,
+    )
+    assert stale_view.status == "stale"
+    assert stale_view.baseline_matches_current is False
+
+    # Backend permits rejecting a stale proposal without changing the current saved config.
+    rejected = record_proposal_decision(
+        proposal_ref, "rejected", proposal_revision=1,
+        credential=op_settings.app_operator_credential, settings=op_settings,
+        reason="Config moved ahead; discard stale candidate",
+    )
+    assert rejected.decision == "rejected"
+    assert rejected.proposal_status == "rejected"
+
+    blocked = apply_approved_proposal(
+        proposal_ref, proposal_revision=1, operation_id="op-after-stale-reject",
+        credential=op_settings.app_operator_credential, settings=op_settings,
+    )
+    assert blocked.status == "apply_rejected" and blocked.error_code == "PROPOSAL_REJECTED"
+
+    with psycopg.connect(checkpoint_database) as conn:
+        assert conn.execute(
+            "SELECT config_seq, config_revision FROM app.integrations WHERE integration_ref = 'lab-demo'",
+        ).fetchone() == (2, changed["config_revision"])
+
+
 @pytest.mark.parametrize("failure_mode", ["budget", "invariant"])
 def test_failed_verification_restores_as_new_revision_and_blocks_stale_reapply(
     checkpoint_database, monkeypatch, capsys, failure_mode,

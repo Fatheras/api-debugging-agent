@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from pydantic_core import to_jsonable_python
 
 from api_debugger.durable_execution import (
-    OperatorPrincipal, ReviewProposalView, read_proposal_for_review, review_candidate,
+    OperatorPrincipal, ReviewProposalView, read_proposal_for_review, read_proposal_with_operation, review_candidate,
 )
 from api_debugger.execution_database import ExecutionError
 from api_debugger.investigation import Counters, InvestigationReport
@@ -57,6 +57,45 @@ def run_status(conn: Connection[DictRow], run: DictRow) -> str:
     return "recovery_required" if recovery else run["status"]
 
 
+def _positive_int(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        return None
+    return value
+
+
+def decision_model_id(run: DictRow) -> str | None:
+    """Expose persisted model_id only after a worker has pinned agent_backend."""
+    if run.get("agent_backend") is None:
+        return None
+    model_id = run.get("model_id")
+    if not isinstance(model_id, str):
+        return None
+    cleaned = model_id.strip()
+    return cleaned or None
+
+
+def operation_sequences(
+    op_row: dict[str, Any] | None, run: DictRow, review: ReviewProposalView | None,
+) -> dict[str, Any] | None:
+    if op_row is None or review is None or review.latest_operation is None:
+        return None
+    if op_row.get("operation_id") != review.latest_operation.operation_id:
+        return None
+    if op_row.get("run_ref", run["run_ref"]) != run["run_ref"]:
+        return None
+    previous_seq = _positive_int(op_row.get("previous_seq"))
+    applied_seq = _positive_int(op_row.get("applied_seq"))
+    restored_seq = _positive_int(op_row.get("restored_seq"))
+    if previous_seq is None and applied_seq is None and restored_seq is None:
+        return None
+    return {
+        "operation_id": op_row["operation_id"],
+        "previous_seq": previous_seq,
+        "applied_seq": applied_seq,
+        "restored_seq": restored_seq,
+    }
+
+
 def proposal_view(
     conn: Connection[DictRow], run: DictRow, report: InvestigationReport | None, principal: OperatorPrincipal,
 ) -> ReviewProposalView | None:
@@ -64,6 +103,18 @@ def proposal_view(
     if proposal is None:
         return None
     return read_proposal_for_review(conn, proposal.proposal_ref, proposal.proposal_revision, principal, run_row=run)
+
+
+def proposal_view_with_sequences(
+    conn: Connection[DictRow], run: DictRow, report: InvestigationReport | None, principal: OperatorPrincipal,
+) -> tuple[ReviewProposalView | None, dict[str, Any] | None]:
+    proposal = review_candidate(report) if report is not None else None
+    if proposal is None:
+        return None, None
+    review, op_row = read_proposal_with_operation(
+        conn, proposal.proposal_ref, proposal.proposal_revision, principal, run_row=run,
+    )
+    return review, operation_sequences(op_row, run, review)
 
 
 def saved_artifacts(

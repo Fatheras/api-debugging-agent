@@ -59,6 +59,8 @@ function buildLocation(view: ConsoleView, runRef: string | null): string {
 export function App() {
   const initial = readLocation();
   const [token, setToken] = useState("");
+  const [sessionEpoch, setSessionEpoch] = useState(0);
+  const [runEpoch, setRunEpoch] = useState(0);
   const [activeView, setActiveView] = useState<ConsoleView>(initial.view);
   const [activeRunRef, setActiveRunRef] = useState<string | null>(initial.runRef);
   const [sessionRuns, setSessionRuns] = useState<SessionRunItem[]>([]);
@@ -84,7 +86,9 @@ export function App() {
   const [evidenceErrors, setEvidenceErrors] = useState<Record<string, string>>({});
 
   const tokenRef = useRef(token);
+  const sessionEpochRef = useRef(0);
   const runRefCurrent = useRef(activeRunRef);
+  const runEpochRef = useRef(0);
   const nextAfterRef = useRef(nextAfter);
   const evidenceCacheRef = useRef(evidenceCache);
   const evidenceInFlightRef = useRef<Set<string>>(new Set());
@@ -133,13 +137,17 @@ export function App() {
   );
 
   const resetRunData = useCallback(() => {
+    runEpochRef.current += 1;
+    setRunEpoch(runEpochRef.current);
     setRunStatus(null);
     setEvents([]);
     setNextAfter(0);
     nextAfterRef.current = 0;
+    setRunLoading(false);
     setRunError(null);
     setRunFatalError(false);
     setReport(null);
+    setReportLoading(false);
     setReportError(null);
     setConflictNotice(null);
     setEvidenceCache({});
@@ -150,6 +158,9 @@ export function App() {
 
   const handleSetToken = useCallback(
     (nextToken: string) => {
+      sessionEpochRef.current += 1;
+      setSessionEpoch(sessionEpochRef.current);
+      tokenRef.current = nextToken;
       resetRunData();
       setSessionRuns([]);
       setToken(nextToken);
@@ -158,6 +169,9 @@ export function App() {
   );
 
   const handleClearToken = useCallback(() => {
+    sessionEpochRef.current += 1;
+    setSessionEpoch(sessionEpochRef.current);
+    tokenRef.current = "";
     setToken("");
     setSessionRuns([]);
     resetRunData();
@@ -167,6 +181,7 @@ export function App() {
   const loadArtifact = useCallback(async (artifactId: string) => {
     const currentToken = tokenRef.current;
     const currentRun = runRefCurrent.current;
+    const epoch = runEpochRef.current;
     if (!currentToken || !currentRun) {
       return;
     }
@@ -182,33 +197,51 @@ export function App() {
     });
     try {
       const response = await fetchEvidenceArtifact(currentToken, artifactId);
-      if (tokenRef.current !== currentToken || runRefCurrent.current !== currentRun) {
+      if (
+        runEpochRef.current !== epoch ||
+        tokenRef.current !== currentToken ||
+        runRefCurrent.current !== currentRun
+      ) {
         return;
       }
       setEvidenceCache((prev) => ({ ...prev, [artifactId]: response }));
     } catch (err) {
-      if (tokenRef.current !== currentToken || runRefCurrent.current !== currentRun) {
+      if (
+        runEpochRef.current !== epoch ||
+        tokenRef.current !== currentToken ||
+        runRefCurrent.current !== currentRun
+      ) {
         return;
       }
       const message = err instanceof ApiError ? `HTTP ${err.status} (${err.detail})` : "Failed to load artifact";
       setEvidenceErrors((prev) => ({ ...prev, [artifactId]: message }));
     } finally {
-      evidenceInFlightRef.current.delete(artifactId);
-      setEvidenceLoading((prev) => ({ ...prev, [artifactId]: false }));
+      if (runEpochRef.current === epoch) {
+        evidenceInFlightRef.current.delete(artifactId);
+        setEvidenceLoading((prev) => ({ ...prev, [artifactId]: false }));
+      }
     }
   }, []);
 
-  const refreshReport = useCallback(async (targetRunRef: string, currentToken: string) => {
+  const refreshReport = useCallback(async (targetRunRef: string, currentToken: string, epoch: number) => {
     setReportLoading(true);
     try {
       const fetched = await fetchRunReport(currentToken, targetRunRef);
-      if (tokenRef.current !== currentToken || runRefCurrent.current !== targetRunRef) {
+      if (
+        runEpochRef.current !== epoch ||
+        tokenRef.current !== currentToken ||
+        runRefCurrent.current !== targetRunRef
+      ) {
         return;
       }
       setReport(fetched);
       setReportError(null);
     } catch (err) {
-      if (tokenRef.current !== currentToken || runRefCurrent.current !== targetRunRef) {
+      if (
+        runEpochRef.current !== epoch ||
+        tokenRef.current !== currentToken ||
+        runRefCurrent.current !== targetRunRef
+      ) {
         return;
       }
       if (err instanceof ApiError && err.status === 404) {
@@ -220,7 +253,11 @@ export function App() {
         setReportError("Failed to fetch report.");
       }
     } finally {
-      if (tokenRef.current === currentToken && runRefCurrent.current === targetRunRef) {
+      if (
+        runEpochRef.current === epoch &&
+        tokenRef.current === currentToken &&
+        runRefCurrent.current === targetRunRef
+      ) {
         setReportLoading(false);
       }
     }
@@ -229,13 +266,18 @@ export function App() {
   const refreshRun = useCallback(async (): Promise<RunStatusResponse | null> => {
     const currentToken = tokenRef.current;
     const currentRun = runRefCurrent.current;
+    const epoch = runEpochRef.current;
     if (!currentToken || !currentRun) {
       return null;
     }
     setRunLoading(true);
     try {
       const status = await fetchRunStatus(currentToken, currentRun);
-      if (tokenRef.current !== currentToken || runRefCurrent.current !== currentRun) {
+      if (
+        runEpochRef.current !== epoch ||
+        tokenRef.current !== currentToken ||
+        runRefCurrent.current !== currentRun
+      ) {
         return null;
       }
       setRunStatus(status);
@@ -246,7 +288,11 @@ export function App() {
       const newPages: TraceEvent[] = [];
       for (let pageCount = 0; pageCount < 50; pageCount += 1) {
         const page = await fetchRunEvents(currentToken, currentRun, cursor, 25);
-        if (tokenRef.current !== currentToken || runRefCurrent.current !== currentRun) {
+        if (
+          runEpochRef.current !== epoch ||
+          tokenRef.current !== currentToken ||
+          runRefCurrent.current !== currentRun
+        ) {
           return null;
         }
         newPages.push(...page.events);
@@ -273,11 +319,15 @@ export function App() {
       }
 
       if (status.status !== "queued" && status.status !== "running") {
-        await refreshReport(currentRun, currentToken);
+        await refreshReport(currentRun, currentToken, epoch);
       }
       return status;
     } catch (err) {
-      if (tokenRef.current !== currentToken || runRefCurrent.current !== currentRun) {
+      if (
+        runEpochRef.current !== epoch ||
+        tokenRef.current !== currentToken ||
+        runRefCurrent.current !== currentRun
+      ) {
         return null;
       }
       if (err instanceof ApiError) {
@@ -298,7 +348,11 @@ export function App() {
       }
       return null;
     } finally {
-      if (tokenRef.current === currentToken && runRefCurrent.current === currentRun) {
+      if (
+        runEpochRef.current === epoch &&
+        tokenRef.current === currentToken &&
+        runRefCurrent.current === currentRun
+      ) {
         setRunLoading(false);
       }
     }
@@ -329,54 +383,127 @@ export function App() {
     return () => window.clearTimeout(timerId);
   }, [token, activeRunRef, runStatus, runFatalError, runLoading, refreshRun]);
 
-  const handleStarted = (runRef: string, integrationRef: string, symptom: string) => {
-    setSessionRuns((prev) => [
-      { runRef, integrationRef, symptom },
-      ...prev.filter((item) => item.runRef !== runRef),
-    ]);
-    navigate("timeline", runRef);
-  };
+  const handleStarted = useCallback(
+    (runRef: string, integrationRef: string, symptom: string, originSessionEpoch: number) => {
+      if (originSessionEpoch !== sessionEpochRef.current || !tokenRef.current) {
+        return;
+      }
+      setSessionRuns((prev) => [
+        { runRef, integrationRef, symptom },
+        ...prev.filter((item) => item.runRef !== runRef),
+      ]);
+      navigate("timeline", runRef);
+    },
+    [navigate],
+  );
 
   const handleOpenExistingRun = (runRef: string) => {
     navigate("timeline", runRef);
   };
 
-  const handleAnswerAccepted = async () => {
-    setConflictNotice(null);
-    await refreshRun();
-  };
-
-  const handleAnswerConflict = async (code: string, submittedQuestionId: string) => {
-    const refreshed = await refreshRun();
-    if (refreshed) {
-      setConflictNotice(describeAnswerConflict(code, submittedQuestionId, refreshed));
+  const handleUnauthorized = useCallback((originSessionEpoch: number, originRunEpoch?: number) => {
+    if (originSessionEpoch !== sessionEpochRef.current || !tokenRef.current) {
+      return;
     }
-  };
-
-  const handleDecisionAccepted = async () => {
-    setConflictNotice(null);
-    await refreshRun();
-  };
-
-  const handleDecisionConflict = async (
-    code: string,
-    submittedProposalRef: string,
-    submittedRevision: number,
-    previousBaselineRevision: string | null,
-  ) => {
-    const refreshed = await refreshRun();
-    if (refreshed) {
-      setConflictNotice(
-        describeApprovalConflict(
-          code,
-          submittedProposalRef,
-          submittedRevision,
-          previousBaselineRevision,
-          refreshed,
-        ),
-      );
+    if (originRunEpoch !== undefined && originRunEpoch !== runEpochRef.current) {
+      return;
     }
-  };
+    setRunFatalError(true);
+  }, []);
+
+  const handleAnswerAccepted = useCallback(
+    async (originSessionEpoch: number, originRunEpoch: number) => {
+      if (
+        originSessionEpoch !== sessionEpochRef.current ||
+        originRunEpoch !== runEpochRef.current ||
+        !tokenRef.current
+      ) {
+        return;
+      }
+      setConflictNotice(null);
+      await refreshRun();
+    },
+    [refreshRun],
+  );
+
+  const handleAnswerConflict = useCallback(
+    async (
+      code: string,
+      submittedQuestionId: string,
+      originSessionEpoch: number,
+      originRunEpoch: number,
+    ) => {
+      if (
+        originSessionEpoch !== sessionEpochRef.current ||
+        originRunEpoch !== runEpochRef.current ||
+        !tokenRef.current
+      ) {
+        return;
+      }
+      const refreshed = await refreshRun();
+      if (
+        refreshed &&
+        originSessionEpoch === sessionEpochRef.current &&
+        originRunEpoch === runEpochRef.current &&
+        tokenRef.current
+      ) {
+        setConflictNotice(describeAnswerConflict(code, submittedQuestionId, refreshed));
+      }
+    },
+    [refreshRun],
+  );
+
+  const handleDecisionAccepted = useCallback(
+    async (originSessionEpoch: number, originRunEpoch: number) => {
+      if (
+        originSessionEpoch !== sessionEpochRef.current ||
+        originRunEpoch !== runEpochRef.current ||
+        !tokenRef.current
+      ) {
+        return;
+      }
+      setConflictNotice(null);
+      await refreshRun();
+    },
+    [refreshRun],
+  );
+
+  const handleDecisionConflict = useCallback(
+    async (
+      code: string,
+      submittedProposalRef: string,
+      submittedRevision: number,
+      previousBaselineRevision: string | null,
+      originSessionEpoch: number,
+      originRunEpoch: number,
+    ) => {
+      if (
+        originSessionEpoch !== sessionEpochRef.current ||
+        originRunEpoch !== runEpochRef.current ||
+        !tokenRef.current
+      ) {
+        return;
+      }
+      const refreshed = await refreshRun();
+      if (
+        refreshed &&
+        originSessionEpoch === sessionEpochRef.current &&
+        originRunEpoch === runEpochRef.current &&
+        tokenRef.current
+      ) {
+        setConflictNotice(
+          describeApprovalConflict(
+            code,
+            submittedProposalRef,
+            submittedRevision,
+            previousBaselineRevision,
+            refreshed,
+          ),
+        );
+      }
+    },
+    [refreshRun],
+  );
 
   return (
     <div className="app-shell">
@@ -393,6 +520,7 @@ export function App() {
         <button
           type="button"
           className={`tab-btn ${activeView === "start" ? "tab-active" : ""}`}
+          aria-current={activeView === "start" ? "page" : undefined}
           onClick={() => navigate("start", activeRunRef)}
         >
           1. Start Investigation
@@ -400,27 +528,38 @@ export function App() {
         <button
           type="button"
           className={`tab-btn ${activeView === "timeline" ? "tab-active" : ""}`}
+          aria-current={activeView === "timeline" ? "page" : undefined}
           disabled={!activeRunRef}
           onClick={() => navigate("timeline", activeRunRef)}
         >
           2. Timeline &amp; Clarification
+          {runStatus?.status === "clarification_required" ? (
+            <span className="tab-badge" aria-label="action required">?</span>
+          ) : null}
         </button>
         <button
           type="button"
           className={`tab-btn ${activeView === "review" ? "tab-active" : ""}`}
+          aria-current={activeView === "review" ? "page" : undefined}
           disabled={!activeRunRef}
           onClick={() => navigate("review", activeRunRef)}
         >
           3. Review Change
-          {runStatus?.status === "candidate_ready_for_review" ? <span className="tab-dot" aria-hidden="true" /> : null}
+          {runStatus?.status === "candidate_ready_for_review" ? (
+            <span className="tab-badge" aria-label="review required">◆</span>
+          ) : null}
         </button>
         <button
           type="button"
           className={`tab-btn ${activeView === "report" ? "tab-active" : ""}`}
+          aria-current={activeView === "report" ? "page" : undefined}
           disabled={!activeRunRef}
           onClick={() => navigate("report", activeRunRef)}
         >
           4. Report &amp; Export
+          {runStatus?.status === "resolved_verified" ? (
+            <span className="tab-badge tab-badge-success" aria-label="verified">✓</span>
+          ) : null}
         </button>
       </nav>
 
@@ -429,24 +568,31 @@ export function App() {
           <section className="card">
             <p className="muted">
               Enter your operator bearer credential above to load run{" "}
-              {activeRunRef ? <code className="mono">{activeRunRef}</code> : "details"}.
+              {activeRunRef ? <code className="mono wrap-anywhere">{activeRunRef}</code> : "details"}.
             </p>
           </section>
         ) : null}
 
         {activeView === "start" ? (
           <StartView
+            key={sessionEpoch}
             token={token}
+            sessionEpoch={sessionEpoch}
             sessionRuns={sessionRuns}
-            onStarted={(runRef, integrationRef, symptom) => handleStarted(runRef, integrationRef, symptom)}
+            onStarted={(runRef, integrationRef, symptom, _reused, originSession) =>
+              handleStarted(runRef, integrationRef, symptom, originSession)
+            }
             onOpenExistingRun={handleOpenExistingRun}
-            onUnauthorized={() => setRunFatalError(true)}
+            onUnauthorized={(originSession) => handleUnauthorized(originSession)}
           />
         ) : null}
 
         {activeView === "timeline" && activeRunRef && token ? (
           <TimelineView
+            key={sessionEpoch}
             token={token}
+            sessionEpoch={sessionEpoch}
+            runEpoch={runEpoch}
             runRef={activeRunRef}
             run={runStatus}
             events={events}
@@ -462,16 +608,20 @@ export function App() {
             onAnswerAccepted={handleAnswerAccepted}
             onAnswerConflict={handleAnswerConflict}
             onDismissConflict={() => setConflictNotice(null)}
-            onUnauthorized={() => setRunFatalError(true)}
+            onUnauthorized={handleUnauthorized}
             onNavigate={(view) => navigate(view, activeRunRef)}
           />
         ) : null}
 
         {activeView === "review" && activeRunRef && token ? (
           <ReviewView
+            key={sessionEpoch}
             token={token}
+            sessionEpoch={sessionEpoch}
+            runEpoch={runEpoch}
             runRef={activeRunRef}
             run={runStatus}
+            events={events}
             conflictNotice={conflictNotice}
             evidenceCache={evidenceCache}
             evidenceLoading={evidenceLoading}
@@ -481,7 +631,7 @@ export function App() {
             onDecisionAccepted={handleDecisionAccepted}
             onDecisionConflict={handleDecisionConflict}
             onDismissConflict={() => setConflictNotice(null)}
-            onUnauthorized={() => setRunFatalError(true)}
+            onUnauthorized={handleUnauthorized}
             onNavigate={(view) => navigate(view, activeRunRef)}
           />
         ) : null}
@@ -490,6 +640,7 @@ export function App() {
           <ReportView
             runRef={activeRunRef}
             run={runStatus}
+            events={events}
             report={report}
             loading={reportLoading}
             error={reportError}
@@ -498,7 +649,7 @@ export function App() {
             evidenceErrors={evidenceErrors}
             onLoadArtifact={(id) => void loadArtifact(id)}
             onRefresh={async () => {
-              await refreshReport(activeRunRef, token);
+              await refreshReport(activeRunRef, token, runEpochRef.current);
             }}
             onNavigate={(view) => navigate(view, activeRunRef)}
           />

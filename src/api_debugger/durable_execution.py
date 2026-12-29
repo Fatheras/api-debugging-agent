@@ -634,10 +634,10 @@ def get_proposal_for_review(
         return read_proposal_for_review(conn, proposal_ref, proposal_revision, principal)
 
 
-def read_proposal_for_review(
+def _read_proposal_bundle(
     conn: psycopg.Connection[DictRow], proposal_ref: str, proposal_revision: int, principal: OperatorPrincipal,
     *, run_row: DictRow | None = None,
-) -> ReviewProposalView:
+) -> tuple[ReviewProposalView, dict[str, Any] | None]:
     prop_row = conn.execute(
         "SELECT * FROM app.proposals WHERE proposal_ref = %s AND proposal_revision = %s",
         (proposal_ref, proposal_revision),
@@ -671,7 +671,22 @@ def read_proposal_for_review(
         ).fetchone()
         if op_row is not None else None
     )
-    return _build_review_view(prop_row, run_row, int_row, approval_row, op_row, verif_row)
+    return _build_review_view(prop_row, run_row, int_row, approval_row, op_row, verif_row), op_row
+
+
+def read_proposal_for_review(
+    conn: psycopg.Connection[DictRow], proposal_ref: str, proposal_revision: int, principal: OperatorPrincipal,
+    *, run_row: DictRow | None = None,
+) -> ReviewProposalView:
+    view, _ = _read_proposal_bundle(conn, proposal_ref, proposal_revision, principal, run_row=run_row)
+    return view
+
+
+def read_proposal_with_operation(
+    conn: psycopg.Connection[DictRow], proposal_ref: str, proposal_revision: int, principal: OperatorPrincipal,
+    *, run_row: DictRow | None = None,
+) -> tuple[ReviewProposalView, dict[str, Any] | None]:
+    return _read_proposal_bundle(conn, proposal_ref, proposal_revision, principal, run_row=run_row)
 
 
 def list_review_proposals(

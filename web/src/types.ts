@@ -195,10 +195,32 @@ export interface ArtifactRef {
   reference: string;
 }
 
+export interface OperationSequences {
+  operation_id: string;
+  previous_seq: number | null;
+  applied_seq: number | null;
+  restored_seq: number | null;
+}
+
+export interface ExportSummary {
+  backend: string;
+  bucket: string | null;
+  report_version: number;
+  report_object_key: string | null;
+  report_sha256: string | null;
+  status: string;
+  last_error: string | null;
+  attempts: number;
+  completed_at: string | null;
+}
+
 export interface RunStatusResponse {
   run_ref: string;
   status: RunStatus;
   integration_ref: string;
+  agent_backend?: string | null;
+  model_id?: string | null;
+  symptom?: string;
   terminal_reason: string;
   summary: string;
   budget: RunBudget;
@@ -206,7 +228,9 @@ export interface RunStatusResponse {
   remaining_active_seconds: number;
   clarification: ClarificationPrompt | null;
   proposal: ReviewProposalView | null;
+  operation_sequences?: OperationSequences | null;
   artifacts: ArtifactRef[];
+  export?: ExportSummary | null;
 }
 
 export interface StartRunPayload {
@@ -296,6 +320,7 @@ export interface InvestigationReportData {
     integration_ref: string;
     corpus_snapshot_id: string;
     model_id: string;
+    agent_backend?: string | null;
     run_ref: string;
     fixture: string | null;
     baseline_revision: string | null;

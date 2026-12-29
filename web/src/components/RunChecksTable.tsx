@@ -1,20 +1,32 @@
 import type { RunChecks } from "../types";
+import { describeTrialLegStatus, type TrialCheckRole } from "../format";
+
+interface RunChecksRow {
+  label: string;
+  checks: RunChecks | null | undefined;
+  role?: TrialCheckRole;
+  reproduced?: boolean | null;
+}
 
 interface RunChecksTableProps {
-  rows: Array<{ label: string; checks: RunChecks | null | undefined }>;
+  rows: RunChecksRow[];
 }
 
 function boolBadge(value: boolean | null | undefined) {
   if (value === null || value === undefined) {
     return <span className="muted">n/a</span>;
   }
-  return <span className={`pill pill-${value ? "success" : "danger"}`}>{value ? "yes" : "no"}</span>;
+  return (
+    <span className={`pill pill-${value ? "success" : "danger"}`}>
+      <span aria-hidden="true">{value ? "✓" : "✗"}</span> {value ? "yes" : "no"}
+    </span>
+  );
 }
 
 export function RunChecksTable({ rows }: RunChecksTableProps) {
   const populated = rows.filter((row) => row.checks !== null && row.checks !== undefined);
   if (populated.length === 0) {
-    return <p className="muted">No detailed check snapshots recorded.</p>;
+    return <p className="muted small">No detailed check snapshots recorded.</p>;
   }
 
   return (
@@ -34,27 +46,20 @@ export function RunChecksTable({ rows }: RunChecksTableProps) {
           </tr>
         </thead>
         <tbody>
-          {populated.map(({ label, checks }) => {
+          {populated.map(({ label, checks, role = "saved", reproduced }) => {
             if (!checks) {
               return null;
             }
-            const passed =
-              checks.passed ??
-              (checks.completed &&
-                checks.response_shape &&
-                checks.request_sequence &&
-                checks.complete &&
-                checks.unique &&
-                checks.record_values &&
-                checks.event_delivered !== false &&
-                checks.event_consumed !== false);
+            const status = describeTrialLegStatus(role, checks, undefined, reproduced);
             return (
               <tr key={label}>
                 <td>
                   <strong>{label}</strong>{" "}
-                  <span className={`pill pill-${passed ? "success" : "danger"}`}>{passed ? "passed" : "failed"}</span>
+                  <span className={`pill pill-${status.badgeTone}`}>
+                    <span aria-hidden="true">{status.symbol}</span> {status.badgeLabel}
+                  </span>
                 </td>
-                <td className="mono">
+                <td className="mono tabular">
                   {checks.customer_count} / {checks.expected_customers}
                 </td>
                 <td>{boolBadge(checks.complete)}</td>
@@ -62,10 +67,10 @@ export function RunChecksTable({ rows }: RunChecksTableProps) {
                 <td>{boolBadge(checks.record_values)}</td>
                 <td>{boolBadge(checks.event_delivered)}</td>
                 <td>{boolBadge(checks.event_consumed)}</td>
-                <td className="mono">
+                <td className="mono wrap-anywhere">
                   {checks.received_topics.length > 0 ? checks.received_topics.join(", ") : "—"}
                 </td>
-                <td className="mono">{checks.http_responses}</td>
+                <td className="mono tabular">{checks.http_responses}</td>
               </tr>
             );
           })}

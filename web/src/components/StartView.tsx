@@ -1,19 +1,28 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, newRequestKey, startInvestigation } from "../api";
+import { isCurrentSession } from "../asyncGuards";
 import type { EventType, StartRunPayload } from "../types";
 
 interface StartViewProps {
   token: string;
+  sessionEpoch: number;
   sessionRuns: Array<{ runRef: string; integrationRef: string; symptom: string }>;
-  onStarted: (runRef: string, integrationRef: string, symptom: string, reused: boolean) => void;
+  onStarted: (
+    runRef: string,
+    integrationRef: string,
+    symptom: string,
+    reused: boolean,
+    originSessionEpoch: number,
+  ) => void;
   onOpenExistingRun: (runRef: string) => void;
-  onUnauthorized: () => void;
+  onUnauthorized: (originSessionEpoch: number) => void;
 }
 
 const DEMO_SYMPTOM = "A customer event is missing from the sync.";
 
 export function StartView({
   token,
+  sessionEpoch,
   sessionRuns,
   onStarted,
   onOpenExistingRun,
@@ -26,8 +35,21 @@ export function StartView({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastKeyUsed, setLastKeyUsed] = useState<string | null>(null);
+  const [canRetrySameKey, setCanRetrySameKey] = useState(false);
 
-  const pendingDraftRef = useRef<{ signature: string; key: string } | null>(null);
+  const pendingDraftRef = useRef<{ signature: string; key: string; payload: StartRunPayload } | null>(null);
+  const inFlightRef = useRef(false);
+  const currentSessionRef = useRef({ sessionEpoch, hasToken: Boolean(token) });
+  const mountedRef = useRef(true);
+
+  currentSessionRef.current = { sessionEpoch, hasToken: Boolean(token) };
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const buildPayload = (): StartRunPayload => ({
     symptom: symptom.trim(),
@@ -35,54 +57,93 @@ export function StartView({
     expected_event: expectedEventChoice === "unspecified" ? null : expectedEventChoice,
   });
 
-  const getKeyForPayload = (payload: StartRunPayload): string => {
-    const signature = JSON.stringify(payload);
-    if (pendingDraftRef.current && pendingDraftRef.current.signature === signature) {
-      return pendingDraftRef.current.key;
+  const submitPayload = async (payload: StartRunPayload, forcedKey?: string) => {
+    if (inFlightRef.current) {
+      return;
     }
-    const key = newRequestKey("start");
-    pendingDraftRef.current = { signature, key };
-    return key;
-  };
-
-  const handleStart = async (event: React.FormEvent) => {
-    event.preventDefault();
     if (!token) {
       setError("Enter an operator bearer credential above before starting an investigation.");
       return;
     }
-    const payload = buildPayload();
     if (!payload.symptom) {
-      setError("Describe the integration symptom before starting.");
+      setError("Describe the customer-visible symptom before starting.");
       return;
     }
-    const requestKey = getKeyForPayload(payload);
+    const signature = JSON.stringify(payload);
+    let requestKey = forcedKey;
+    if (!requestKey) {
+      if (pendingDraftRef.current && pendingDraftRef.current.signature === signature) {
+        requestKey = pendingDraftRef.current.key;
+      } else {
+        requestKey = newRequestKey("start");
+        pendingDraftRef.current = { signature, key: requestKey, payload };
+      }
+    }
+
+    const originSession = { sessionEpoch, hasToken: Boolean(token) };
+    const isStillValid = () =>
+      mountedRef.current && isCurrentSession(originSession, currentSessionRef.current);
+
+    inFlightRef.current = true;
     setLastKeyUsed(requestKey);
     setSubmitting(true);
     setError(null);
+    setCanRetrySameKey(false);
     try {
       const response = await startInvestigation(token, payload, requestKey);
+      if (!isStillValid()) {
+        return;
+      }
       pendingDraftRef.current = null;
       onStarted(
         response.run_ref,
         payload.integration_ref ?? "lab-demo",
         payload.symptom,
         response.reused,
+        originSession.sessionEpoch,
       );
     } catch (err) {
+      if (!isStillValid()) {
+        return;
+      }
       if (err instanceof ApiError) {
         if (err.status === 401) {
-          onUnauthorized();
+          onUnauthorized(originSession.sessionEpoch);
           setError("HTTP 401 NOT_AUTHORIZED — verify your operator bearer credential.");
+        } else if (err.status === 403) {
+          pendingDraftRef.current = null;
+          setError(`HTTP 403 (${err.detail}) — this operator scope is not authorized to start this integration.`);
+        } else if (err.status === 409) {
+          setError(`HTTP 409 (${err.detail}) — request key conflicted with a different payload.`);
+        } else if (err.status >= 500) {
+          setCanRetrySameKey(true);
+          setError(`HTTP ${err.status} (${err.detail}) — retry will reuse the same request key and payload.`);
         } else {
-          setError(`HTTP ${err.status} (${err.detail}) — you can retry using the same request key.`);
+          setError(`HTTP ${err.status} (${err.detail}) — review the request fields before retrying.`);
         }
       } else {
-        setError("Network error while queueing run — retrying will reuse the same request key.");
+        setCanRetrySameKey(true);
+        setError("Network error while queueing run — retrying will reuse the same request key and payload.");
       }
     } finally {
-      setSubmitting(false);
+      if (isStillValid()) {
+        inFlightRef.current = false;
+        setSubmitting(false);
+      }
     }
+  };
+
+  const handleStart = async (event: React.FormEvent) => {
+    event.preventDefault();
+    await submitPayload(buildPayload());
+  };
+
+  const handleRetry = async () => {
+    const pending = pendingDraftRef.current;
+    if (!pending) {
+      return;
+    }
+    await submitPayload(pending.payload, pending.key);
   };
 
   const handleOpenExisting = (event: React.FormEvent) => {
@@ -95,23 +156,27 @@ export function StartView({
   };
 
   return (
-    <div className="view-grid">
+    <div className="view-grid start-grid">
       <section className="card">
         <div className="card-header">
           <div>
             <h2>1. Start Investigation</h2>
-            <p className="muted">
-              Queue a durable investigation against a seeded integration in the local synthetic lab.
+            <p className="muted small">
+              Queue a durable investigation in the local synthetic lab. The claiming worker selects and pins the
+              decision backend (<code className="mono">stub</code> or <code className="mono">live</code>) when it
+              starts the run.
             </p>
           </div>
           <button
             type="button"
             className="btn btn-secondary btn-sm"
+            disabled={submitting}
             onClick={() => {
               setIntegrationRef("lab-demo");
               setSymptom(DEMO_SYMPTOM);
               setExpectedEventChoice("unspecified");
               setError(null);
+              setCanRetrySameKey(false);
             }}
           >
             Fill webhook demo
@@ -121,7 +186,7 @@ export function StartView({
         <form onSubmit={handleStart} className="stack-form">
           <div className="field">
             <label htmlFor="integration-ref-input" className="field-label">
-              Seeded Integration (<code>integration_ref</code>)
+              Seeded Integration (<code className="mono">integration_ref</code>)
             </label>
             <input
               id="integration-ref-input"
@@ -132,17 +197,18 @@ export function StartView({
               disabled={!token || submitting}
             />
             <span className="field-help">
-              Default seeded webhook demo target is <code>lab-demo</code> (<code>events</code> fixture).
+              Default local demo target is <code className="mono">lab-demo</code> (<code className="mono">events</code>{" "}
+              fixture). Syncs can finish successfully even when the subscribed event topic misses changes.
             </span>
           </div>
 
           <div className="field">
             <label htmlFor="symptom-input" className="field-label">
-              Symptom
+              Customer-visible symptom
             </label>
             <textarea
               id="symptom-input"
-              rows={4}
+              rows={3}
               maxLength={2000}
               value={symptom}
               onChange={(e) => setSymptom(e.target.value)}
@@ -150,14 +216,14 @@ export function StartView({
               disabled={!token || submitting}
             />
             <span className="field-help">
-              Leave the specific event topic out of the symptom and select Unspecified below to exercise the
-              clarification pause.
+              Leave the event topic unspecified to see how the console pauses and asks the operator for business intent
+              instead of guessing between valid topics.
             </span>
           </div>
 
           <div className="field">
             <label htmlFor="expected-event-select" className="field-label">
-              Expected Event (<code>expected_event</code>)
+              Expected Event (<code className="mono">expected_event</code>)
             </label>
             <select
               id="expected-event-select"
@@ -165,17 +231,30 @@ export function StartView({
               onChange={(e) => setExpectedEventChoice(e.target.value as "unspecified" | EventType)}
               disabled={!token || submitting}
             >
-              <option value="unspecified">Unspecified (null — ask operator if ambiguous)</option>
-              <option value="customer.updated">customer.updated</option>
-              <option value="customer.created">customer.created</option>
+              <option value="unspecified">Unspecified (null — ask operator when ambiguous)</option>
+              <option value="customer.created">customer.created — new customer records</option>
+              <option value="customer.updated">customer.updated — updates to existing customers</option>
             </select>
           </div>
 
           {error ? (
             <div className="alert alert-danger" role="alert">
-              {error}
+              <div>{error}</div>
               {lastKeyUsed ? (
-                <div className="muted mono">Idempotency-Key: {lastKeyUsed}</div>
+                <div className="muted mono small wrap-anywhere" style={{ marginTop: "0.3rem" }}>
+                  Idempotency-Key: {lastKeyUsed}
+                </div>
+              ) : null}
+              {canRetrySameKey && pendingDraftRef.current ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ marginTop: "0.5rem" }}
+                  disabled={submitting || !token}
+                  onClick={() => void handleRetry()}
+                >
+                  Retry with same request key
+                </button>
               ) : null}
             </div>
           ) : null}
@@ -190,7 +269,7 @@ export function StartView({
 
       <aside className="card">
         <h2>Open Existing Run</h2>
-        <p className="muted">Inspect a previously started run by its run reference.</p>
+        <p className="muted small">Inspect a queued, waiting, or completed run by its reference.</p>
 
         <form onSubmit={handleOpenExisting} className="input-row">
           <label htmlFor="open-run-input" className="sr-only">
@@ -212,14 +291,16 @@ export function StartView({
         <div className="session-runs">
           <h3>Runs Started This Session</h3>
           {sessionRuns.length === 0 ? (
-            <p className="muted">No runs queued in this session yet.</p>
+            <p className="muted small">No runs queued in this browser session yet.</p>
           ) : (
             <ul className="session-run-list">
               {sessionRuns.map((item) => (
                 <li key={item.runRef} className="session-run-item">
-                  <div>
-                    <code className="mono">{item.runRef}</code>
-                    <div className="muted small">{item.integrationRef} — {item.symptom}</div>
+                  <div className="min-w-0">
+                    <code className="mono wrap-anywhere">{item.runRef}</code>
+                    <div className="muted small">
+                      {item.integrationRef} — {item.symptom}
+                    </div>
                   </div>
                   <button
                     type="button"
@@ -227,7 +308,7 @@ export function StartView({
                     onClick={() => onOpenExistingRun(item.runRef)}
                     disabled={!token}
                   >
-                    Open timeline
+                    Open
                   </button>
                 </li>
               ))}

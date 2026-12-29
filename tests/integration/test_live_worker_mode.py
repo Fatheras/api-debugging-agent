@@ -250,6 +250,8 @@ def test_live_worker_resume_pinning_usage_and_stub_isolation(checkpoint_database
 
             turn1_view = client.get(run_path, headers=headers).json()
             assert turn1_view["status"] == "clarification_required"
+            assert turn1_view["agent_backend"] == "live"
+            assert turn1_view["model_id"] == "gemini-3.8-flash"
             assert turn1_view["budget"]["max_run_tokens"] == 300000
             assert turn1_view["budget"]["max_model_turns"] == 15
             assert turn1_view["usage"]["model_attempts"] == 1
@@ -299,6 +301,8 @@ def test_live_worker_resume_pinning_usage_and_stub_isolation(checkpoint_database
             assert len(vertex_requests) == 4
 
             review_view = client.get(run_path, headers=headers).json()
+            assert review_view["agent_backend"] == "live"
+            assert review_view["model_id"] == "gemini-3.8-flash"
             assert review_view["usage"]["model_attempts"] == 4
             assert review_view["usage"]["tokens_reserved"] == 196384
             assert review_view["usage"]["tokens_charged"] == 5400
@@ -340,6 +344,11 @@ def test_live_worker_resume_pinning_usage_and_stub_isolation(checkpoint_database
 
             final_view = client.get(run_path, headers=headers).json()
             assert final_view["status"] == "resolved_verified"
+            assert final_view["agent_backend"] == "live"
+            assert final_view["model_id"] == "gemini-3.8-flash"
+            assert final_view["operation_sequences"]["previous_seq"] == 1
+            assert final_view["operation_sequences"]["applied_seq"] == 2
+            assert final_view["operation_sequences"]["restored_seq"] is None
             assert final_view["usage"]["tokens_charged"] == 5400
 
             final_report = client.get(f"{run_path}/report", headers=headers).json()
