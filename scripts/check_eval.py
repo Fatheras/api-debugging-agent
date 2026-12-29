@@ -35,7 +35,7 @@ Stage 2.3B semantic scope (explicit ``--mode semantic``; requires integrity pass
   reports blind comparison results while rejecting incorrect blind applications and
   false resolutions.
 
-Does NOT implement Stage 2.3C summary exports or CI integration.
+Does NOT wire CI evaluation automation (deferred to Stage 2.3C.2).
 """
 
 from __future__ import annotations
@@ -46,11 +46,13 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from hashlib import sha256
+import importlib.util
 import json
 import math
 from pathlib import Path
 import re
-from typing import Any, TypeGuard
+import sys
+from typing import TYPE_CHECKING, Any, TypeGuard
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
@@ -83,6 +85,20 @@ from api_debugger.phase4_smoke import (
     INTEGRATION, WORKFLOWS as SMOKE_WORKFLOWS, grade_suite, smoke_settings,
 )
 from api_debugger.retrieval_evaluation import LABELS_PATH, RECALL_TARGET, SCOPE, EvidenceLabel, QueryLabel
+
+if TYPE_CHECKING:
+    import eval_report as _eval_report_mod
+else:
+    _REPORT_MOD_NAME = "_api_debugger_eval_report"
+    _REPORT_MOD_PATH = Path(__file__).resolve().parent / "eval_report.py"
+    if _REPORT_MOD_NAME in sys.modules:
+        _eval_report_mod = sys.modules[_REPORT_MOD_NAME]
+    else:
+        _REPORT_SPEC = importlib.util.spec_from_file_location(_REPORT_MOD_NAME, _REPORT_MOD_PATH)
+        assert _REPORT_SPEC is not None and _REPORT_SPEC.loader is not None
+        _eval_report_mod = importlib.util.module_from_spec(_REPORT_SPEC)
+        sys.modules[_REPORT_MOD_NAME] = _eval_report_mod
+        _REPORT_SPEC.loader.exec_module(_eval_report_mod)
 
 SPLITS: tuple[Split, ...] = ("development", "validation", "held-out")
 EXPECTED_SPLIT_CASE_COUNTS: dict[Split, int] = {"development": 18, "validation": 6, "held-out": 12}
@@ -2736,12 +2752,18 @@ def validate_semantic_correctness(
     return summary
 
 
-def check_artifacts(
+def _check_artifacts_impl(
     artifacts_dir: Path, *, suite_path: Path = SUITE_PATH,
     retrieval_labels_path: Path = LABELS_PATH,
     profile_name: str = "stub-matrix", mode: str = "integrity",
     expected_revision: str | None = None, expected_snapshot: str | None = None,
-) -> dict[str, Any]:
+) -> tuple[
+    dict[str, Any],
+    EvaluationSuite | None,
+    dict[Split, SmokeSplitEvidence] | None,
+    dict[Split, MatrixSplitEvidence] | None,
+    RetrievalManifest | None,
+]:
     if mode not in CHECK_MODES:
         raise ValueError(f"unsupported check mode: {mode}")
     profile = PROFILES[profile_name]
@@ -2788,7 +2810,7 @@ def check_artifacts(
             "status": "failed",
             "semantic_status": "blocked_by_integrity_failure" if is_semantic else "not_run",
             "failures": [item.to_dict() for item in init_failures],
-        }
+        }, None, None, None, None
 
     suite_info = {
         "suite_version": suite.suite_version, "schema_version": suite.schema_version,
@@ -2812,7 +2834,7 @@ def check_artifacts(
             "status": "failed", "suite": suite_info,
             "semantic_status": "blocked_by_integrity_failure" if is_semantic else "not_run",
             "failures": [item.to_dict() for item in ctx.failures],
-        }
+        }, None, None, None, retrieval_manifest
 
     smoke_evidence: dict[Split, SmokeSplitEvidence] = {split: validate_smoke_split(ctx, artifacts_dir, split) for split in SPLITS}
     matrix_evidence: dict[Split, MatrixSplitEvidence] = {split: validate_matrix_split(ctx, artifacts_dir, split) for split in SPLITS}
@@ -2874,6 +2896,85 @@ def check_artifacts(
     }
     if semantic_summary is not None:
         result["semantic_summary"] = semantic_summary
+    return result, suite, smoke_evidence, matrix_evidence, retrieval_manifest
+
+
+def check_artifacts(
+    artifacts_dir: Path, *, suite_path: Path = SUITE_PATH,
+    retrieval_labels_path: Path = LABELS_PATH,
+    profile_name: str = "stub-matrix", mode: str = "integrity",
+    expected_revision: str | None = None, expected_snapshot: str | None = None,
+) -> dict[str, Any]:
+    result, _, _, _, _ = _check_artifacts_impl(
+        artifacts_dir, suite_path=suite_path, retrieval_labels_path=retrieval_labels_path,
+        profile_name=profile_name, mode=mode, expected_revision=expected_revision,
+        expected_snapshot=expected_snapshot,
+    )
+    return result
+
+
+def check_and_write_reports(
+    artifacts_dir: Path, *, suite_path: Path = SUITE_PATH,
+    retrieval_labels_path: Path = LABELS_PATH,
+    profile_name: str = "stub-matrix", mode: str = "integrity",
+    expected_revision: str | None = None, expected_snapshot: str | None = None,
+    summary_json: Path | None = None, summary_md: Path | None = None,
+) -> dict[str, Any]:
+    path_failures = _eval_report_mod.validate_output_paths(
+        artifacts_dir=artifacts_dir,
+        summary_json=summary_json,
+        summary_md=summary_md,
+        protected_files=(suite_path, retrieval_labels_path),
+    )
+    if path_failures:
+        is_semantic = mode == "semantic"
+        return {
+            "profile": profile_name,
+            "mode": mode,
+            "scope": "integrity_and_semantic_correctness" if is_semantic else "integrity_completeness_reproducibility",
+            "status": "failed",
+            "integrity_status": "not_run",
+            "semantic_status": "not_run",
+            "semantic_correctness_verified": False,
+            "reports": {k: "not_written" for k, v in (("json", summary_json), ("markdown", summary_md)) if v is not None},
+            "failures": path_failures,
+        }
+
+    result, suite, smoke_evidence, matrix_evidence, retrieval_manifest = _check_artifacts_impl(
+        artifacts_dir, suite_path=suite_path, retrieval_labels_path=retrieval_labels_path,
+        profile_name=profile_name, mode=mode, expected_revision=expected_revision,
+        expected_snapshot=expected_snapshot,
+    )
+    if summary_json is not None or summary_md is not None:
+        if (
+            result["status"] == "passed"
+            and suite is not None
+            and smoke_evidence is not None
+            and matrix_evidence is not None
+            and all(matrix_evidence[s].parsed_report is not None for s in SPLITS)
+        ):
+            reports_by_split: dict[Split, EvaluationReport] = {}
+            for split in SPLITS:
+                parsed = matrix_evidence[split].parsed_report
+                assert parsed is not None
+                reports_by_split[split] = parsed
+            smoke_parsed: dict[Split, dict[tuple[str, str], InvestigationReport]] = {
+                split: smoke_evidence[split].parsed_runs for split in SPLITS
+            }
+            summary = _eval_report_mod.build_evaluation_summary(
+                result, suite=suite, reports_by_split=reports_by_split,
+                smoke_parsed_by_split=smoke_parsed,
+                retrieval_labels=retrieval_manifest.labels_by_id if retrieval_manifest is not None else None,
+            )
+        else:
+            summary = _eval_report_mod.build_evaluation_summary(result)
+        written, write_failures = _eval_report_mod.write_report_outputs(
+            summary, summary_json=summary_json, summary_md=summary_md,
+        )
+        result["reports"] = written
+        if write_failures:
+            result["status"] = "failed"
+            result["failures"] = [*result.get("failures", []), *write_failures]
     return result
 
 
@@ -2905,17 +3006,27 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--mode", choices=CHECK_MODES, default="integrity", help="Validation mode: integrity (default) or semantic (runs integrity first)")
     parser.add_argument("--expected-revision", type=_git_sha, default=None, help="Optional 40-character lowercase hex Git revision expected in checkpoint provenance")
     parser.add_argument("--expected-snapshot", type=_sha256, default=None, help="Optional 64-character lowercase hex corpus snapshot ID expected across all artifacts")
+    parser.add_argument("--summary-json", type=Path, default=None, help="Optional path to write a versioned machine-readable JSON evaluation summary (must be outside --artifacts-dir)")
+    parser.add_argument("--summary-md", type=Path, default=None, help="Optional path to write a concise human-readable Markdown evaluation summary (must be outside --artifacts-dir)")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        result = check_artifacts(
-            args.artifacts_dir, suite_path=args.suite, retrieval_labels_path=args.retrieval_labels,
-            profile_name=args.profile, mode=args.mode, expected_revision=args.expected_revision,
-            expected_snapshot=args.expected_snapshot,
-        )
+        if args.summary_json is not None or args.summary_md is not None:
+            result = check_and_write_reports(
+                args.artifacts_dir, suite_path=args.suite, retrieval_labels_path=args.retrieval_labels,
+                profile_name=args.profile, mode=args.mode, expected_revision=args.expected_revision,
+                expected_snapshot=args.expected_snapshot, summary_json=args.summary_json,
+                summary_md=args.summary_md,
+            )
+        else:
+            result = check_artifacts(
+                args.artifacts_dir, suite_path=args.suite, retrieval_labels_path=args.retrieval_labels,
+                profile_name=args.profile, mode=args.mode, expected_revision=args.expected_revision,
+                expected_snapshot=args.expected_snapshot,
+            )
     except Exception:
         result = {
             "status": "failed",

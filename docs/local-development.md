@@ -526,6 +526,36 @@ resolutions while allowing speculative unapplied searches). It exits
 nonzero on failures and distinguishes offline JSON verification from live
 PostgreSQL queries and unreviewed human judgments.
 
+To emit reproducible offline summary reports into a separate directory (never
+inside `--artifacts-dir`), pass optional `--summary-json` and/or `--summary-md`:
+
+```bash
+uv run --offline --no-sync --frozen python scripts/check_eval.py \
+  --artifacts-dir .cache/portfolio/<run-dir> \
+  --suite eval/investigations-v1.json \
+  --mode semantic \
+  --summary-json .cache/portfolio/<preview-dir>/summary.json \
+  --summary-md .cache/portfolio/<preview-dir>/summary.md
+```
+
+Both outputs render from one versioned summary structure (`scripts/eval_report.py`,
+`schema_version: 1`) reusing validated evidence and existing scoring helpers.
+Reporting enforces explicit public-output allowlists (patch paths/values, event
+topics, check scalars, metadata, and manifest-backed retrieval labels) so
+arbitrary untrusted strings, credentials, private paths, and extra nested check
+payloads are withheld or redacted from JSON and Markdown. In `--mode integrity`,
+scoring matches are labeled as structural (`semantic_correctness_verified: false`,
+verified repairs `not_run`), never as semantically verified repairs. Output paths
+inside `--artifacts-dir`, symlinks, non-directory ancestors, ancestor/descendant
+conflicts, protected input manifests, and protected artifact filenames are
+refused before creating directories or files. Both outputs are rendered before
+writing; each file is replaced atomically on its own (best-effort cleanup on
+write failure, not a multi-file transaction). If integrity or semantic
+validation fails, the checker keeps its nonzero exit status and writes clearly
+labeled `failed` summaries with sanitized actionable criteria and no passing
+benchmark tables. Evaluation CI automation (`./scripts/verify.sh eval` and
+workflow wiring) follows separately.
+
 ## Review, approve, and apply a tested candidate
 
 Apply `deploy/postgres/003-durable-execution.sql` (or run `db-migrate` with
