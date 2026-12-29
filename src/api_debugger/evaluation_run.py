@@ -25,11 +25,12 @@ from api_debugger.durable_execution import (
 from api_debugger.evaluation_baselines import run_baseline
 from api_debugger.evaluation_journal import BenchmarkProgress, Cell, benchmark_identity, journal_lock, write_json
 from api_debugger.evaluation_scoring import (
-    WORKFLOWS, Attempt, EvidenceRecord, ReviewAnnotation, SavedRevision, Workflow, case_version, score_attempts,
+    WORKFLOWS, Attempt, EvidenceRecord, ReviewAnnotation, SavedRevision, Workflow,
+    case_version, score_attempts, summarize_progression,
 )
 from api_debugger.evaluation_suite import EvaluationCase, EvaluationFixture, EvaluationSuite, Split, build_fixture, load_suite
 from api_debugger.execution_database import ExecutionError, execution_connection, insert_seeded_integration
-from api_debugger.investigation import InvestigationReport
+from api_debugger.investigation import InvestigationReport, validate_model_backend
 from api_debugger.lab.cases import SEEDS, config_fingerprint
 from api_debugger.live_probe import LocalAttemptLimits
 from api_debugger.phase4_smoke import INTEGRATION, run_case, smoke_settings, suite_public
@@ -339,6 +340,9 @@ def run_evaluation_cli(
             print(json.dumps({"error": "invalid_trial_count_or_run_cap", "planned_runs": len(cells)}))
             return 1
         settings = smoke_settings(live=live, suite=True)
+        selected_workflows = tuple(workflows) if workflows else WORKFLOWS
+        if any(wf in LIVE_WORKFLOWS for wf in selected_workflows):
+            validate_model_backend("live" if live else "stub", settings.agent_model_id)
         limits = LocalAttemptLimits(settings)
         if live and (limits.per_request_tokens > settings.max_run_tokens
                      or limits.per_request_cost > settings.max_estimated_run_cost):
@@ -424,7 +428,26 @@ def review_packet(suite: EvaluationSuite, report: EvaluationReport) -> dict:
     }
 
 
-def score_evaluation_cli(report_path: Path, reviews_path: Path | None, *, packet_path: Path | None = None) -> int:
+def progression_report(suite: EvaluationSuite, report: EvaluationReport) -> dict:
+    """Return progression and backend attribution metadata without altering score_report()."""
+    if report.suite_version != suite.suite_version or report.suite_fingerprint != suite_fingerprint(suite):
+        raise ValueError("evaluation suite version mismatch")
+    return {
+        "suite_version": report.suite_version,
+        "corpus_snapshot_id": report.corpus_snapshot_id,
+        "model": report.model,
+        "apply_enabled": report.apply_enabled,
+        "progression": summarize_progression(
+            suite, report.attempts, annotations=report.review_annotations,
+            report_model=report.model, budgets=report.budgets, apply_enabled=report.apply_enabled,
+        ),
+    }
+
+
+def score_evaluation_cli(
+    report_path: Path, reviews_path: Path | None, *,
+    packet_path: Path | None = None, include_progression: bool = False,
+) -> int:
     try:
         # Allow the derived summary from a previous scoring pass and recompute it.
         report = load_report(report_path)
@@ -432,7 +455,7 @@ def score_evaluation_cli(report_path: Path, reviews_path: Path | None, *, packet
             annotations = TypeAdapter(list[ReviewAnnotation]).validate_json(reviews_path.read_bytes())
             report = report.model_copy(update={"review_annotations": annotations})
         suite = load_suite()
-        result = score_report(suite, report)
+        result = progression_report(suite, report) if include_progression else score_report(suite, report)
         if packet_path is not None:
             if packet_path.resolve() in {report_path.resolve(), reviews_path.resolve() if reviews_path else None}:
                 raise ValueError("review packet path would overwrite an input")

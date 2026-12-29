@@ -53,6 +53,10 @@ def main(argv: list[str] | None = None) -> int:
     score.add_argument("--report", type=Path, required=True)
     score.add_argument("--reviews", type=Path)
     score.add_argument("--review-packet", type=Path, help="Write evidence and annotation drafts for unreviewed attempts")
+    score.add_argument(
+        "--progression", action="store_true",
+        help="Emit reproducible progression counts and backend attribution summary instead of legacy score output",
+    )
     migrate = commands.add_parser("db-migrate", help="Apply PostgreSQL migrations using OPERATOR_DATABASE_URL")
     migrate.add_argument("--include-corpus", action="store_true", help="Also ensure the pgvector corpus migration")
     seed = commands.add_parser("seed-integration", help="Seed a lab integration using OPERATOR_DATABASE_URL")
@@ -152,7 +156,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "eval-score":
         from api_debugger.evaluation_run import score_evaluation_cli
 
-        return score_evaluation_cli(args.report, args.reviews, packet_path=args.review_packet)
+        return score_evaluation_cli(
+            args.report, args.reviews, packet_path=args.review_packet,
+            include_progression=args.progression,
+        )
     if args.command == "db-migrate":
         from api_debugger.review_cli import run_db_migrate_cli
 

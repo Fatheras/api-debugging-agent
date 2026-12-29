@@ -209,7 +209,8 @@ def _build_investigation_and_apply(
     is_model = workflow in SMOKE_WORKFLOWS
     context = RunContext(
         integration_ref=integration_ref, corpus_snapshot_id=snapshot_id,
-        model_id="scripted-gemini" if is_model else workflow, agent_backend="stub",
+        model_id="scripted-gemini" if is_model else workflow,
+        agent_backend="stub" if is_model else "deterministic_local",
         run_ref=f"run-{attempt_id}", fixture=recipe.family, baseline_revision=fixture.revision,
         required_api_version=recipe.pagination.api_version, expected_event=case.intended_event,
     )

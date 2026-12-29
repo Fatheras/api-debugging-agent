@@ -59,6 +59,7 @@ def run_baseline(
         integration_ref=fixture.integration_ref, fixture=fixture.fixture, baseline_revision=fixture.revision,
         required_api_version=public.api_version, expected_event=public.intended_event,
         corpus_snapshot_id=corpus.snapshot_id, model_id=baseline,
+        agent_backend="deterministic_local",
     )
     report = InvestigationReport(
         context=context, status="partial", terminal_reason="insufficient_evidence",

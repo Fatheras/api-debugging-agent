@@ -76,13 +76,29 @@ class AuthenticatedBinding(BaseModel):
     baseline_revision: SnapshotID
 
 
+AgentBackend = Literal["stub", "live"]
+ContextBackend = Literal["stub", "live", "deterministic_local"]
+STUB_MODEL_ID = "scripted-gemini"
+NON_MODEL_MODEL_IDS = frozenset({"deterministic", "blind"})
+
+
+def validate_model_backend(agent_backend: AgentBackend, model_id: str) -> None:
+    """Reject inconsistent backend/model pairs before creating a client or run context."""
+    if agent_backend not in ("stub", "live"):
+        raise ValueError("invalid_agent_backend")
+    if agent_backend == "stub" and model_id != STUB_MODEL_ID:
+        raise ValueError("backend_model_mismatch")
+    if agent_backend == "live" and model_id in (STUB_MODEL_ID, *NON_MODEL_MODEL_IDS):
+        raise ValueError("backend_model_mismatch")
+
+
 class RunContext(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     integration_ref: str
     corpus_snapshot_id: SnapshotID
     model_id: str
-    agent_backend: Literal["stub", "live"] = "stub"
+    agent_backend: ContextBackend = "stub"
     run_ref: str = Field(default_factory=lambda: f"run-{uuid4().hex}")
     fixture: FixtureName | None = None
     baseline_revision: SnapshotID | None = None
@@ -931,17 +947,20 @@ def investigation_binding(catalog: ToolCatalog) -> AuthenticatedBinding:
 
 async def investigate(
     symptom: str, connection: InvestigationConnectionSettings, settings: LiveProbeSettings, client: Client,
-    *, fixed_evidence: FixedEvidencePlan | None = None, record_evidence: bool = False,
+    *, agent_backend: AgentBackend, fixed_evidence: FixedEvidencePlan | None = None,
+    record_evidence: bool = False,
     load_integration: Callable[[str, FixtureName], SavedIntegration] = load_saved_integration,
 ) -> InvestigationReport:
     symptom = symptom.strip()
     if not symptom or len(symptom) > MAX_SYMPTOM_CHARS:
         raise ValueError("invalid_symptom")
+    validate_model_backend(agent_backend, settings.agent_model_id)
     credential = connection.mcp_service_credential.get_secret_value()
     goal = scrub_text(symptom, (credential,))
     context = RunContext(
         integration_ref=connection.investigation_integration_ref,
         corpus_snapshot_id=connection.corpus_snapshot_id, model_id=settings.agent_model_id,
+        agent_backend=agent_backend,
         expected_event=connection.investigation_expected_event,
     )
     state = initial_investigation_state(goal, context)

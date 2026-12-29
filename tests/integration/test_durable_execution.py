@@ -263,7 +263,9 @@ def test_supported_pagination_and_version_proposals_apply_and_verify(checkpoint_
                 transport=httpx.MockTransport(SmokeTransport(case.public)),
             )
             try:
-                return await investigate(case.public.symptom, conn_settings, settings, client)
+                return await investigate(
+                    case.public.symptom, conn_settings, settings, client, agent_backend="stub",
+                )
             finally:
                 await client.aio.aclose()
                 client.close()

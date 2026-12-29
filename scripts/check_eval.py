@@ -192,6 +192,9 @@ class MatrixProfile:
     def expected_workflow_model_id(self, workflow: str) -> str:
         return self.model_id if workflow in self.smoke_workflows else workflow
 
+    def expected_workflow_backend(self, workflow: str) -> str:
+        return self.mode if workflow in self.smoke_workflows else "deterministic_local"
+
     def expected_smoke_runs(self, split: Split) -> int:
         return self.split_case_counts[split] * len(self.smoke_workflows)
 
@@ -319,6 +322,8 @@ class CheckContext:
     cases_by_split: dict[Split, tuple[EvaluationCase, ...]]
     expected_case_versions: dict[str, str]
     expected_fixture_versions: dict[str, str]
+    allow_legacy_baseline_backend: bool = False
+    legacy_baseline_backend_count: int = 0
     seen_attempt_ids: dict[str, str] = field(default_factory=dict)
     seen_integration_refs: dict[str, str] = field(default_factory=dict)
     failures: list[Failure] = field(default_factory=list)
@@ -763,8 +768,34 @@ def check_investigation_execution(
 
     if expected_snapshot is not None and context.corpus_snapshot_id != expected_snapshot:
         ctx.fail("corpus_snapshot_mismatch", "Investigation context corpus_snapshot_id does not match report snapshot.", **loc)
-    if context.agent_backend != ctx.profile.mode:
-        ctx.fail("invalid_mode", f"Expected agent_backend {ctx.profile.mode!r}.", **loc)
+    expected_backend = ctx.profile.expected_workflow_backend(workflow)
+    is_model_workflow = workflow in ctx.profile.smoke_workflows
+    if "agent_backend" not in context.model_fields_set:
+        ctx.fail(
+            "invalid_mode",
+            f"Missing explicit agent_backend (expected {expected_backend!r} for workflow {workflow!r}).",
+            **loc,
+        )
+    elif context.agent_backend != expected_backend:
+        if (
+            ctx.allow_legacy_baseline_backend
+            and not is_model_workflow
+            and context.agent_backend == "stub"
+        ):
+            ctx.legacy_baseline_backend_count += 1
+        elif not is_model_workflow and context.agent_backend == "stub":
+            ctx.fail(
+                "invalid_mode",
+                f"Expected agent_backend {expected_backend!r} for workflow {workflow!r} (got 'stub'). "
+                "Pre-Stage-3A.1 artifacts require --allow-legacy-baseline-backend.",
+                **loc,
+            )
+        else:
+            ctx.fail(
+                "invalid_mode",
+                f"Expected agent_backend {expected_backend!r} for workflow {workflow!r}.",
+                **loc,
+            )
     expected_model_id = ctx.profile.expected_workflow_model_id(workflow)
     if context.model_id != expected_model_id:
         ctx.fail("invalid_model_identity", f"Expected model_id {expected_model_id!r} for workflow {workflow!r}.", **loc)
@@ -1656,6 +1687,8 @@ def validate_cross_artifact_provenance(
         "expected_snapshot_checked": ctx.expected_snapshot is not None,
         "mode": ctx.profile.mode,
         "model_id": ctx.profile.model_id,
+        "allow_legacy_baseline_backend": ctx.allow_legacy_baseline_backend,
+        "legacy_baseline_agent_backend_stub_attempts": ctx.legacy_baseline_backend_count,
         "apply_enabled": ctx.profile.apply_enabled,
         "trial_count": ctx.profile.trial_count,
         "smoke_max_runs": {split: smoke_evidence[split].max_runs for split in SPLITS},
@@ -2757,6 +2790,7 @@ def _check_artifacts_impl(
     retrieval_labels_path: Path = LABELS_PATH,
     profile_name: str = "stub-matrix", mode: str = "integrity",
     expected_revision: str | None = None, expected_snapshot: str | None = None,
+    allow_legacy_baseline_backend: bool = False,
 ) -> tuple[
     dict[str, Any],
     EvaluationSuite | None,
@@ -2820,7 +2854,8 @@ def _check_artifacts_impl(
     ctx = CheckContext(
         profile=profile, suite=suite, suite_fingerprint=suite_fp, suite_manifest_sha256=manifest_sha,
         retrieval_manifest=retrieval_manifest, expected_revision=expected_revision,
-        expected_snapshot=expected_snapshot, cases_by_id={case.id: case for case in suite.cases},
+        expected_snapshot=expected_snapshot, allow_legacy_baseline_backend=allow_legacy_baseline_backend,
+        cases_by_id={case.id: case for case in suite.cases},
         cases_by_split={split: suite.select(split=split) for split in SPLITS},
         expected_case_versions={case.id: case_version(suite, case) for case in suite.cases},
         expected_fixture_versions={
@@ -2904,11 +2939,13 @@ def check_artifacts(
     retrieval_labels_path: Path = LABELS_PATH,
     profile_name: str = "stub-matrix", mode: str = "integrity",
     expected_revision: str | None = None, expected_snapshot: str | None = None,
+    allow_legacy_baseline_backend: bool = False,
 ) -> dict[str, Any]:
     result, _, _, _, _ = _check_artifacts_impl(
         artifacts_dir, suite_path=suite_path, retrieval_labels_path=retrieval_labels_path,
         profile_name=profile_name, mode=mode, expected_revision=expected_revision,
         expected_snapshot=expected_snapshot,
+        allow_legacy_baseline_backend=allow_legacy_baseline_backend,
     )
     return result
 
@@ -2918,6 +2955,7 @@ def check_and_write_reports(
     retrieval_labels_path: Path = LABELS_PATH,
     profile_name: str = "stub-matrix", mode: str = "integrity",
     expected_revision: str | None = None, expected_snapshot: str | None = None,
+    allow_legacy_baseline_backend: bool = False,
     summary_json: Path | None = None, summary_md: Path | None = None,
 ) -> dict[str, Any]:
     path_failures = _eval_report_mod.validate_output_paths(
@@ -2944,6 +2982,7 @@ def check_and_write_reports(
         artifacts_dir, suite_path=suite_path, retrieval_labels_path=retrieval_labels_path,
         profile_name=profile_name, mode=mode, expected_revision=expected_revision,
         expected_snapshot=expected_snapshot,
+        allow_legacy_baseline_backend=allow_legacy_baseline_backend,
     )
     if summary_json is not None or summary_md is not None:
         if (
@@ -3006,6 +3045,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--mode", choices=CHECK_MODES, default="integrity", help="Validation mode: integrity (default) or semantic (runs integrity first)")
     parser.add_argument("--expected-revision", type=_git_sha, default=None, help="Optional 40-character lowercase hex Git revision expected in checkpoint provenance")
     parser.add_argument("--expected-snapshot", type=_sha256, default=None, help="Optional 64-character lowercase hex corpus snapshot ID expected across all artifacts")
+    parser.add_argument(
+        "--allow-legacy-baseline-backend", action="store_true",
+        help="Accept pre-Stage-3A.1 deterministic/blind baseline context.agent_backend='stub' and record an attribution limitation",
+    )
     parser.add_argument("--summary-json", type=Path, default=None, help="Optional path to write a versioned machine-readable JSON evaluation summary (must be outside --artifacts-dir)")
     parser.add_argument("--summary-md", type=Path, default=None, help="Optional path to write a concise human-readable Markdown evaluation summary (must be outside --artifacts-dir)")
     return parser
@@ -3018,7 +3061,9 @@ def main(argv: list[str] | None = None) -> int:
             result = check_and_write_reports(
                 args.artifacts_dir, suite_path=args.suite, retrieval_labels_path=args.retrieval_labels,
                 profile_name=args.profile, mode=args.mode, expected_revision=args.expected_revision,
-                expected_snapshot=args.expected_snapshot, summary_json=args.summary_json,
+                expected_snapshot=args.expected_snapshot,
+                allow_legacy_baseline_backend=args.allow_legacy_baseline_backend,
+                summary_json=args.summary_json,
                 summary_md=args.summary_md,
             )
         else:
@@ -3026,6 +3071,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.artifacts_dir, suite_path=args.suite, retrieval_labels_path=args.retrieval_labels,
                 profile_name=args.profile, mode=args.mode, expected_revision=args.expected_revision,
                 expected_snapshot=args.expected_snapshot,
+                allow_legacy_baseline_backend=args.allow_legacy_baseline_backend,
             )
     except Exception:
         result = {

@@ -491,6 +491,8 @@ async def _invoke_investigation(
                 or binding.baseline_revision != context.baseline_revision or saved.revision != context.baseline_revision
             ):
                 raise ExecutionError("SCOPE_MISMATCH")
+            if context.agent_backend not in ("stub", "live"):
+                raise ExecutionError("CHECKPOINT_MISMATCH")
             client = (
                 model_client(budget)
                 if context.agent_backend == "live"

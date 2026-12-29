@@ -13,7 +13,7 @@ from api_debugger.config import (
 )
 from api_debugger.durable_execution import submit_candidate_for_review
 from api_debugger.execution_database import ExecutionError, load_runtime_integration
-from api_debugger.investigation import MAX_SYMPTOM_CHARS, investigate
+from api_debugger.investigation import MAX_SYMPTOM_CHARS, AgentBackend, investigate, validate_model_backend
 from api_debugger.lab.cases import load_saved_integration
 from api_debugger.live_probe import model_client
 
@@ -114,6 +114,13 @@ def run_investigation_cli(symptom: str, *, demo: bool, save_review: bool = False
         print(json.dumps({"error": "invalid_configuration", "fields": safe_validation_errors(error)}))
         return 1
 
+    agent_backend: AgentBackend = "stub" if demo else "live"
+    try:
+        validate_model_backend(agent_backend, settings.agent_model_id)
+    except ValueError as error:
+        print(json.dumps({"error": str(error)}))
+        return 1
+
     loader = (
         (lambda ref, fixture: load_runtime_integration(
             ref, fixture, connection.database_url, trusted_hosts=connection.postgres_trusted_hosts,
@@ -128,7 +135,10 @@ def run_investigation_cli(symptom: str, *, demo: bool, save_review: bool = False
             if demo else model_client(settings)
         )
         try:
-            return await investigate(symptom, connection, settings, client, load_integration=loader)
+            return await investigate(
+                symptom, connection, settings, client,
+                agent_backend=agent_backend, load_integration=loader,
+            )
         finally:
             await client.aio.aclose()
             client.close()

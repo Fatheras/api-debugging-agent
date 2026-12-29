@@ -20,7 +20,7 @@ from api_debugger.evaluation_suite import (
     EvaluationCase, EvaluationFixture, Split, build_fixture, load_suite,
 )
 from api_debugger.investigation import (
-    FIXED_EVIDENCE_PREFIX, FixedEvidencePlan, InvestigationReport, investigate,
+    FIXED_EVIDENCE_PREFIX, AgentBackend, FixedEvidencePlan, InvestigationReport, investigate, validate_model_backend,
 )
 from api_debugger.investigation_cli import demo_settings
 from api_debugger.lab.cases import EventType, FixtureName, load_saved_integration
@@ -365,6 +365,8 @@ async def run_case(
         snapshot = await asyncio.to_thread(saved.observe)
         setup_requests = len(snapshot.requests)
         public, name = case.public, case.name
+    agent_backend: AgentBackend = "live" if live else "stub"
+    validate_model_backend(agent_backend, settings.agent_model_id)
     token = uuid4().hex
     scope = IntegrationScope(snapshot, saved.seed, fixture=saved.fixture, saved_override=saved)
     app = observation_app({token: scope}, corpus)
@@ -381,7 +383,8 @@ async def run_case(
         try:
             start = time.monotonic()
             report = await investigate(
-                public.symptom, connection, settings, client, record_evidence=True,
+                public.symptom, connection, settings, client,
+                agent_backend=agent_backend, record_evidence=True,
                 fixed_evidence=public.evidence_plan if workflow == "fixed" else None,
                 load_integration=lambda _ref, _fixture: saved,
             )
@@ -444,6 +447,11 @@ def run_smoke_cli(
         settings = smoke_settings(live=live, suite=suite is not None)
     except ValidationError as error:
         print(json.dumps({"error": "invalid_configuration", "fields": safe_validation_errors(error)}))
+        return 1
+    try:
+        validate_model_backend("live" if live else "stub", settings.agent_model_id)
+    except ValueError as error:
+        print(json.dumps({"error": str(error)}))
         return 1
     limits = LocalAttemptLimits(settings)
     if limits.per_request_tokens > settings.max_run_tokens or limits.per_request_cost > settings.max_estimated_run_cost:

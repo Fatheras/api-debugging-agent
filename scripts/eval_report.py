@@ -22,17 +22,22 @@ import os
 from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
-from typing import Any
+from typing import Any, get_args
 
 from api_debugger.evaluation_baselines import CANDIDATES
 from api_debugger.evaluation_run import EvaluationReport
 from api_debugger.evaluation_scoring import (
+    ARGUMENT_ERROR_CODES, FAULT_FAMILIES, OBSERVATION_TOOLS,
     WORKFLOWS as MATRIX_WORKFLOWS, Attempt, ReviewAnnotation,
-    passing_check, score_attempts, verified_resolution,
+    passing_check, score_attempts, summarize_progression, verified_resolution,
 )
 from api_debugger.evaluation_suite import Category, EvaluationCase, EvaluationSuite, Split
-from api_debugger.investigation import InvestigationReport
+from api_debugger.investigation import (
+    ACTIONS as INVESTIGATION_ACTIONS, INVESTIGATION_TOOLS, NON_MODEL_MODEL_IDS,
+    STUB_MODEL_ID, InvestigationReport, TerminalReason,
+)
 from api_debugger.phase4_smoke import WORKFLOWS as SMOKE_WORKFLOWS, grade_suite
+from api_debugger.probe_diagnostics import CODES as MODEL_ERROR_CODES
 from api_debugger.retrieval_evaluation import SCOPE, QueryLabel
 
 SUMMARY_SCHEMA_VERSION = 1
@@ -64,15 +69,74 @@ KNOWN_ARTIFACT_FILES: frozenset[str] = frozenset({
 ALLOWED_OUTCOMES: frozenset[str] = frozenset({
     "candidate_ready_for_review", "clarification_required", "diagnosed", "partial",
 })
-ALLOWED_TERMINAL_REASONS: frozenset[str] = frozenset({
-    "diagnosis_accepted", "clarification_requested", "insufficient_evidence",
-    "unsupported_claim", "invalid_action", "repeated_action", "budget_exhausted",
-    "deadline_exhausted", "model_failed", "mcp_setup_failed", "scope_mismatch",
-    "candidate_ready", "trial_failed",
-})
+ALLOWED_TERMINAL_REASONS: frozenset[str] = frozenset(get_args(TerminalReason))
+ALLOWED_ACTIONS: frozenset[str] = (
+    INVESTIGATION_TOOLS
+    | frozenset(INVESTIGATION_ACTIONS)
+    | frozenset({"propose_config_patch", "verify_candidate", "check_saved_configuration", "unknown_tool"})
+)
 ALLOWED_TRIAL_OUTCOMES: frozenset[str] = frozenset({
     "passed", "failed", "budget_exhausted", "deadline_exhausted", "lab_failed",
 })
+ALLOWED_ACTION_OUTCOMES: frozenset[str] = (
+    frozenset({"passed", "accepted"})
+    | ALLOWED_TRIAL_OUTCOMES
+    | frozenset(reason.upper() for reason in ALLOWED_TERMINAL_REASONS)
+    | frozenset({
+        "UNKNOWN_TOOL", "INVALID_ARGUMENT", "TOOL_DISPATCH_REFUSED", "MCP_CALL_FAILED",
+        "MCP_TOOL_ERROR", "INVALID_TOOL_RESULT", "MCP_TIMEOUT", "TOOL_RESULT_TOO_LARGE",
+        "INVESTIGATION_STOPPED", "TRIAL_PENDING", "MISSING_EVENT_INTENT", "REPEATED_CANDIDATE",
+        "FIXED_EVIDENCE_ONLY", "INVALID_PATCH", "STALE_BASELINE", "UNOBSERVED_EVIDENCE",
+        "PATCH_REQUIRES_SCOPED_EVIDENCE", "REQUIRED_VERSION_MISMATCH", "DUPLICATE_PATCH_PATH",
+        "EVENT_INTENT_MISMATCH", "EMPTY_DIFF",
+    })
+)
+ALLOWED_MODEL_ERRORS: frozenset[str] = MODEL_ERROR_CODES
+ALLOWED_CATEGORIES: frozenset[str] = frozenset(CATEGORIES)
+ALLOWED_RECORDED_BACKENDS: frozenset[str] = frozenset({"stub", "live", "deterministic_local", "missing"})
+ALLOWED_EFFECTIVE_BACKENDS: frozenset[str] = frozenset({"stub", "live", "deterministic_local", "unavailable"})
+ALLOWED_ATTRIBUTION_SOURCES: frozenset[str] = frozenset({
+    "explicit_context", "inferred_workflow_without_report", "inferred_legacy_non_model_workflow",
+    "inferred_legacy_report_model", "inferred_legacy_model_id", "unavailable",
+})
+ALLOWED_WORKFLOW_KINDS: frozenset[str] = frozenset({
+    "model_backed", "deterministic_baseline", "blind_baseline", "unknown",
+})
+ALLOWED_BASE_MODEL_IDS: frozenset[str] = frozenset({STUB_MODEL_ID, *NON_MODEL_MODEL_IDS, "unavailable"})
+ALLOWED_INCONSISTENCY_CODES: frozenset[str] = frozenset({
+    "invalid_header_model_mode", "baseline_labeled_as_model_backend", "model_id_workflow_mismatch",
+    "unexpected_model_activity_for_baseline", "model_workflow_labeled_as_baseline", "backend_mode_mismatch",
+})
+ALLOWED_LIMITATION_CODES: frozenset[str] = frozenset({
+    "investigation_report_unavailable", "missing_context_agent_backend", "legacy_default_would_read_stub",
+    "legacy_baseline_agent_backend_stub", "baseline_report_model_mode_live",
+})
+ALLOWED_AVAILABILITY_STATUSES: frozenset[str] = frozenset({"measured", "partial", "unavailable", "not_applicable"})
+ALLOWED_OBS_BASES: frozenset[str] = frozenset({"evidence_received", "citations", "mixed", "unavailable"})
+ALLOWED_METRIC_REASONS: frozenset[str] = frozenset({
+    "apply_disabled", "no_model_calls", "provider_usage_not_recorded",
+    "no_model_transport_calls", "transport_retries_not_recorded_in_counters",
+})
+PROGRESSION_UNKNOWN_LABEL = "redacted"
+PROGRESSION_DEFINITIONS: dict[str, str] = {
+    "run_level_vs_action_level": (
+        "run_level counts each attempt once; action_level sums individual "
+        "trace actions, retries, receipts, trials, and model requests across attempts."
+    ),
+    "proposal_retries": (
+        "Additional propose_config_patch action calls beyond the first call within the same run."
+    ),
+    "transport_retries": (
+        "HTTP-level retries inside a single model dispatch; reported as unavailable "
+        "because Counters does not persist transport retry counts."
+    ),
+    "argument_errors": (
+        "Subset of action_trace entries with INVALID_ARGUMENT, INVALID_PATCH, or INVALID_ACTION."
+    ),
+    "unreturned_model_attempts": (
+        "model_attempts minus logical_model_decisions (failed/unreturned dispatches, not retries)."
+    ),
+}
 ALLOWED_ATTEMPT_STATES: frozenset[str] = frozenset({"completed", "failed", "skipped"})
 ALLOWED_EVENT_TOPICS: frozenset[str] = frozenset({"customer.created", "customer.updated"})
 ALLOWED_MODES: frozenset[str] = frozenset({"stub", "live"})
@@ -1337,6 +1401,260 @@ def _safe_split_caps(raw: object) -> dict[str, int | None] | None:
     return {split: _safe_nonneg_int(raw.get(split)) for split in SPLITS}
 
 
+def _safe_allowlist_count_map(
+    raw: object,
+    allowed: frozenset[str],
+    *,
+    unknown_label: str = PROGRESSION_UNKNOWN_LABEL,
+) -> dict[str, int]:
+    """Export only explicitly allowlisted keys; aggregate unknown keys under a fixed label."""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, int] = {}
+    unknown = 0
+    for key, val in raw.items():
+        safe_val = _safe_nonneg_int(val)
+        if safe_val is None or safe_val == 0:
+            continue
+        if isinstance(key, str) and key in allowed:
+            out[key] = out.get(key, 0) + safe_val
+        else:
+            unknown += safe_val
+    if unknown:
+        out[unknown_label] = out.get(unknown_label, 0) + unknown
+    return dict(sorted(out.items()))
+
+
+def _safe_action_code_count_map(
+    raw: object,
+    allowed_actions: frozenset[str],
+    allowed_outcomes: frozenset[str],
+    *,
+    unknown_label: str = PROGRESSION_UNKNOWN_LABEL,
+) -> dict[str, int]:
+    """Export only ``action:outcome`` keys where both sides belong to closed allowlists."""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, int] = {}
+    unknown = 0
+    for key, val in raw.items():
+        safe_val = _safe_nonneg_int(val)
+        if safe_val is None or safe_val == 0:
+            continue
+        if isinstance(key, str):
+            parts = key.split(":")
+            if len(parts) == 2 and parts[0] in allowed_actions and parts[1] in allowed_outcomes:
+                out[key] = out.get(key, 0) + safe_val
+                continue
+        unknown += safe_val
+    if unknown:
+        out[unknown_label] = out.get(unknown_label, 0) + unknown
+    return dict(sorted(out.items()))
+
+
+def _safe_availability_payload(
+    raw: object,
+    *,
+    include_basis: bool = False,
+) -> dict[str, Any]:
+    if not isinstance(raw, Mapping):
+        base: dict[str, Any] = {
+            "value": None, "status": "unavailable", "available_runs": 0, "missing_runs": 0,
+        }
+        if include_basis:
+            base["basis"] = "unavailable"
+        return base
+    status = _safe_enum(raw.get("status"), ALLOWED_AVAILABILITY_STATUSES) or "unavailable"
+    value = _safe_nonneg_int(raw.get("value")) if status in ("measured", "partial") else None
+    payload: dict[str, Any] = {
+        "value": value,
+        "status": status,
+        "available_runs": _safe_nonneg_int(raw.get("available_runs")) or 0,
+        "missing_runs": _safe_nonneg_int(raw.get("missing_runs")) or 0,
+    }
+    if include_basis:
+        payload["basis"] = _safe_enum(raw.get("basis"), ALLOWED_OBS_BASES) or "unavailable"
+    if "reason" in raw:
+        safe_reason = _safe_enum(raw.get("reason"), ALLOWED_METRIC_REASONS)
+        if safe_reason is not None:
+            payload["reason"] = safe_reason
+    return payload
+
+
+def _safe_int_count(raw: Mapping[str, Any], key: str) -> int:
+    return _safe_nonneg_int(raw.get(key)) or 0
+
+
+def _sanitize_progression_bucket(
+    raw: dict[str, Any],
+    *,
+    allowed_model_ids: frozenset[str] = ALLOWED_BASE_MODEL_IDS,
+) -> dict[str, Any]:
+    rl = raw["run_level"]
+    al = raw["action_level"]
+    ba = raw["backend_attribution"]
+    ea = raw["evidence_availability"]
+    pr = al["provider_requests"]
+    raw_prop = rl.get("proposed_changes") or {}
+    raw_apply_states = rl.get("apply_states") or {}
+    raw_tr = al.get("transport_retries") or {}
+    raw_arg = al.get("argument_errors") or {}
+    return {
+        "run_level": {
+            "attempted_runs": _safe_int_count(rl, "attempted_runs"),
+            "completed_attempts": _safe_int_count(rl, "completed_attempts"),
+            "failed_attempts": _safe_int_count(rl, "failed_attempts"),
+            "skipped_attempts": _safe_int_count(rl, "skipped_attempts"),
+            "runs_with_investigation": _safe_int_count(rl, "runs_with_investigation"),
+            "runs_missing_investigation": _safe_int_count(rl, "runs_missing_investigation"),
+            "supported_runs": _safe_int_count(rl, "supported_runs"),
+            "no_change_runs": _safe_int_count(rl, "no_change_runs"),
+            "observations": _safe_availability_payload(rl.get("observations"), include_basis=True),
+            "runs_with_evidence_receipts": _safe_availability_payload(rl.get("runs_with_evidence_receipts")),
+            "runs_with_citations": _safe_availability_payload(rl.get("runs_with_citations")),
+            "proposed_changes": {
+                "runs_with_proposal_call": _safe_int_count(raw_prop, "runs_with_proposal_call"),
+                "runs_with_proposal_object": _safe_int_count(raw_prop, "runs_with_proposal_object"),
+                "supported_runs_with_proposal_call": _safe_int_count(raw_prop, "supported_runs_with_proposal_call"),
+                "no_change_runs_with_proposal_call": _safe_int_count(raw_prop, "no_change_runs_with_proposal_call"),
+                "by_category": _safe_allowlist_count_map(raw_prop.get("by_category"), ALLOWED_CATEGORIES),
+            },
+            "accepted_proposals": _safe_int_count(rl, "accepted_proposals"),
+            "runs_with_rejected_proposal": _safe_int_count(rl, "runs_with_rejected_proposal"),
+            "runs_with_proposal_retry": _safe_int_count(rl, "runs_with_proposal_retry"),
+            "runs_with_argument_error": _safe_int_count(rl, "runs_with_argument_error"),
+            "runs_with_any_trial": _safe_int_count(rl, "runs_with_any_trial"),
+            "passing_candidate_trials": _safe_int_count(rl, "passing_candidate_trials"),
+            "applies": _safe_availability_payload(rl.get("applies")),
+            "verified_resolutions": _safe_availability_payload(rl.get("verified_resolutions")),
+            "verified_resolutions_all_categories": _safe_int_count(rl, "verified_resolutions_all_categories"),
+            "apply_states": {
+                state: _safe_int_count(raw_apply_states, state) for state in ("completed", "failed", "skipped")
+            },
+            "statuses": _safe_allowlist_count_map(rl.get("statuses"), ALLOWED_OUTCOMES),
+            "terminal_reasons": _safe_allowlist_count_map(rl.get("terminal_reasons"), ALLOWED_TERMINAL_REASONS),
+            "runs_missing_terminal_reason": _safe_int_count(rl, "runs_missing_terminal_reason"),
+            "model_errors": _safe_allowlist_count_map(rl.get("model_errors"), ALLOWED_MODEL_ERRORS),
+        },
+        "action_level": {
+            "observation_actions": _safe_allowlist_count_map(al.get("observation_actions"), OBSERVATION_TOOLS),
+            "observation_actions_total": _safe_int_count(al, "observation_actions_total"),
+            "evidence_receipts": _safe_availability_payload(al.get("evidence_receipts")),
+            "proposal_calls": _safe_int_count(al, "proposal_calls"),
+            "proposal_calls_by_category": _safe_allowlist_count_map(al.get("proposal_calls_by_category"), ALLOWED_CATEGORIES),
+            "accepted_proposal_calls": _safe_int_count(al, "accepted_proposal_calls"),
+            "rejected_proposal_calls": _safe_int_count(al, "rejected_proposal_calls"),
+            "rejected_actions_by_code": _safe_allowlist_count_map(
+                al.get("rejected_actions_by_code"), ALLOWED_ACTION_OUTCOMES,
+            ),
+            "rejected_actions_by_action_and_code": _safe_action_code_count_map(
+                al.get("rejected_actions_by_action_and_code"), ALLOWED_ACTIONS, ALLOWED_ACTION_OUTCOMES,
+            ),
+            "non_proposal_tool_errors": _safe_action_code_count_map(
+                al.get("non_proposal_tool_errors"), ALLOWED_ACTIONS, ALLOWED_ACTION_OUTCOMES,
+            ),
+            "proposal_retries": _safe_int_count(al, "proposal_retries"),
+            "transport_retries": {
+                "value": None,
+                "status": _safe_enum(raw_tr.get("status"), frozenset({"not_applicable", "unavailable"})) or "unavailable",
+                "reason": _safe_enum(raw_tr.get("reason"), ALLOWED_METRIC_REASONS)
+                or "transport_retries_not_recorded_in_counters",
+                "configured_transport_attempts_per_decision": _safe_nonneg_int(
+                    raw_tr.get("configured_transport_attempts_per_decision"),
+                ),
+            },
+            "argument_errors": {
+                "total": _safe_int_count(raw_arg, "total"),
+                "by_action_and_code": _safe_action_code_count_map(
+                    raw_arg.get("by_action_and_code"), ALLOWED_ACTIONS, ARGUMENT_ERROR_CODES,
+                ),
+            },
+            "trial_attempts": _safe_int_count(al, "trial_attempts"),
+            "passing_trials": _safe_int_count(al, "passing_trials"),
+            "provider_requests": {
+                "model_attempts_reserved": _safe_availability_payload(pr.get("model_attempts_reserved")),
+                "logical_model_decisions": _safe_availability_payload(pr.get("logical_model_decisions")),
+                "unreturned_model_attempts": _safe_availability_payload(pr.get("unreturned_model_attempts")),
+                "provider_usage_responses": _safe_availability_payload(pr.get("provider_usage_responses")),
+                "missing_provider_usage_model_runs": _safe_int_count(pr, "missing_provider_usage_model_runs"),
+                "provider_usage_totals": _safe_provider_usage(pr.get("provider_usage_totals")),
+            },
+        },
+        "backend_attribution": {
+            "recorded_backends": _safe_allowlist_count_map(ba.get("recorded_backends"), ALLOWED_RECORDED_BACKENDS),
+            "effective_backends": _safe_allowlist_count_map(ba.get("effective_backends"), ALLOWED_EFFECTIVE_BACKENDS),
+            "attribution_sources": _safe_allowlist_count_map(ba.get("attribution_sources"), ALLOWED_ATTRIBUTION_SOURCES),
+            "workflow_kinds": _safe_allowlist_count_map(ba.get("workflow_kinds"), ALLOWED_WORKFLOW_KINDS),
+            "model_ids": _safe_allowlist_count_map(ba.get("model_ids"), allowed_model_ids),
+            "legacy_default_risk_runs": _safe_int_count(ba, "legacy_default_risk_runs"),
+            "inconsistency_counts": _safe_allowlist_count_map(
+                ba.get("inconsistency_counts"), ALLOWED_INCONSISTENCY_CODES,
+            ),
+            "limitation_counts": _safe_allowlist_count_map(ba.get("limitation_counts"), ALLOWED_LIMITATION_CODES),
+        },
+        "evidence_availability": {
+            "total_runs": _safe_int_count(ea, "total_runs"),
+            "model_backed_runs": _safe_int_count(ea, "model_backed_runs"),
+            "baseline_runs": _safe_int_count(ea, "baseline_runs"),
+            "with_investigation": _safe_int_count(ea, "with_investigation"),
+            "with_evidence_received": _safe_int_count(ea, "with_evidence_received"),
+            "with_provider_usage": _safe_int_count(ea, "with_provider_usage"),
+            "with_tokens_charged": _safe_int_count(ea, "with_tokens_charged"),
+            "with_saved_revision": _safe_int_count(ea, "with_saved_revision"),
+            "apply_enabled": _safe_bool(ea.get("apply_enabled")),
+        },
+    }
+
+
+def _sanitize_progression(
+    raw: dict[str, Any],
+    *,
+    trusted_model_id: str | None = None,
+) -> dict[str, Any]:
+    allowed_model_ids = (
+        ALLOWED_BASE_MODEL_IDS | {trusted_model_id}
+        if isinstance(trusted_model_id, str) and trusted_model_id
+        else ALLOWED_BASE_MODEL_IDS
+    )
+    raw_by_wf = raw.get("by_workflow") or {}
+    raw_by_wf_fam = raw.get("by_workflow_and_family") or {}
+    return {
+        "schema_version": _safe_nonneg_int(raw.get("schema_version")) or 1,
+        "definitions": dict(PROGRESSION_DEFINITIONS),
+        "overall": _sanitize_progression_bucket(raw["overall"], allowed_model_ids=allowed_model_ids),
+        "by_workflow": {
+            wf: _sanitize_progression_bucket(raw_by_wf[wf], allowed_model_ids=allowed_model_ids)
+            for wf in MATRIX_WORKFLOWS
+            if wf in raw_by_wf
+        },
+        "by_workflow_and_family": {
+            wf: {
+                family: _sanitize_progression_bucket(
+                    raw_by_wf_fam[wf][family], allowed_model_ids=allowed_model_ids,
+                )
+                for family in FAULT_FAMILIES
+                if family in raw_by_wf_fam[wf]
+            }
+            for wf in MATRIX_WORKFLOWS
+            if wf in raw_by_wf_fam and isinstance(raw_by_wf_fam[wf], Mapping)
+        },
+    }
+
+
+def _fmt_progression_val(payload: Mapping[str, Any] | None) -> str:
+    if not isinstance(payload, Mapping):
+        return "unavailable"
+    status = payload.get("status")
+    val = payload.get("value")
+    if status == "not_applicable":
+        return "N/A"
+    if status == "unavailable" or val is None:
+        return "unavailable"
+    if status == "partial":
+        return f"{val} (partial: {payload.get('available_runs')}/{int(payload.get('available_runs') or 0) + int(payload.get('missing_runs') or 0)})"
+    return str(val)
+
+
 def _public_provenance(
     check_result: dict[str, Any],
     reports_by_split: Mapping[Split, EvaluationReport] | None = None,
@@ -1385,6 +1703,10 @@ def _public_provenance(
         "matrix_max_runs": _safe_split_caps(raw_prov.get("matrix_max_runs")),
         "per_run_budgets": _safe_budget_dict(raw_prov.get("per_run_budgets")),
         "expected_per_run_budgets": _safe_budget_dict(raw_prov.get("expected_per_run_budgets")),
+        "allow_legacy_baseline_backend": bool(raw_prov.get("allow_legacy_baseline_backend")),
+        "legacy_baseline_agent_backend_stub_attempts": (
+            _safe_nonneg_int(raw_prov.get("legacy_baseline_agent_backend_stub_attempts")) or 0
+        ),
         "budget_accounting_note": (
             "In stub mode, token and USD cost budgets/reservations are nonbillable accounting "
             "estimates, not actual provider spending."
@@ -1401,6 +1723,7 @@ def _build_limitations(
     semantic_verified: bool,
     reviewed_attempts: int | None,
     total_attempts: int | None,
+    legacy_baseline_stub_attempts: int = 0,
 ) -> list[str]:
     notes: list[str] = []
     if status != "passed":
@@ -1448,6 +1771,12 @@ def _build_limitations(
         "Deterministic and blind baselines execute without model or MCP calls; MCP observation "
         "receipt completeness and provider usage are marked not applicable for those baselines."
     )
+    if legacy_baseline_stub_attempts > 0:
+        notes.append(
+            f"Pre-Stage-3A.1 compatibility: {legacy_baseline_stub_attempts} deterministic/blind baseline "
+            "attempts recorded context.agent_backend='stub' and were accepted only under "
+            "--allow-legacy-baseline-backend."
+        )
     return notes
 
 
@@ -1510,6 +1839,7 @@ def build_evaluation_summary(
                 total_attempts=None,
             ),
             "workflows": None,
+            "progression": None,
             "splits": None,
             "categories": None,
             "retrieval": None,
@@ -1626,6 +1956,20 @@ def build_evaluation_summary(
         allowed_by_path=allowed_by_path, semantic_verified=semantic_verified,
     )
 
+    first_report = reports_by_split[SPLITS[0]]
+    trusted_model_id = (provenance.get("model") or {}).get("id")
+    progression_summary = _sanitize_progression(
+        summarize_progression(
+            suite, all_attempts,
+            annotations=all_annotations,
+            report_model=first_report.model,
+            budgets=first_report.budgets,
+            apply_enabled=first_report.apply_enabled,
+        ),
+        trusted_model_id=trusted_model_id if isinstance(trusted_model_id, str) else None,
+    )
+    legacy_baseline_stub_attempts = int(provenance.get("legacy_baseline_agent_backend_stub_attempts") or 0)
+
     return base_summary | {
         "workflow_groups": {
             "scripted_model_workflows" if backend_mode == "stub" else "model_workflows": list(MODEL_WORKFLOWS),
@@ -1690,8 +2034,10 @@ def build_evaluation_summary(
             semantic_verified=semantic_verified,
             reviewed_attempts=reviewed_total,
             total_attempts=scored_total,
+            legacy_baseline_stub_attempts=legacy_baseline_stub_attempts,
         ),
         "workflows": workflows_summary,
+        "progression": progression_summary,
         "splits": splits_summary,
         "categories": categories_summary,
         "retrieval": retrieval_summary,
@@ -1960,6 +2306,51 @@ def render_markdown_report(summary: dict[str, Any]) -> str:
             f"| {w['resources']['mcp_attempts']} |"
         )
     lines.append("")
+
+    # Progression counts (run-level vs action-level)
+    progression = summary.get("progression")
+    if isinstance(progression, Mapping):
+        lines.extend([
+            "## Progression Counts (Run vs Action Level)",
+            "",
+            "Run-level counts count each attempt once; action-level counts sum trace actions, "
+            "proposal retries, trials, and model requests across attempts. Unavailable historical "
+            "fields are marked `unavailable` rather than `0`.",
+            "",
+            f"| Workflow | Family | Attempted | Observations (Runs) | Proposed (Runs) | Accepted (Runs) | Passing Trials (Runs) | Applies (Runs) | {'Verified (Runs)' if semantic_verified else 'Structural Verified Matches (Unverified)'} | Proposal Calls | Proposal Retries | Rejected Actions | Arg Errors | Model Attempts | Provider Responses | Transport Retries |",
+            "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        ])
+        by_wf_fam = progression.get("by_workflow_and_family") or {}
+        for wf in MATRIX_WORKFLOWS:
+            fam_map = by_wf_fam.get(wf) or {}
+            for family in FAULT_FAMILIES:
+                bucket = fam_map.get(family)
+                if not isinstance(bucket, Mapping):
+                    continue
+                rl = bucket["run_level"]
+                al = bucket["action_level"]
+                pr = al["provider_requests"]
+                ver_cell = _fmt_progression_val(rl["verified_resolutions"])
+                if not semantic_verified and rl["verified_resolutions"].get("status") in ("measured", "partial"):
+                    ver_cell = f"{ver_cell} (unverified)"
+                lines.append(
+                    f"| {_code_span(wf)} | {_code_span(family)} "
+                    f"| {rl['attempted_runs']} "
+                    f"| {_fmt_progression_val(rl['observations'])} "
+                    f"| {rl['proposed_changes']['runs_with_proposal_call']} "
+                    f"| {rl['accepted_proposals']} "
+                    f"| {rl['passing_candidate_trials']} "
+                    f"| {_fmt_progression_val(rl['applies'])} "
+                    f"| {ver_cell} "
+                    f"| {al['proposal_calls']} "
+                    f"| {al['proposal_retries']} "
+                    f"| {al['rejected_proposal_calls']} "
+                    f"| {al['argument_errors']['total']} "
+                    f"| {_fmt_progression_val(pr['model_attempts_reserved'])} "
+                    f"| {_fmt_progression_val(pr['provider_usage_responses'])} "
+                    f"| {_fmt_progression_val(al['transport_retries'])} |"
+                )
+        lines.append("")
 
     # Supported repair correctness
     lines.extend([
