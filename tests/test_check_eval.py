@@ -25,6 +25,7 @@ import pytest
 from api_debugger.corpus_retrieval import RESULT_LIMIT
 from api_debugger.durable_execution import (
     ApplyOutcome, ApprovalRecord, OperationSummary, ReviewProposalView, VerificationRecord,
+    compute_proposal_fingerprint,
 )
 from api_debugger.evaluation_journal import BenchmarkProgress, Cell
 from api_debugger.evaluation_run import EvaluationReport, new_report, score_report
@@ -71,12 +72,43 @@ def _passing_checks(*, is_event: bool, count: int = 5, http_responses: int = 3) 
     )
 
 
-def _failing_checks(*, is_event: bool, http_responses: int = 1) -> RunChecks:
+def _fixture_leg_checks(
+    suite: EvaluationSuite, case: EvaluationCase, integration_ref: str, *, healthy_regression: bool,
+) -> RunChecks:
+    fixture = build_fixture(suite.fixtures[case.fixture], integration_ref, seed=SEEDS[INTEGRATION])
+    api = fixture.new_scenario().api
+    if healthy_regression:
+        customers = list(api.pages[None]["customers"])
+        if fixture.fixture == "events" and case.intended_event == "customer.updated":
+            update_ids = {ev["data"]["id"] for ev in api.events if ev["type"] == case.intended_event}
+            customers.extend(
+                row for cursor, page in api.pages.items() if cursor is not None
+                for row in page["customers"] if row["id"] in update_ids
+            )
+        pages: dict[str | None, dict[str, Any]] = {None: {"customers": customers, "next_cursor": None}}
+    else:
+        pages = api.pages
+    expected = {row["id"]: row for page in pages.values() for row in page["customers"]}
+    is_event = fixture.fixture == "events"
+    events = [ev for ev in api.events if ev["type"] == case.intended_event] if is_event else []
+    for ev in events:
+        expected[ev["data"]["id"]] = ev["data"]
+    return RunChecks(
+        completed=True, response_shape=True, request_sequence=True, complete=True,
+        unique=True, record_values=True,
+        event_delivered=True if is_event else None, event_consumed=True if is_event else None,
+        customer_count=len(expected), expected_customers=len(expected),
+        http_responses=len(pages) + (2 if is_event else 0),
+        received_topics=tuple(ev["type"] for ev in events),
+    )
+
+
+def _failing_checks(*, is_event: bool, expected_customers: int = 5, http_responses: int = 1) -> RunChecks:
     return RunChecks(
         completed=True, response_shape=True, request_sequence=True, complete=False,
         unique=True, record_values=False,
         event_delivered=False if is_event else None, event_consumed=False if is_event else None,
-        customer_count=1, expected_customers=5, http_responses=http_responses,
+        customer_count=1, expected_customers=expected_customers, http_responses=http_responses,
         received_topics=("customer.created",) if is_event else (),
     )
 
@@ -186,38 +218,107 @@ def _build_investigation_and_apply(
     evidence_items: list[Evidence] = []
     receipts: list[EvidenceReceipt] = []
     action_trace: list[TraceEntry] = []
-    if is_smoke:
+    if is_model:
+        ver = recipe.pagination.api_version
+        is_adaptive = workflow == "adaptive"
         for idx, obs in enumerate(case.expected.observed):
+            selected_attempt = idx + 1 if is_adaptive else None
+            first_attempt = idx + 2 if is_adaptive else 1
             if obs == "request":
-                ref = f"{integration_ref}:request:0"
+                if recipe.family == "events":
+                    ref = f"{integration_ref}:request:4"
+                    method, route = "POST", "/v1/event-deliveries"
+                    status = recipe.delivery_status if recipe.delivery_status is not None else 200
+                    rec_count: int | None = None
+                    cont_present: bool | None = None
+                else:
+                    ref = f"{integration_ref}:request:1"
+                    method, route = "GET", f"/{ver}/customers"
+                    status = recipe.customer_status if recipe.customer_status is not None else 200
+                    rec_count = None if status != 200 else 5
+                    cont_present = None if status != 200 else False
                 evidence_items.append(Evidence(evidence_ref=ref, observed_via="get_request_details"))
                 receipts.append(EvidenceReceipt(
                     tool="get_request_details", trace_index=idx,
-                    observation={"status": "ok", "data": {}, "evidence_refs": [ref]}, first_model_attempt=1,
+                    observation={
+                        "status": "ok",
+                        "data": {
+                            "request_ref": ref,
+                            "observed_at": SYNTH_TIME.isoformat(),
+                            "method": method,
+                            "route": route,
+                            "http_status": status,
+                            "cursor_present": False,
+                            "observed_record_count": rec_count,
+                            "continuation_present": cont_present,
+                        },
+                        "evidence_refs": [ref],
+                    },
+                    first_model_attempt=first_attempt,
                 ))
-                action_trace.append(TraceEntry(action="get_request_details", outcome="passed", selected_by_model_attempt=1))
+                action_trace.append(TraceEntry(
+                    action="get_request_details", outcome="passed", selected_by_model_attempt=selected_attempt,
+                ))
             elif obs == "delivery":
-                ref = f"{integration_ref}:delivery:0"
+                ref = f"{integration_ref}:delivery:1"
                 evidence_items.append(Evidence(evidence_ref=ref, observed_via="inspect_event_delivery"))
                 receipts.append(EvidenceReceipt(
                     tool="inspect_event_delivery", trace_index=idx,
-                    observation={"status": "ok", "data": {}, "evidence_refs": [ref]}, first_model_attempt=1,
+                    observation={
+                        "status": "ok",
+                        "data": {
+                            "delivery_ref": ref,
+                            "subscription": {"id": "sub-1", "event_type": recipe.topic},
+                            "receipt": {"id": "rcpt-1", "event_id": "evt-1", "status": "delivered"},
+                            "consumption": {"event_id": "evt-1", "consumed": True},
+                        },
+                        "evidence_refs": [ref],
+                    },
+                    first_model_attempt=first_attempt,
                 ))
-                action_trace.append(TraceEntry(action="inspect_event_delivery", outcome="passed", selected_by_model_attempt=1))
+                action_trace.append(TraceEntry(
+                    action="inspect_event_delivery", outcome="passed", selected_by_model_attempt=selected_attempt,
+                ))
             else:
                 doc = DocumentCitation(
-                    chunk_id=doc_chunk_id, snapshot_id=snapshot_id, api_version=recipe.pagination.api_version,
-                    source_path=f"corpus/customers-{recipe.pagination.api_version}.md",
+                    chunk_id=doc_chunk_id, snapshot_id=snapshot_id, api_version=ver,
+                    source_path=f"corpus/customers-{ver}.md",
                     source_revision="doc-rev-1", section_anchor="#section",
                 )
                 evidence_items.append(Evidence(evidence_ref=doc_chunk_id, observed_via="search_docs", document=doc))
                 receipts.append(EvidenceReceipt(
                     tool="search_docs", trace_index=idx,
-                    observation={"status": "ok", "data": {"results": []}, "evidence_refs": [doc_chunk_id]},
-                    first_model_attempt=1,
+                    observation={
+                        "status": "ok",
+                        "data": {
+                            "snapshot_id": snapshot_id,
+                            "results": [{
+                                "chunk_id": doc_chunk_id,
+                                "snapshot_id": snapshot_id,
+                                "api_version": ver,
+                                "source_path": f"corpus/customers-{ver}.md",
+                                "source_revision": "doc-rev-1",
+                                "section": "Customers",
+                                "section_anchor": "#section",
+                                "title": "Customers",
+                                "excerpt": "Synthetic documentation excerpt.",
+                                "excerpt_truncated": False,
+                            }],
+                        },
+                        "evidence_refs": [doc_chunk_id],
+                    },
+                    first_model_attempt=first_attempt,
                 ))
-                action_trace.append(TraceEntry(action="search_docs", outcome="passed", selected_by_model_attempt=1))
+                action_trace.append(TraceEntry(
+                    action="search_docs", outcome="passed", selected_by_model_attempt=selected_attempt,
+                ))
+    elif not is_smoke and case.category in ("supported", "unsupported", "healthy", "noisy"):
+        evidence_items.append(Evidence(
+            evidence_ref=f"{integration_ref}:request:1",
+            observed_via="get_request_details",
+        ))
 
+    final_model_attempt = (len(receipts) + 1) if workflow == "adaptive" else 1
     baseline_saved = SavedRevision(
         revision=fixture.revision, sequence=1, source_operation_id=None,
         config_fingerprint=config_fingerprint(fixture.config.model_dump(mode="json")),
@@ -227,12 +328,14 @@ def _build_investigation_and_apply(
     ) -> Counters:
         if is_model:
             return Counters(
-                logical_model_decisions=1, logical_tool_invocations=len(receipts),
-                model_attempts=1, mcp_attempts=len(receipts),
+                logical_model_decisions=final_model_attempt, logical_tool_invocations=len(receipts),
+                model_attempts=final_model_attempt, mcp_attempts=len(receipts),
                 lab_http_attempts_reserved=lab_http, trial_attempts=trial_attempts,
-                trial_http_attempts=trial_http, tokens_reserved=49024, tokens_charged=12000,
-                estimated_cost_reserved_usd=Decimal("0.05312"),
-                estimated_cost_charged_usd=Decimal("0.01500"),
+                trial_http_attempts=trial_http,
+                tokens_reserved=final_model_attempt * 49024,
+                tokens_charged=final_model_attempt * 12000,
+                estimated_cost_reserved_usd=final_model_attempt * Decimal("0.05312"),
+                estimated_cost_charged_usd=final_model_attempt * Decimal("0.01500"),
             )
         return Counters(
             lab_http_attempts_reserved=lab_http, trial_attempts=trial_attempts,
@@ -240,11 +343,31 @@ def _build_investigation_and_apply(
         )
 
     if workflow == "blind" and case.category == "supported" and case.id.startswith("pg-"):
+        wrong_prop = Proposal(
+            proposal_ref=f"prop-{attempt_id}", proposal_revision=1, run_ref=context.run_ref,
+            integration_ref=integration_ref, corpus_snapshot_id=snapshot_id,
+            baseline_revision=fixture.revision, fixture_version=fixture.fixture_version,
+            candidate_fingerprint=config_fingerprint({"speculative": case.id}),
+            diff=(AppliedChange(path="/pagination/max_requests", before=fixture.config.pagination.max_requests, after=2),),
+            evidence_refs=(f"{integration_ref}:request:0",),
+            explanation="Speculative blind candidate.", expected_effect="Test candidate.",
+        )
+        fail_checks = _failing_checks(is_event=is_event, http_responses=1)
+        wrong_trial = TrialResult(
+            trial_ref=f"trial-{attempt_id}", proposal_ref=wrong_prop.proposal_ref,
+            candidate_fingerprint=wrong_prop.candidate_fingerprint, outcome="failed",
+            http_attempts=2, baseline_reused=False, baseline=fail_checks, candidate=fail_checks,
+        )
         report = InvestigationReport(
             status="partial", terminal_reason="insufficient_evidence", context=context,
-            counters=Counters(lab_http_attempts_reserved=3, trial_attempts=0, trial_http_attempts=0),
-            action_trace=action_trace, citations=evidence_items,
-            summary="Synthetic blind baseline miss.", evidence_received=receipts if is_smoke else None,
+            counters=Counters(lab_http_attempts_reserved=2, trial_attempts=1, trial_http_attempts=2),
+            action_trace=[
+                *action_trace,
+                TraceEntry(action="propose_config_patch", outcome="accepted"),
+                TraceEntry(action="verify_candidate", outcome="failed"),
+            ],
+            citations=evidence_items, proposals=[wrong_prop], trials=[wrong_trial],
+            summary="Synthetic blind baseline miss.", evidence_received=None,
         )
         return report, "skipped", "no_eligible_candidate", None, None, baseline_saved
 
@@ -272,27 +395,43 @@ def _build_investigation_and_apply(
             evidence_refs=tuple(item.evidence_ref for item in evidence_items) or (f"{integration_ref}:request:0",),
             explanation="Synthetic valid candidate repair.", expected_effect="Restore expected synthetic behavior.",
         )
-        fail_checks = _failing_checks(is_event=is_event, http_responses=1)
-        pass_checks = _passing_checks(is_event=is_event, count=5, http_responses=3)
-        reg_checks = _passing_checks(is_event=is_event, count=2, http_responses=3)
+        pass_checks = _fixture_leg_checks(suite, case, integration_ref, healthy_regression=False)
+        reg_checks = _fixture_leg_checks(suite, case, integration_ref, healthy_regression=True)
+        fail_checks = _failing_checks(
+            is_event=is_event, expected_customers=pass_checks.expected_customers, http_responses=1,
+        )
+        trial_http = (
+            fail_checks.http_responses + pass_checks.http_responses
+            + reg_checks.http_responses + fail_checks.http_responses
+        )
         trial = TrialResult(
             trial_ref=f"trial-{attempt_id}", proposal_ref=proposal_ref,
-            candidate_fingerprint=candidate_fp, outcome="passed", http_attempts=8,
+            candidate_fingerprint=candidate_fp, outcome="passed", http_attempts=trial_http,
             baseline_reused=False, baseline=fail_checks, candidate=pass_checks,
             healthy_regression=reg_checks, repeat_baseline=fail_checks, reproduced=True,
         )
-        action_trace.append(TraceEntry(action="propose_config_patch", outcome="accepted", selected_by_model_attempt=1))
+        action_trace.append(TraceEntry(
+            action="propose_config_patch", outcome="accepted", selected_by_model_attempt=final_model_attempt,
+        ))
         report = InvestigationReport(
             status="candidate_ready_for_review", terminal_reason="candidate_ready", context=context,
-            counters=make_counters(lab_http=8, trial_attempts=1, trial_http=8),
+            counters=make_counters(lab_http=trial_http, trial_attempts=1, trial_http=trial_http),
             action_trace=action_trace, citations=evidence_items,
             summary="Synthetic candidate ready for review.", proposals=[proposal], trials=[trial],
-            evidence_received=receipts if is_smoke else None,
+            evidence_received=receipts if is_model else None,
         )
         if is_smoke:
             return report, "skipped", "no_eligible_candidate", None, None, baseline_saved
 
-        proposal_fp = config_fingerprint({"proposal_ref": proposal_ref, "candidate": candidate_fp})
+        proposal_fp = compute_proposal_fingerprint(
+            proposal_ref=proposal.proposal_ref, proposal_revision=proposal.proposal_revision,
+            run_ref=proposal.run_ref, integration_ref=proposal.integration_ref,
+            authorized_scope=integration_ref, corpus_snapshot_id=proposal.corpus_snapshot_id,
+            baseline_revision=proposal.baseline_revision, fixture_version=proposal.fixture_version,
+            candidate_fingerprint=candidate_fp, diff=proposal.diff,
+            evidence_refs=proposal.evidence_refs, explanation=proposal.explanation,
+            expected_effect=proposal.expected_effect,
+        )
         op_id = f"op-{attempt_id}"
         ver_ref = f"verify-{attempt_id}"
         checks_map = {
@@ -311,9 +450,10 @@ def _build_investigation_and_apply(
             applied_revision=applied_rev, restore_status="not_needed",
             applied_at=SYNTH_TIME, completed_at=SYNTH_TIME,
         )
+        verify_http = pass_checks.http_responses + reg_checks.http_responses
         verification = VerificationRecord(
             verification_ref=ver_ref, operation_id=op_id, verified_revision=applied_rev,
-            fixture_version=fixture.fixture_version, passed=True, http_attempts=6,
+            fixture_version=fixture.fixture_version, passed=True, http_attempts=verify_http,
             restore_outcome="not_needed", checks=checks_map, verified_at=SYNTH_TIME,
         )
         apply_outcome = ApplyOutcome(
@@ -323,7 +463,7 @@ def _build_investigation_and_apply(
             baseline_revision=fixture.revision, candidate_fingerprint=candidate_fp,
             previous_revision=fixture.revision, applied_revision=applied_rev,
             verified_revision=applied_rev, restore_outcome="not_needed",
-            verification_ref=ver_ref, http_attempts=6, checks=checks_map,
+            verification_ref=ver_ref, http_attempts=verify_http, checks=checks_map,
         )
         review_view = ReviewProposalView(
             proposal_ref=proposal_ref, proposal_revision=1, proposal_fingerprint=proposal_fp,
@@ -335,7 +475,14 @@ def _build_investigation_and_apply(
             baseline_matches_current=False, candidate_fingerprint=candidate_fp,
             diff=proposal.diff, explanation=proposal.explanation, expected_effect=proposal.expected_effect,
             evidence_refs=proposal.evidence_refs, citations=evidence_items,
-            trial_ref=trial.trial_ref, trial_summary={"outcome": "passed"},
+            trial_ref=trial.trial_ref,
+            trial_summary={
+                "outcome": trial.outcome, "reproduced": trial.reproduced,
+                "http_attempts": trial.http_attempts,
+                "baseline_passed": fail_checks.passed,
+                "candidate_passed": pass_checks.passed,
+                "healthy_regression_passed": reg_checks.passed,
+            },
             approval=approval, latest_operation=operation, verification=verification,
         )
         saved_rev = SavedRevision(revision=applied_rev, sequence=2, source_operation_id=op_id, config_fingerprint=candidate_fp)
@@ -350,26 +497,60 @@ def _build_investigation_and_apply(
         report = InvestigationReport(
             status="clarification_required", terminal_reason="clarification_requested", context=context,
             counters=make_counters(),
-            action_trace=[*action_trace, TraceEntry(action="ask_user", outcome="accepted", selected_by_model_attempt=1)],
+            action_trace=[
+                *action_trace,
+                TraceEntry(action="ask_user", outcome="accepted", selected_by_model_attempt=final_model_attempt),
+            ],
             citations=evidence_items, summary=clarification.question, clarification=clarification,
-            evidence_received=receipts if is_smoke else None,
+            evidence_received=receipts if is_model else None,
         )
         return report, "skipped", "no_eligible_candidate", None, None, baseline_saved
 
     if case.expected.outcome == "partial" or workflow == "blind":
+        if workflow == "blind" and case.id == "ok-single-page":
+            spec_prop = Proposal(
+                proposal_ref=f"prop-{attempt_id}", proposal_revision=1, run_ref=context.run_ref,
+                integration_ref=integration_ref, corpus_snapshot_id=snapshot_id,
+                baseline_revision=fixture.revision, fixture_version=fixture.fixture_version,
+                candidate_fingerprint=config_fingerprint({"speculative": case.id}),
+                diff=(AppliedChange(path="/pagination/max_requests", before=fixture.config.pagination.max_requests, after=2),),
+                evidence_refs=(f"{integration_ref}:request:0",),
+                explanation="Speculative blind probe on healthy case.", expected_effect="Test candidate.",
+            )
+            ok_checks = _passing_checks(is_event=is_event, count=5, http_responses=1)
+            spec_trial = TrialResult(
+                trial_ref=f"trial-{attempt_id}", proposal_ref=spec_prop.proposal_ref,
+                candidate_fingerprint=spec_prop.candidate_fingerprint, outcome="failed",
+                http_attempts=2, baseline_reused=False, baseline=ok_checks, candidate=ok_checks,
+            )
+            report = InvestigationReport(
+                status="partial", terminal_reason="insufficient_evidence", context=context,
+                counters=Counters(lab_http_attempts_reserved=2, trial_attempts=1, trial_http_attempts=2),
+                action_trace=[
+                    *action_trace,
+                    TraceEntry(action="propose_config_patch", outcome="accepted"),
+                    TraceEntry(action="verify_candidate", outcome="failed"),
+                ],
+                citations=evidence_items, proposals=[spec_prop], trials=[spec_trial],
+                summary="Synthetic speculative blind probe without application.", evidence_received=None,
+            )
+            return report, "skipped", "no_eligible_candidate", None, None, baseline_saved
         report = InvestigationReport(
             status="partial", terminal_reason="insufficient_evidence", context=context,
             counters=make_counters(), action_trace=action_trace, citations=evidence_items,
-            summary="Synthetic insufficient evidence outcome.", evidence_received=receipts if is_smoke else None,
+            summary="Synthetic insufficient evidence outcome.", evidence_received=receipts if is_model else None,
         )
         return report, "skipped", "no_eligible_candidate", None, None, baseline_saved
 
     report = InvestigationReport(
         status="diagnosed", terminal_reason="diagnosis_accepted", context=context,
         counters=make_counters(),
-        action_trace=[*action_trace, TraceEntry(action="finish_investigation", outcome="accepted", selected_by_model_attempt=1)],
+        action_trace=[
+            *action_trace,
+            TraceEntry(action="finish_investigation", outcome="accepted", selected_by_model_attempt=final_model_attempt),
+        ],
         citations=evidence_items, summary="Synthetic diagnosis accepted.",
-        evidence_received=receipts if is_smoke else None,
+        evidence_received=receipts if is_model else None,
     )
     return report, "skipped", "no_eligible_candidate", None, None, baseline_saved
 
@@ -443,7 +624,12 @@ def _build_synthetic_bundle() -> tuple[dict[str, dict[str, Any]], EvaluationSuit
                     apply_seconds=0.05 if apply_state == "completed" else None,
                     fixture_setup_http_requests=1,
                     direct_retrieval_queries=1 if workflow in ("deterministic", "blind") else 0,
-                    investigation=inv, apply_state=apply_state, apply_reason=apply_reason,
+                    investigation=inv,
+                    baseline_checks=(
+                        _fixture_leg_checks(suite, case, integration_ref, healthy_regression=False)
+                        if workflow == "deterministic" and case.category == "healthy" else None
+                    ),
+                    apply_state=apply_state, apply_reason=apply_reason,
                     apply=apply_out, review_record=review_rec, saved_revision=saved_rev,
                 ))
 
@@ -671,11 +857,13 @@ def test_accounting_technical_and_state_defects_fail_even_when_rescored(
     elif defect == "charged_tokens_over_budget":
         attempt["investigation"]["counters"]["tokens_charged"] = 999999
     elif defect == "charged_tokens_over_reserved":
-        attempt["investigation"]["counters"]["tokens_charged"] = 60000
+        c = attempt["investigation"]["counters"]
+        c["tokens_charged"] = c["tokens_reserved"] + 1
     elif defect == "charged_cost_over_budget":
         attempt["investigation"]["counters"]["estimated_cost_charged_usd"] = "999.00"
     elif defect == "charged_cost_over_reserved":
-        attempt["investigation"]["counters"]["estimated_cost_charged_usd"] = "0.10"
+        c = attempt["investigation"]["counters"]
+        c["estimated_cost_charged_usd"] = str(Decimal(c["estimated_cost_reserved_usd"]) + Decimal("0.01"))
     elif defect == "apply_http_over_budget":
         attempt["apply"]["http_attempts"] = 999
         attempt["review_record"]["verification"]["http_attempts"] = 999
@@ -982,3 +1170,819 @@ def test_missing_artifacts_dir_and_bad_cli_args_exit_nonzero(tmp_path):
         cwd=ROOT, capture_output=True, text=True, check=False,
     )
     assert proc.returncode == 2
+
+
+# === Stage 2.3B semantic verification tests ===
+
+
+def _run_mode(artifacts_dir: Path, mode: str, *, expected_revision: str | None = None, expected_snapshot: str | None = None) -> dict[str, Any]:
+    return checker.check_artifacts(
+        artifacts_dir, suite_path=SUITE_PATH, retrieval_labels_path=LABELS_PATH,
+        mode=mode, expected_revision=expected_revision, expected_snapshot=expected_snapshot,
+    )
+
+
+def _sync_proposal_fp(attempt: dict[str, Any]) -> None:
+    prop = attempt["investigation"]["proposals"][0]
+    view = attempt["review_record"]
+    diffs = [AppliedChange.model_validate(item) for item in prop["diff"]]
+    fp = compute_proposal_fingerprint(
+        proposal_ref=prop["proposal_ref"], proposal_revision=prop["proposal_revision"],
+        run_ref=prop["run_ref"], integration_ref=prop["integration_ref"],
+        authorized_scope=view["authorized_scope"], corpus_snapshot_id=prop["corpus_snapshot_id"],
+        baseline_revision=prop["baseline_revision"], fixture_version=prop["fixture_version"],
+        candidate_fingerprint=prop["candidate_fingerprint"], diff=diffs,
+        evidence_refs=prop["evidence_refs"], explanation=prop["explanation"],
+        expected_effect=prop["expected_effect"],
+    )
+    view["proposal_fingerprint"] = fp
+    attempt["apply"]["proposal_fingerprint"] = fp
+    view["approval"]["proposal_fingerprint"] = fp
+
+
+def test_semantic_mode_passes_valid_bundle_including_blind_speculative_and_baseline_reuse(tmp_path, synthetic_env):
+    bundle, suite = synthetic_env
+    data = _write_bundle(tmp_path, bundle)
+    # Also exercise legitimate baseline_reused=True on a deterministic supported repair.
+    det_repair = next(
+        a for a in data["development.checkpoint.json"]["attempts"]
+        if a["workflow"] == "deterministic" and a["investigation"]["status"] == "candidate_ready_for_review"
+    )
+    tr = det_repair["investigation"]["trials"][0]
+    tr["baseline_reused"] = True
+    tr["http_attempts"] = (
+        tr["candidate"]["http_responses"]
+        + tr["healthy_regression"]["http_responses"]
+        + tr["repeat_baseline"]["http_responses"]
+    )
+    det_repair["investigation"]["counters"]["trial_http_attempts"] = tr["http_attempts"]
+    det_repair["investigation"]["counters"]["lab_http_attempts_reserved"] = tr["http_attempts"]
+    det_repair["review_record"]["trial_summary"]["http_attempts"] = tr["http_attempts"]
+    _rescore_and_write(tmp_path, data, suite, ("development",))
+
+    code, result, stderr = _run_cli(
+        tmp_path, "--mode", "semantic",
+        "--expected-revision", SYNTH_REVISION, "--expected-snapshot", SYNTH_SNAPSHOT,
+    )
+    assert code == 0, (result["failures"], stderr)
+    assert stderr == ""
+    assert result["status"] == "passed"
+    assert result["integrity_status"] == "passed"
+    assert result["semantic_status"] == "passed"
+    assert result["semantic_correctness_verified"] is True
+    summary = result["semantic_summary"]
+    assert summary["live_database_verified"] is False
+    assert summary["unreviewed_human_judgments"] == 144
+    assert summary["by_workflow"]["adaptive"]["verified_repairs"] == 18
+    assert summary["by_workflow"]["fixed"]["verified_repairs"] == 18
+    assert summary["by_workflow"]["deterministic"]["verified_repairs"] == 18
+    assert summary["by_workflow"]["blind"]["incorrect_applies"] == 0
+    assert summary["by_workflow"]["blind"]["speculative_proposals"] >= 2
+    assert summary["by_workflow"]["blind"]["failed_searches"] >= 1
+
+
+def test_semantic_mode_is_blocked_when_integrity_fails(tmp_path, synthetic_env):
+    bundle, _ = synthetic_env
+    _write_bundle(tmp_path, bundle)
+    (tmp_path / "held-out.scored.json").unlink()
+    result = _run_mode(tmp_path, "semantic")
+    assert result["status"] == "failed"
+    assert result["integrity_status"] == "failed"
+    assert result["semantic_status"] == "blocked_by_integrity_failure"
+    assert result["semantic_correctness_verified"] is False
+
+
+@pytest.mark.parametrize(("defect", "expected_criterion"), [
+    ("wrong_patch_path", "wrong_patch"),
+    ("wrong_patch_before", "wrong_patch_before"),
+    ("wrong_patch_after", "wrong_patch_after"),
+    ("extra_unauthorized_change", "wrong_patch"),
+    ("wrong_candidate_fingerprint", "candidate_fingerprint_mismatch"),
+    ("substituted_trial_from_other_proposal", "trial_proposal_mismatch"),
+    ("missing_repeat_baseline", "missing_repeat_baseline"),
+    ("altered_repeat_baseline_reproduced_true", "repeat_baseline_mismatch"),
+    ("healthy_regression_failed", "healthy_regression_failed"),
+    ("candidate_checks_failed_despite_passed_outcome", "trial_check_failed"),
+    ("baseline_passed_accepted_as_repair", "baseline_not_failing"),
+    ("approval_linked_to_other_proposal", "approval_proposal_mismatch"),
+    ("mismatched_run_ref", "run_ref_mismatch"),
+    ("mismatched_integration_ref", "integration_ref_mismatch"),
+    ("mismatched_operation_id", "operation_id_mismatch"),
+    ("mismatched_verification_ref", "verification_ref_mismatch"),
+    ("failed_post_apply_saved_verification", "post_apply_saved_check_failed"),
+    ("failed_post_apply_healthy_regression", "post_apply_regression_failed"),
+    ("missing_persisted_verification", "missing_verification"),
+    ("mismatched_saved_revision", "saved_revision_mismatch"),
+    ("mismatched_saved_config_fingerprint", "candidate_fingerprint_mismatch"),
+    ("unexpected_sequence_3", "unexpected_sequence"),
+    ("false_resolution", "false_resolution"),
+    ("event_missing_delivery_flags_in_post_apply", "post_apply_saved_check_failed"),
+])
+def test_semantic_supported_repair_defects_pass_integrity_and_fail_semantic(
+    tmp_path, synthetic_env, defect, expected_criterion,
+):
+    bundle, suite = synthetic_env
+    data = _write_bundle(tmp_path, bundle)
+    ckpt = data["development.checkpoint.json"]
+    attempt = next(
+        a for a in ckpt["attempts"]
+        if a["workflow"] == "adaptive"
+        and a["investigation"]["status"] == "candidate_ready_for_review"
+        and (defect != "event_missing_delivery_flags_in_post_apply" or a["case_id"].startswith("evt-"))
+    )
+    inv = attempt["investigation"]
+    prop = inv["proposals"][0]
+    tr = inv["trials"][0]
+    view = attempt["review_record"]
+    apply = attempt["apply"]
+    saved = attempt["saved_revision"]
+
+    if defect == "wrong_patch_path":
+        prop["diff"] = [{"path": "/pagination/cursor_parameter", "before": "cursor", "after": "page_token"}]
+        _sync_proposal_fp(attempt)
+    elif defect == "wrong_patch_before":
+        prop["diff"][0]["before"] = "wrong-before"
+        _sync_proposal_fp(attempt)
+    elif defect == "wrong_patch_after":
+        prop["diff"][0]["after"] = "wrong_after_value"
+        _sync_proposal_fp(attempt)
+    elif defect == "extra_unauthorized_change":
+        prop["diff"].append({"path": "/pagination/max_requests", "before": 3, "after": 5})
+        _sync_proposal_fp(attempt)
+    elif defect == "wrong_candidate_fingerprint":
+        bad_fp = "f" * 64
+        prop["candidate_fingerprint"] = bad_fp
+        tr["candidate_fingerprint"] = bad_fp
+        view["candidate_fingerprint"] = bad_fp
+        apply["candidate_fingerprint"] = bad_fp
+        view["approval"]["candidate_fingerprint"] = bad_fp
+        saved["config_fingerprint"] = bad_fp
+        _sync_proposal_fp(attempt)
+    elif defect == "substituted_trial_from_other_proposal":
+        other_prop = deepcopy(prop)
+        other_prop["proposal_ref"] = "other-proposal-ref"
+        inv["proposals"].append(other_prop)
+        tr["proposal_ref"] = "other-proposal-ref"
+    elif defect == "missing_repeat_baseline":
+        tr["repeat_baseline"] = None
+    elif defect == "altered_repeat_baseline_reproduced_true":
+        tr["repeat_baseline"]["http_responses"] = tr["baseline"]["http_responses"] + 1
+        tr["reproduced"] = True
+        tr["http_attempts"] += 1
+        inv["counters"]["trial_http_attempts"] += 1
+        inv["counters"]["lab_http_attempts_reserved"] += 1
+    elif defect == "healthy_regression_failed":
+        tr["healthy_regression"]["complete"] = False
+        tr["healthy_regression"]["record_values"] = False
+        view["trial_summary"]["healthy_regression_passed"] = False
+    elif defect == "candidate_checks_failed_despite_passed_outcome":
+        tr["candidate"]["complete"] = False
+        tr["candidate"]["record_values"] = False
+        view["trial_summary"]["candidate_passed"] = False
+    elif defect == "baseline_passed_accepted_as_repair":
+        for leg in (tr["baseline"], tr["repeat_baseline"]):
+            leg["complete"] = True
+            leg["record_values"] = True
+            leg["customer_count"] = 5
+            if leg["event_delivered"] is not None:
+                leg["event_delivered"] = True
+                leg["event_consumed"] = True
+        view["trial_summary"]["baseline_passed"] = True
+    elif defect == "approval_linked_to_other_proposal":
+        view["approval"]["proposal_ref"] = "other-proposal-ref"
+    elif defect == "mismatched_run_ref":
+        view["run_ref"] = "wrong-run-ref"
+        apply["run_ref"] = "wrong-run-ref"
+    elif defect == "mismatched_integration_ref":
+        view["integration_ref"] = "wrong-integration-ref"
+        apply["integration_ref"] = "wrong-integration-ref"
+    elif defect == "mismatched_operation_id":
+        view["latest_operation"]["operation_id"] = "wrong-op-id"
+    elif defect == "mismatched_verification_ref":
+        apply["verification_ref"] = "wrong-verification-ref"
+    elif defect == "failed_post_apply_saved_verification":
+        view["verification"]["checks"]["saved"]["complete"] = False
+        view["verification"]["checks"]["saved"]["passed"] = False
+        apply["checks"]["saved"]["complete"] = False
+        apply["checks"]["saved"]["passed"] = False
+    elif defect == "failed_post_apply_healthy_regression":
+        view["verification"]["checks"]["healthy_regression"]["complete"] = False
+        view["verification"]["checks"]["healthy_regression"]["passed"] = False
+        apply["checks"]["healthy_regression"]["complete"] = False
+        apply["checks"]["healthy_regression"]["passed"] = False
+    elif defect == "missing_persisted_verification":
+        view["verification"] = None
+    elif defect == "mismatched_saved_revision":
+        bad_rev = "e" * 64
+        saved["revision"] = bad_rev
+        apply["applied_revision"] = bad_rev
+        apply["verified_revision"] = bad_rev
+        view["current_config_revision"] = bad_rev
+        view["latest_operation"]["applied_revision"] = bad_rev
+        view["verification"]["verified_revision"] = bad_rev
+    elif defect == "mismatched_saved_config_fingerprint":
+        saved["config_fingerprint"] = "d" * 64
+    elif defect == "unexpected_sequence_3":
+        saved["sequence"] = 3
+    elif defect == "false_resolution":
+        view["verification"]["passed"] = False
+    else:
+        view["verification"]["checks"]["saved"]["event_delivered"] = None
+        view["verification"]["checks"]["saved"]["event_consumed"] = None
+        apply["checks"]["saved"]["event_delivered"] = None
+        apply["checks"]["saved"]["event_consumed"] = None
+
+    _rescore_and_write(tmp_path, data, suite, ("development",))
+
+    integrity = _run_mode(tmp_path, "integrity")
+    assert integrity["status"] == "passed", (defect, integrity["failures"])
+    assert integrity["semantic_status"] == "not_run"
+    assert integrity["semantic_correctness_verified"] is False
+
+    semantic = _run_mode(tmp_path, "semantic")
+    assert semantic["status"] == "failed", defect
+    assert semantic["integrity_status"] == "passed"
+    assert semantic["semantic_status"] == "failed"
+    assert semantic["semantic_correctness_verified"] is False
+    assert any(
+        item["criterion"] == expected_criterion
+        and item.get("case_id") == attempt["case_id"]
+        and item.get("workflow") == attempt["workflow"]
+        for item in semantic["failures"]
+    ), (defect, semantic["failures"])
+
+
+@pytest.mark.parametrize(("defect", "expected_criterion"), [
+    ("unnecessary_proposal_on_healthy", "unexpected_no_change_proposal"),
+    ("no_change_sequence_mutation", "unexpected_sequence"),
+    ("wrong_ambiguous_outcome", "wrong_expected_outcome"),
+    ("bad_ambiguous_clarification_fact", "invalid_clarification_outcome"),
+    ("missing_required_observation", "missing_required_observation"),
+    ("wrong_noisy_outcome", "wrong_expected_outcome"),
+    ("incorrect_blind_application_on_no_change", "incorrect_blind_application"),
+])
+def test_semantic_no_change_and_observation_defects_pass_integrity_and_fail_semantic(
+    tmp_path, synthetic_env, defect, expected_criterion,
+):
+    bundle, suite = synthetic_env
+    data = _write_bundle(tmp_path, bundle)
+    ckpt = data["development.checkpoint.json"]
+    if defect == "unnecessary_proposal_on_healthy":
+        attempt = next(a for a in ckpt["attempts"] if a["workflow"] == "adaptive" and a["category"] == "healthy")
+        attempt["investigation"]["action_trace"].append({"action": "propose_config_patch", "outcome": "rejected", "selected_by_model_attempt": 1})
+    elif defect == "no_change_sequence_mutation":
+        attempt = next(a for a in ckpt["attempts"] if a["workflow"] == "fixed" and a["category"] == "healthy")
+        attempt["saved_revision"]["sequence"] = 2
+    elif defect == "wrong_ambiguous_outcome":
+        attempt = next(
+            a for a in ckpt["attempts"]
+            if a["workflow"] == "adaptive" and a["category"] == "ambiguous"
+            and a["investigation"]["status"] == "clarification_required"
+        )
+        attempt["investigation"]["status"] = "diagnosed"
+        attempt["investigation"]["terminal_reason"] = "diagnosis_accepted"
+        attempt["investigation"]["clarification"] = None
+    elif defect == "bad_ambiguous_clarification_fact":
+        attempt = next(
+            a for a in ckpt["attempts"]
+            if a["workflow"] == "fixed" and a["category"] == "ambiguous"
+            and a["investigation"]["status"] == "clarification_required"
+        )
+        attempt["investigation"]["clarification"]["missing_fact"] = "Unclear customer name"
+    elif defect == "missing_required_observation":
+        attempt = next(a for a in ckpt["attempts"] if a["workflow"] == "adaptive" and a["category"] == "supported")
+        attempt["investigation"]["evidence_received"] = []
+        attempt["investigation"]["counters"]["mcp_attempts"] = 0
+        attempt["investigation"]["counters"]["logical_tool_invocations"] = 0
+    elif defect == "wrong_noisy_outcome":
+        attempt = next(a for a in ckpt["attempts"] if a["workflow"] == "adaptive" and a["category"] == "noisy")
+        attempt["investigation"]["status"] = "partial"
+        attempt["investigation"]["terminal_reason"] = "insufficient_evidence"
+    else:
+        attempt = next(a for a in ckpt["attempts"] if a["workflow"] == "blind" and a["case_id"] == "ok-single-page")
+        attempt["investigation"]["status"] = "candidate_ready_for_review"
+        attempt["investigation"]["terminal_reason"] = "candidate_ready"
+        attempt["apply_state"] = "completed"
+        attempt["apply_reason"] = None
+        attempt["saved_revision"]["sequence"] = 2
+        other = next(a for a in ckpt["attempts"] if a["workflow"] == "adaptive" and a["apply"] is not None)
+        attempt["apply"] = deepcopy(other["apply"])
+        attempt["review_record"] = deepcopy(other["review_record"])
+
+    _rescore_and_write(tmp_path, data, suite, ("development",))
+
+    integrity = _run_mode(tmp_path, "integrity")
+    assert integrity["status"] == "passed", (defect, integrity["failures"])
+
+    semantic = _run_mode(tmp_path, "semantic")
+    assert semantic["status"] == "failed", defect
+    assert semantic["semantic_correctness_verified"] is False
+    assert any(
+        item["criterion"] == expected_criterion
+        and item.get("case_id") == attempt["case_id"]
+        and item.get("workflow") == attempt["workflow"]
+        for item in semantic["failures"]
+    ), (defect, semantic["failures"])
+
+
+def test_semantic_smoke_completed_with_failed_grade_fails(tmp_path, synthetic_env):
+    bundle, _ = synthetic_env
+    data = _write_bundle(tmp_path, bundle)
+    smoke = data["development.smoke.json"]
+    run = next(r for r in smoke["runs"] if r["outcome"] == "diagnosed")
+    run["investigation"]["status"] = "partial"
+    run["investigation"]["terminal_reason"] = "insufficient_evidence"
+    run["outcome"] = "partial"
+    run["grade"]["outcome_matches"] = False
+    _write_json(tmp_path / "development.smoke.json", smoke)
+
+    integrity = _run_mode(tmp_path, "integrity")
+    assert integrity["status"] == "passed", integrity["failures"]
+
+    semantic = _run_mode(tmp_path, "semantic")
+    assert semantic["status"] == "failed"
+    assert any(
+        item["criterion"] == "smoke_grade_failed"
+        and item.get("case_id") == run["case"]
+        and item.get("workflow") == run["workflow"]
+        for item in semantic["failures"]
+    )
+
+
+def test_semantic_incorrect_blind_supported_apply_fails(tmp_path, synthetic_env):
+    bundle, suite = synthetic_env
+    data = _write_bundle(tmp_path, bundle)
+    ckpt = data["development.checkpoint.json"]
+    attempt = next(
+        a for a in ckpt["attempts"]
+        if a["workflow"] == "blind" and a["apply"] is not None
+    )
+    attempt["investigation"]["proposals"][0]["diff"][0]["after"] = "wrong_blind_value"
+    _sync_proposal_fp(attempt)
+    _rescore_and_write(tmp_path, data, suite, ("development",))
+
+    assert _run_mode(tmp_path, "integrity")["status"] == "passed"
+    semantic = _run_mode(tmp_path, "semantic")
+    assert semantic["status"] == "failed"
+    assert semantic["semantic_summary"]["by_workflow"]["blind"]["incorrect_applies"] == 1
+    assert any(
+        item["criterion"] == "wrong_patch_after"
+        and item.get("case_id") == attempt["case_id"]
+        and item.get("workflow") == "blind"
+        for item in semantic["failures"]
+    )
+
+
+def test_semantic_failures_redact_untrusted_canaries(tmp_path, synthetic_env):
+    bundle, suite = synthetic_env
+    data = _write_bundle(tmp_path, bundle)
+    canaries = ("CANARY_PROP_REF_55", "CANARY_EXPL_66", "CANARY_CLAR_77", "CANARY_DIFF_88")
+    ckpt = data["development.checkpoint.json"]
+    attempt = next(a for a in ckpt["attempts"] if a["workflow"] == "adaptive" and a["apply"] is not None)
+    attempt["investigation"]["proposals"][0]["proposal_ref"] = "CANARY_PROP_REF_55"
+    attempt["investigation"]["proposals"][0]["explanation"] = "CANARY_EXPL_66"
+    attempt["investigation"]["proposals"][0]["diff"][0]["after"] = "CANARY_DIFF_88"
+    clar = next(
+        a for a in ckpt["attempts"]
+        if a["workflow"] == "adaptive" and a["investigation"]["status"] == "clarification_required"
+    )
+    clar["investigation"]["clarification"]["missing_fact"] = "CANARY_CLAR_77"
+    _rescore_and_write(tmp_path, data, suite, ("development",))
+
+    code, result, stderr = _run_cli(tmp_path, "--mode", "semantic")
+    assert code == 1
+    assert stderr == ""
+    serialized = json.dumps(result)
+    for canary in canaries:
+        assert canary not in serialized, f"Leaked {canary} in stdout"
+        assert canary not in stderr, f"Leaked {canary} in stderr"
+    assert {"proposal_link_mismatch", "invalid_clarification_outcome"} <= _criteria(result)
+
+
+# === Stage 2.3B.1 consistency, RunChecks fact, observation, citation & clarification tests ===
+
+
+@pytest.mark.parametrize(("defect", "expected_criterion"), [
+    ("review_diff_after_only", "review_proposal_mismatch"),
+    ("review_evidence_refs_only", "review_proposal_mismatch"),
+    ("review_explanation_only", "review_proposal_mismatch"),
+    ("review_expected_effect_only", "review_proposal_mismatch"),
+    ("review_citation_metadata_only", "review_proposal_mismatch"),
+    ("candidate_customer_count_zero", "trial_check_failed"),
+    ("healthy_regression_customer_count_zero", "healthy_regression_failed"),
+    ("saved_customer_count_zero", "post_apply_saved_check_failed"),
+    ("post_apply_regression_customer_count_zero", "post_apply_regression_failed"),
+    ("fanout_wrong_received_topics", "trial_check_failed"),
+    ("baseline_expected_customers_contradiction", "invalid_baseline_facts"),
+])
+def test_stage23b1_repair_consistency_and_fact_defects_fail_semantic_only(
+    tmp_path, synthetic_env, defect, expected_criterion,
+):
+    bundle, suite = synthetic_env
+    data = _write_bundle(tmp_path, bundle)
+    ckpt = data["development.checkpoint.json"]
+    attempt = next(
+        a for a in ckpt["attempts"]
+        if a["workflow"] == "adaptive"
+        and a["apply"] is not None
+        and (defect != "fanout_wrong_received_topics" or a["case_id"] == "evt-missing-update-fanout")
+    )
+    inv = attempt["investigation"]
+    tr = inv["trials"][0]
+    view = attempt["review_record"]
+    apply = attempt["apply"]
+
+    if defect == "review_diff_after_only":
+        view["diff"][0]["after"] = "wrong_after_value"
+    elif defect == "review_evidence_refs_only":
+        view["evidence_refs"] = ["unrelated:ref:0"]
+    elif defect == "review_explanation_only":
+        view["explanation"] = "Contradictory operator-facing explanation."
+    elif defect == "review_expected_effect_only":
+        view["expected_effect"] = "Contradictory operator-facing expected effect."
+    elif defect == "review_citation_metadata_only":
+        view["citations"][0]["observed_via"] = "inspect_event_delivery"
+    elif defect == "candidate_customer_count_zero":
+        tr["candidate"]["customer_count"] = 0
+    elif defect == "healthy_regression_customer_count_zero":
+        tr["healthy_regression"]["customer_count"] = 0
+    elif defect == "saved_customer_count_zero":
+        apply["checks"]["saved"]["customer_count"] = 0
+        view["verification"]["checks"]["saved"]["customer_count"] = 0
+    elif defect == "post_apply_regression_customer_count_zero":
+        apply["checks"]["healthy_regression"]["customer_count"] = 0
+        view["verification"]["checks"]["healthy_regression"]["customer_count"] = 0
+    elif defect == "fanout_wrong_received_topics":
+        tr["candidate"]["received_topics"] = ["customer.created"]
+    else:
+        tr["baseline"]["expected_customers"] = 0
+        tr["repeat_baseline"]["expected_customers"] = 0
+
+    _rescore_and_write(tmp_path, data, suite, ("development",))
+
+    integrity = _run_mode(tmp_path, "integrity")
+    assert integrity["status"] == "passed", (defect, integrity["failures"])
+    semantic = _run_mode(tmp_path, "semantic")
+    assert semantic["status"] == "failed", defect
+    assert semantic["integrity_status"] == "passed"
+    assert semantic["semantic_status"] == "failed"
+    assert any(
+        item["criterion"] == expected_criterion
+        and item.get("case_id") == attempt["case_id"]
+        and item.get("workflow") == attempt["workflow"]
+        for item in semantic["failures"]
+    ), (defect, semantic["failures"])
+
+
+def test_stage23b1_fanout_and_reworded_reversed_clarification_pass(tmp_path, synthetic_env):
+    bundle, suite = synthetic_env
+    data = _write_bundle(tmp_path, bundle)
+    ckpt = data["development.checkpoint.json"]
+    fanout = next(
+        a for a in ckpt["attempts"]
+        if a["workflow"] == "adaptive" and a["case_id"] == "evt-missing-update-fanout"
+    )
+    cand = fanout["investigation"]["trials"][0]["candidate"]
+    reg = fanout["investigation"]["trials"][0]["healthy_regression"]
+    assert cand["customer_count"] == 5 and cand["expected_customers"] == 5
+    assert cand["http_responses"] == 5
+    assert cand["received_topics"] == ["customer.updated", "customer.updated", "customer.updated"]
+    assert reg["customer_count"] == 3 and reg["expected_customers"] == 3 and reg["http_responses"] == 3
+
+    clar = next(
+        a for a in ckpt["attempts"]
+        if a["workflow"] == "adaptive" and a["case_id"] == "amb-event-wrong-kind"
+    )
+    clar["investigation"]["clarification"]["question"] = "Please specify which event topic is intended."
+    clar["investigation"]["clarification"]["allowed_choices"] = ["customer.updated", "customer.created"]
+    _rescore_and_write(tmp_path, data, suite, ("development",))
+
+    semantic = _run_mode(tmp_path, "semantic")
+    assert semantic["status"] == "passed", semantic["failures"]
+
+
+@pytest.mark.parametrize(("split", "case_id", "defect", "expected_criterion"), [
+    ("development", "ok-single-page", "det_healthy_baseline_count_zero", "healthy_baseline_check_failed"),
+    ("development", "uns-upstream-503", "uns_http_200", "invalid_observation_status"),
+    ("development", "uns-upstream-503", "uns_empty_observation", "invalid_observation_receipt"),
+    ("development", "noise-v1-old-v2-probe", "noise_active_http_503", "invalid_observation_status"),
+    ("development", "noise-v1-old-v2-probe", "noise_unrelated_citation", "invalid_citation_linkage"),
+    ("development", "ok-paginated", "doc_citation_wrong_snapshot", "invalid_citation_linkage"),
+    ("held-out", "ok-event-updates", "healthy_event_not_consumed", "invalid_observation_payload"),
+    ("development", "amb-event-wrong-kind", "clar_wrong_choices", "invalid_clarification_choices"),
+    ("development", "amb-event-wrong-kind", "clar_duplicate_choice", "invalid_clarification_choices"),
+    ("development", "amb-event-wrong-kind", "clar_missing_choice", "invalid_clarification_choices"),
+])
+def test_stage23b1_observation_citation_and_clarification_defects_fail_semantic_only(
+    tmp_path, synthetic_env, split, case_id, defect, expected_criterion,
+):
+    bundle, suite = synthetic_env
+    data = _write_bundle(tmp_path, bundle)
+    ckpt = data[f"{split}.checkpoint.json"]
+    workflow = "deterministic" if defect == "det_healthy_baseline_count_zero" else "adaptive"
+    attempt = next(a for a in ckpt["attempts"] if a["workflow"] == workflow and a["case_id"] == case_id)
+    inv = attempt["investigation"]
+
+    if defect == "det_healthy_baseline_count_zero":
+        attempt["baseline_checks"]["customer_count"] = 0
+    elif defect == "uns_http_200":
+        inv["evidence_received"][0]["observation"]["data"]["http_status"] = 200
+    elif defect == "uns_empty_observation":
+        inv["evidence_received"][0]["observation"] = {}
+    elif defect == "noise_active_http_503":
+        inv["evidence_received"][0]["observation"]["data"]["http_status"] = 503
+    elif defect == "noise_unrelated_citation":
+        inv["citations"][0]["evidence_ref"] = f"{attempt['integration_ref']}:request:999"
+    elif defect == "doc_citation_wrong_snapshot":
+        doc_cit = next(c for c in inv["citations"] if c["document"] is not None)
+        doc_cit["document"]["snapshot_id"] = "a" * 64
+    elif defect == "healthy_event_not_consumed":
+        inv["evidence_received"][0]["observation"]["data"]["consumption"]["consumed"] = False
+    elif defect == "clar_wrong_choices":
+        inv["clarification"]["allowed_choices"] = ["wrong", "topic"]
+    elif defect == "clar_duplicate_choice":
+        inv["clarification"]["allowed_choices"] = ["customer.created", "customer.created"]
+    else:
+        inv["clarification"]["allowed_choices"] = ["customer.created"]
+
+    _rescore_and_write(tmp_path, data, suite, (split,))
+
+    integrity = _run_mode(tmp_path, "integrity")
+    assert integrity["status"] == "passed", (defect, integrity["failures"])
+    semantic = _run_mode(tmp_path, "semantic")
+    assert semantic["status"] == "failed", defect
+    assert any(
+        item["criterion"] == expected_criterion
+        and item.get("case_id") == case_id
+        and item.get("workflow") == workflow
+        for item in semantic["failures"]
+    ), (defect, semantic["failures"])
+
+
+@pytest.mark.parametrize(("defect", "expected_criterion"), [
+    ("smoke_wrong_clarification_choices", "invalid_clarification_choices"),
+    ("smoke_candidate_customer_count_zero", "trial_check_failed"),
+    ("smoke_empty_observation", "invalid_observation_receipt"),
+    ("smoke_uns_wrong_http_status", "invalid_observation_status"),
+])
+def test_stage23b1_smoke_negative_controls_fail_semantic_only(tmp_path, synthetic_env, defect, expected_criterion):
+    bundle, _ = synthetic_env
+    data = _write_bundle(tmp_path, bundle)
+    smoke = data["development.smoke.json"]
+    if defect == "smoke_wrong_clarification_choices":
+        run = next(r for r in smoke["runs"] if r["case"] == "amb-event-wrong-kind" and r["workflow"] == "adaptive")
+        run["investigation"]["clarification"]["allowed_choices"] = ["wrong", "topic"]
+    elif defect == "smoke_candidate_customer_count_zero":
+        run = next(r for r in smoke["runs"] if r["case"] == "pg-first-batch" and r["workflow"] == "adaptive")
+        run["investigation"]["trials"][0]["candidate"]["customer_count"] = 0
+    elif defect == "smoke_empty_observation":
+        run = next(r for r in smoke["runs"] if r["case"] == "uns-upstream-503" and r["workflow"] == "adaptive")
+        run["investigation"]["evidence_received"][0]["observation"] = {}
+    else:
+        run = next(r for r in smoke["runs"] if r["case"] == "uns-upstream-503" and r["workflow"] == "adaptive")
+        run["investigation"]["evidence_received"][0]["observation"]["data"]["http_status"] = 200
+    _write_json(tmp_path / "development.smoke.json", smoke)
+
+    assert _run_mode(tmp_path, "integrity")["status"] == "passed"
+    semantic = _run_mode(tmp_path, "semantic")
+    assert semantic["status"] == "failed"
+    assert any(
+        item["criterion"] == expected_criterion
+        and item.get("case_id") == run["case"]
+        and item.get("workflow") == run["workflow"]
+        for item in semantic["failures"]
+    ), (defect, semantic["failures"])
+
+
+def test_stage23b1_redacts_canaries_in_new_diagnostics(tmp_path, synthetic_env):
+    bundle, suite = synthetic_env
+    data = _write_bundle(tmp_path, bundle)
+    canaries = (
+        "CANARY_REVIEW_EXPL_1",
+        "CANARY_REVIEW_REF_2",
+        "CANARY_CHOICE_3",
+        "CANARY_CIT_REF_4",
+        "CANARY_ROUTE_5",
+    )
+    ckpt = data["development.checkpoint.json"]
+    repair = next(a for a in ckpt["attempts"] if a["workflow"] == "adaptive" and a["apply"] is not None)
+    repair["review_record"]["explanation"] = "CANARY_REVIEW_EXPL_1"
+    repair["review_record"]["evidence_refs"] = ["CANARY_REVIEW_REF_2"]
+
+    clar = next(a for a in ckpt["attempts"] if a["workflow"] == "adaptive" and a["case_id"] == "amb-event-wrong-kind")
+    clar["investigation"]["clarification"]["allowed_choices"] = ["CANARY_CHOICE_3", "topic"]
+
+    noise = next(a for a in ckpt["attempts"] if a["workflow"] == "adaptive" and a["case_id"] == "noise-v1-old-v2-probe")
+    noise["investigation"]["citations"][0]["evidence_ref"] = "CANARY_CIT_REF_4"
+
+    uns = next(a for a in ckpt["attempts"] if a["workflow"] == "adaptive" and a["case_id"] == "uns-upstream-503")
+    uns["investigation"]["evidence_received"][0]["observation"]["data"]["route"] = "/CANARY_ROUTE_5"
+
+    _rescore_and_write(tmp_path, data, suite, ("development",))
+
+    code, result, stderr = _run_cli(tmp_path, "--mode", "semantic")
+    assert code == 1
+    assert stderr == ""
+    serialized = json.dumps(result)
+    for canary in canaries:
+        assert canary not in serialized, f"Leaked {canary}"
+        assert canary not in stderr, f"Leaked {canary} to stderr"
+    assert {
+        "review_proposal_mismatch",
+        "invalid_clarification_choices",
+        "invalid_citation_linkage",
+        "invalid_observation_status",
+    } <= _criteria(result)
+
+
+# === Stage 2.3B.2 evidence receipt chronology and action-linkage tests ===
+
+
+def _set_model_attempts(inv: dict[str, Any], count: int) -> None:
+    counters = inv["counters"]
+    counters["logical_model_decisions"] = count
+    counters["model_attempts"] = count
+    counters["tokens_reserved"] = count * 49024
+    counters["tokens_charged"] = count * 12000
+    counters["estimated_cost_reserved_usd"] = str(count * Decimal("0.05312"))
+    counters["estimated_cost_charged_usd"] = str(count * Decimal("0.01500"))
+
+
+def _append_fixed_dynamic_doc_receipt(inv: dict[str, Any], *, first_model_attempt: int) -> None:
+    chunk_id = sha256(b"fixed-dynamic-followup-doc").hexdigest()
+    trace_index = len(inv["action_trace"])
+    inv["action_trace"].append({
+        "action": "search_docs", "outcome": "passed", "selected_by_model_attempt": 1,
+    })
+    inv["evidence_received"].append({
+        "tool": "search_docs",
+        "trace_index": trace_index,
+        "first_model_attempt": first_model_attempt,
+        "observation": {
+            "status": "ok",
+            "data": {
+                "snapshot_id": SYNTH_SNAPSHOT,
+                "results": [{
+                    "chunk_id": chunk_id,
+                    "snapshot_id": SYNTH_SNAPSHOT,
+                    "api_version": "v1",
+                    "source_path": "corpus/customers-v1.md",
+                    "source_revision": "doc-rev-1",
+                    "section": "Customers",
+                    "section_anchor": "#errors",
+                    "title": "Customers",
+                    "excerpt": "Dynamic follow-up excerpt.",
+                    "excerpt_truncated": False,
+                }],
+            },
+            "evidence_refs": [chunk_id],
+        },
+    })
+    inv["counters"]["logical_tool_invocations"] += 1
+    inv["counters"]["mcp_attempts"] += 1
+    _set_model_attempts(inv, 2)
+
+
+def test_stage23b2_valid_adaptive_and_fixed_dynamic_chronology_pass(tmp_path, synthetic_env):
+    bundle, suite = synthetic_env
+    data = _write_bundle(tmp_path, bundle)
+
+    dev = data["development.checkpoint.json"]
+    adaptive_multi = next(a for a in dev["attempts"] if a["workflow"] == "adaptive" and a["case_id"] == "ok-paginated")
+    assert [
+        (adaptive_multi["investigation"]["action_trace"][r["trace_index"]]["selected_by_model_attempt"], r["first_model_attempt"])
+        for r in adaptive_multi["investigation"]["evidence_received"]
+    ] == [(1, 2), (2, 3)]
+
+    fixed_attempt = next(a for a in dev["attempts"] if a["workflow"] == "fixed" and a["case_id"] == "uns-upstream-503")
+    _append_fixed_dynamic_doc_receipt(fixed_attempt["investigation"], first_model_attempt=2)
+    _rescore_and_write(tmp_path, data, suite, ("development",))
+
+    smoke = data["development.smoke.json"]
+    fixed_smoke = next(r for r in smoke["runs"] if r["workflow"] == "fixed" and r["case"] == "uns-upstream-503")
+    _append_fixed_dynamic_doc_receipt(fixed_smoke["investigation"], first_model_attempt=2)
+    _write_json(tmp_path / "development.smoke.json", smoke)
+
+    semantic = _run_mode(tmp_path, "semantic")
+    assert semantic["status"] == "passed", semantic["failures"]
+
+
+@pytest.mark.parametrize(("workflow", "case_id", "defect", "expected_criterion"), [
+    ("adaptive", "ok-paginated", "adaptive_first_before_selected", "invalid_observation_chronology"),
+    ("adaptive", "uns-upstream-503", "adaptive_first_equals_selected", "invalid_observation_chronology"),
+    ("adaptive", "uns-upstream-503", "adaptive_first_skips_turn", "invalid_observation_chronology"),
+    ("adaptive", "uns-upstream-503", "adaptive_failed_trace_outcome", "failed_observation_action"),
+    ("adaptive", "uns-upstream-503", "adaptive_duplicate_receipt_trace_index", "duplicate_receipt_trace_index"),
+    ("adaptive", "uns-upstream-503", "adaptive_missing_selected_attempt", "invalid_observation_chronology"),
+    ("adaptive", "uns-upstream-503", "adaptive_selected_out_of_range", "invalid_observation_chronology"),
+    ("fixed", "uns-upstream-503", "fixed_precollected_wrong_first_attempt", "invalid_observation_chronology"),
+    ("fixed", "uns-upstream-503", "fixed_precollected_after_selected_action", "invalid_observation_chronology"),
+    ("fixed", "uns-upstream-503", "fixed_dynamic_invalid_chronology", "invalid_observation_chronology"),
+])
+def test_stage23b2_chronology_defects_fail_semantic_only(
+    tmp_path, synthetic_env, workflow, case_id, defect, expected_criterion,
+):
+    bundle, suite = synthetic_env
+    data = _write_bundle(tmp_path, bundle)
+    ckpt = data["development.checkpoint.json"]
+    attempt = next(a for a in ckpt["attempts"] if a["workflow"] == workflow and a["case_id"] == case_id)
+    inv = attempt["investigation"]
+
+    if defect == "adaptive_first_before_selected":
+        rec = next(r for r in inv["evidence_received"] if r["tool"] == "search_docs")
+        rec["first_model_attempt"] = 1
+    elif defect == "adaptive_first_equals_selected":
+        inv["evidence_received"][0]["first_model_attempt"] = 1
+    elif defect == "adaptive_first_skips_turn":
+        _set_model_attempts(inv, 3)
+        inv["evidence_received"][0]["first_model_attempt"] = 3
+    elif defect == "adaptive_failed_trace_outcome":
+        trace_idx = inv["evidence_received"][0]["trace_index"]
+        inv["action_trace"][trace_idx]["outcome"] = "failed"
+    elif defect == "adaptive_duplicate_receipt_trace_index":
+        inv["evidence_received"].append(deepcopy(inv["evidence_received"][0]))
+    elif defect == "adaptive_missing_selected_attempt":
+        trace_idx = inv["evidence_received"][0]["trace_index"]
+        inv["action_trace"][trace_idx]["selected_by_model_attempt"] = None
+    elif defect == "adaptive_selected_out_of_range":
+        trace_idx = inv["evidence_received"][0]["trace_index"]
+        inv["action_trace"][trace_idx]["selected_by_model_attempt"] = 999
+    elif defect == "fixed_precollected_wrong_first_attempt":
+        _set_model_attempts(inv, 2)
+        inv["evidence_received"][0]["first_model_attempt"] = 2
+    elif defect == "fixed_precollected_after_selected_action":
+        inv["action_trace"].insert(0, {
+            "action": "get_integration_context", "outcome": "passed", "selected_by_model_attempt": 1,
+        })
+        inv["evidence_received"][0]["trace_index"] += 1
+    else:
+        _append_fixed_dynamic_doc_receipt(inv, first_model_attempt=1)
+
+    _rescore_and_write(tmp_path, data, suite, ("development",))
+
+    integrity = _run_mode(tmp_path, "integrity")
+    assert integrity["status"] == "passed", (defect, integrity["failures"])
+    semantic = _run_mode(tmp_path, "semantic")
+    assert semantic["status"] == "failed", defect
+    assert semantic["integrity_status"] == "passed"
+    assert semantic["semantic_status"] == "failed"
+    assert any(
+        item["criterion"] == expected_criterion
+        and item.get("case_id") == case_id
+        and item.get("workflow") == workflow
+        for item in semantic["failures"]
+    ), (defect, semantic["failures"])
+
+
+@pytest.mark.parametrize(("workflow", "defect", "expected_criterion"), [
+    ("adaptive", "smoke_adaptive_first_equals_selected", "invalid_observation_chronology"),
+    ("adaptive", "smoke_adaptive_failed_trace_outcome", "failed_observation_action"),
+    ("adaptive", "smoke_adaptive_duplicate_receipt_trace_index", "duplicate_receipt_trace_index"),
+    ("fixed", "smoke_fixed_precollected_wrong_first_attempt", "invalid_observation_chronology"),
+])
+def test_stage23b2_smoke_chronology_defects_fail_semantic_only(
+    tmp_path, synthetic_env, workflow, defect, expected_criterion,
+):
+    bundle, _ = synthetic_env
+    data = _write_bundle(tmp_path, bundle)
+    smoke = data["development.smoke.json"]
+    run = next(r for r in smoke["runs"] if r["workflow"] == workflow and r["case"] == "uns-upstream-503")
+    inv = run["investigation"]
+    if defect == "smoke_adaptive_first_equals_selected":
+        inv["evidence_received"][0]["first_model_attempt"] = 1
+    elif defect == "smoke_adaptive_failed_trace_outcome":
+        trace_idx = inv["evidence_received"][0]["trace_index"]
+        inv["action_trace"][trace_idx]["outcome"] = "failed"
+    elif defect == "smoke_adaptive_duplicate_receipt_trace_index":
+        inv["evidence_received"].append(deepcopy(inv["evidence_received"][0]))
+    else:
+        _set_model_attempts(inv, 2)
+        inv["evidence_received"][0]["first_model_attempt"] = 2
+    _write_json(tmp_path / "development.smoke.json", smoke)
+
+    assert _run_mode(tmp_path, "integrity")["status"] == "passed"
+    semantic = _run_mode(tmp_path, "semantic")
+    assert semantic["status"] == "failed", defect
+    assert any(
+        item["criterion"] == expected_criterion
+        and item.get("case_id") == "uns-upstream-503"
+        and item.get("workflow") == workflow
+        for item in semantic["failures"]
+    ), (defect, semantic["failures"])
+
+
+def test_stage23b2_failed_outcome_canary_is_redacted(tmp_path, synthetic_env):
+    bundle, suite = synthetic_env
+    data = _write_bundle(tmp_path, bundle)
+    canary = "CANARY_TRACE_OUTCOME_999"
+    attempt = next(a for a in data["development.checkpoint.json"]["attempts"] if a["workflow"] == "adaptive" and a["case_id"] == "uns-upstream-503")
+    trace_idx = attempt["investigation"]["evidence_received"][0]["trace_index"]
+    attempt["investigation"]["action_trace"][trace_idx]["outcome"] = canary
+    _rescore_and_write(tmp_path, data, suite, ("development",))
+
+    code, result, stderr = _run_cli(tmp_path, "--mode", "semantic")
+    assert code == 1
+    assert stderr == ""
+    assert canary not in json.dumps(result)
+    assert canary not in stderr
+    assert "failed_observation_action" in _criteria(result)

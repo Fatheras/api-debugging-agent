@@ -4,7 +4,7 @@ Validates saved evaluation report directories against the versioned evaluation s
 retrieval label manifest without starting services, touching databases, accessing the
 network, or running models.
 
-Stage 2.3A / 2.3A.1 scope (default ``stub-matrix`` profile):
+Stage 2.3A / 2.3A.1 / 2.3A.2 integrity scope (default ``--mode integrity``):
 - Verifies schema/suite versions, fingerprints, cross-artifact provenance, stub mode,
   model identity, run caps, per-run budgets, reserved and charged counters, trial HTTP
   accounting, and post-apply verification HTTP accounting.
@@ -17,10 +17,25 @@ Stage 2.3A / 2.3A.1 scope (default ``stub-matrix`` profile):
 - Reuses ``load_report()``, ``score_report()``, and ``grade_suite()`` to verify raw
   checkpoint/scored equality and recomputed derived fields and smoke grades.
 - Redacts untrusted identifiers, unexpected JSON keys, payloads, and credentials from
-  all failure diagnostics.
+  all failure diagnostics and returned provenance metadata.
 
-Does NOT certify full semantic repair correctness (Stage 2.3B) or CI/export wiring
-(Stage 2.3C).
+Stage 2.3B semantic scope (explicit ``--mode semantic``; requires integrity pass first):
+- Reconstructs original fixtures, verifies expected baseline revisions, exact expected
+  diffs (path, before, after), production candidate reconstruction, and candidate
+  fingerprints.
+- Verifies exact proposal-to-trial links and all four trial legs (failing baseline,
+  passing candidate, passing healthy regression, repeated baseline == baseline,
+  reproduced=true) while respecting legitimate baseline reuse.
+- Verifies the full persisted repair chain (run, integration, scope, proposal,
+  proposal fingerprint, approval, operation, post-apply saved and regression checks,
+  recomputed sequence-2 revision, and verified_resolution()), distinguishing offline
+  JSON validation from live PostgreSQL queries.
+- Enforces no-change invariants for protected workflows (adaptive, fixed,
+  deterministic), validates observation coverage, enforces smoke grade criteria, and
+  reports blind comparison results while rejecting incorrect blind applications and
+  false resolutions.
+
+Does NOT implement Stage 2.3C summary exports or CI integration.
 """
 
 from __future__ import annotations
@@ -42,21 +57,27 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from api_debugger.corpus_retrieval import RESULT_LIMIT
 from api_debugger.durable_execution import (
     ApplyOutcome, ApprovalRecord, OperationSummary, ReviewProposalView, VerificationRecord,
+    compute_proposal_fingerprint,
 )
 from api_debugger.evaluation_journal import BenchmarkProgress, Cell
 from api_debugger.evaluation_run import EvaluationReport, load_report, score_report, suite_fingerprint
 from api_debugger.evaluation_scoring import (
     WORKFLOWS as MATRIX_WORKFLOWS, Attempt, ReviewAnnotation, SavedRevision, case_version,
+    passing_check, passing_trial, score_attempt, verified_resolution,
 )
 from api_debugger.evaluation_suite import (
-    SUITE_PATH, EvaluationCase, EvaluationSuite, Split, build_fixture, load_suite,
+    SUITE_PATH, EvaluationCase, EvaluationFixture, EvaluationSuite, Split, build_fixture, load_suite,
 )
 from api_debugger.investigation import (
     AskUser, Counters, DocumentCitation, Evidence, EvidenceReceipt, InvestigationReport,
     RunContext, TraceEntry,
 )
-from api_debugger.investigation_trial import AppliedChange, Proposal, RunChecks, TrialResult
-from api_debugger.lab.cases import SEEDS
+from api_debugger.investigation_trial import (
+    AppliedChange, Proposal, ProposalRejected, RunChecks, TrialResult,
+    reconstruct_candidate_from_diff,
+)
+from api_debugger.lab.cases import SEEDS, EventType, compute_revision, config_fingerprint
+from api_debugger.lab.customer_client import EventSyncConfig
 from api_debugger.live_probe import LocalAttemptLimits, ModelInputDiagnostic
 from api_debugger.phase4_smoke import (
     INTEGRATION, WORKFLOWS as SMOKE_WORKFLOWS, grade_suite, smoke_settings,
@@ -239,6 +260,7 @@ class SmokeSplitEvidence:
     patch_matches_true: int = 0
     observations_present_true: int = 0
     grade_mismatches: int = 0
+    parsed_runs: dict[tuple[str, str], InvestigationReport] = field(default_factory=dict)
 
 
 @dataclass
@@ -256,6 +278,7 @@ class MatrixSplitEvidence:
     observed_cases: set[str] = field(default_factory=set)
     attempt_count: int = 0
     unique_key_count: int = 0
+    parsed_report: EvaluationReport | None = None
 
 
 @dataclass
@@ -1153,6 +1176,7 @@ def validate_smoke_split(ctx: CheckContext, artifacts_dir: Path, split: Split) -
         evidence.outcome_matches_true += int(bool(recomputed_grade["outcome_matches"]))
         evidence.patch_matches_true += int(bool(recomputed_grade["patch_matches"]))
         evidence.observations_present_true += int(bool(recomputed_grade["observations_present"]))
+        evidence.parsed_runs[key] = report
 
     evidence.unique_key_count = len(seen_keys)
     for missing_case, missing_wf in sorted(expected_keys - set(seen_keys)):
@@ -1512,6 +1536,7 @@ def validate_matrix_split(ctx: CheckContext, artifacts_dir: Path, split: Split) 
     if "summary" in scored_json and not strict_json_equal(scored_json["summary"], recomputed["summary"]):
         diffs = collect_diff_paths(recomputed["summary"], scored_json["summary"], "summary")
         ctx.fail("summary_score_mismatch", f"Stored summary differs from recomputed summary: {'; '.join(diffs)}.", file=scored_file, split=split)
+    evidence.parsed_report = ckpt_report
     return evidence
 
 
@@ -1670,12 +1695,1055 @@ def _load_validated_retrieval_labels(labels_path: Path) -> tuple[RetrievalManife
     ), []
 
 
+# === Stage 2.3B: Offline semantic repair correctness verification ===
+
+CHECK_MODES = ("integrity", "semantic")
+EVENT_CLARIFICATION_CHOICES = frozenset({"customer.created", "customer.updated"})
+RUN_CHECKS_FIELDS = frozenset(RunChecks.model_fields.keys())
+OBSERVATION_TOOL_KINDS = {
+    "get_request_details": "request",
+    "inspect_event_delivery": "delivery",
+    "search_docs": "document",
+}
+EVENT_ENDPOINT_STATUSES: dict[tuple[str, str], int] = {
+    ("GET", "/v1/customers"): 200,
+    ("POST", "/v1/subscriptions"): 201,
+    ("POST", "/v1/event-deliveries"): 200,
+}
+
+
+def _is_nonempty_str(value: Any) -> TypeGuard[str]:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _expected_before_value(fixture: EvaluationFixture, path: str) -> str | int:
+    if path == "/event_type":
+        return fixture.config.event_type
+    field_name = path.rsplit("/", 1)[-1]
+    return getattr(fixture.config.pagination, field_name)
+
+
+def _expected_leg_facts(
+    fixture: EvaluationFixture, intended_event: EventType | None, *, healthy_regression: bool,
+) -> dict[str, Any]:
+    scenario = fixture.new_scenario()
+    api = scenario.api
+    if healthy_regression:
+        customers_on_page = list(api.pages[None]["customers"])
+        if fixture.fixture == "events" and intended_event == "customer.updated":
+            update_ids = {event["data"]["id"] for event in api.events if event["type"] == intended_event}
+            customers_on_page.extend(
+                row for cursor, page in api.pages.items() if cursor is not None
+                for row in page["customers"] if row["id"] in update_ids
+            )
+        pages: dict[str | None, dict[str, Any]] = {
+            None: {"customers": customers_on_page, "next_cursor": None},
+        }
+    else:
+        pages = api.pages
+    expected = {row["id"]: row for page in pages.values() for row in page["customers"]}
+    is_event = fixture.fixture == "events"
+    events = [event for event in api.events if event["type"] == intended_event] if is_event else []
+    for event in events:
+        expected[event["data"]["id"]] = event["data"]
+    return {
+        "completed": True,
+        "response_shape": True,
+        "request_sequence": True,
+        "complete": True,
+        "unique": True,
+        "record_values": True,
+        "event_delivered": True if is_event else None,
+        "event_consumed": True if is_event else None,
+        "customer_count": len(expected),
+        "expected_customers": len(expected),
+        "http_responses": len(pages) + (2 if is_event else 0),
+        "received_topics": [event["type"] for event in events],
+    }
+
+
+def _check_passing_leg_facts(
+    ctx: CheckContext, checks: RunChecks | dict[str, Any], expected: dict[str, Any],
+    label: str, *, criterion: str, loc: dict[str, Any],
+) -> None:
+    if isinstance(checks, RunChecks):
+        payload = checks.model_dump(mode="json")
+    else:
+        if checks.get("passed") is not True:
+            ctx.fail(criterion, f"{label} must record passed=true.", **loc)
+        extra_count = len(set(checks) - (RUN_CHECKS_FIELDS | {"passed"}))
+        if extra_count:
+            ctx.fail(criterion, f"{label} contains {extra_count} unexpected field(s).", **loc)
+        payload = {k: v for k, v in checks.items() if k != "passed"}
+
+    mismatched = [
+        key for key in sorted(expected)
+        if key not in payload or not strict_json_equal(payload[key], expected[key])
+    ]
+    if mismatched:
+        ctx.fail(
+            criterion,
+            f"{label} contradicts reconstructed fixture expectations for: {', '.join(mismatched)}.",
+            **loc,
+        )
+
+
+def _check_failing_baseline_facts(
+    ctx: CheckContext, checks: RunChecks, expected_candidate: dict[str, Any],
+    label: str, *, is_event: bool, loc: dict[str, Any],
+) -> None:
+    mismatched: list[str] = []
+    if not strict_json_equal(checks.expected_customers, expected_candidate["expected_customers"]):
+        mismatched.append("expected_customers")
+    if not is_non_negative_int(checks.customer_count):
+        mismatched.append("customer_count")
+    if not is_non_negative_int(checks.http_responses) or checks.http_responses < 1:
+        mismatched.append("http_responses")
+    if is_event:
+        if not isinstance(checks.event_delivered, bool) or not isinstance(checks.event_consumed, bool):
+            mismatched.extend(("event_delivered", "event_consumed"))
+        if any(topic not in EVENT_CLARIFICATION_CHOICES for topic in checks.received_topics):
+            mismatched.append("received_topics")
+    else:
+        if checks.event_delivered is not None:
+            mismatched.append("event_delivered")
+        if checks.event_consumed is not None:
+            mismatched.append("event_consumed")
+        if checks.received_topics:
+            mismatched.append("received_topics")
+    if mismatched:
+        ctx.fail(
+            "invalid_baseline_facts",
+            f"{label} contradicts deterministic fixture invariants for: {', '.join(sorted(set(mismatched)))}.",
+            **loc,
+        )
+
+
+def _validate_request_receipt(
+    ctx: CheckContext, case: EvaluationCase, integration_ref: str,
+    data: dict[str, Any], obs_refs: list[str], idx: int, loc: dict[str, Any],
+) -> tuple[bool, bool]:
+    """Validate get_request_details data. Returns (valid, is_primary_fixture_request)."""
+    recipe = ctx.suite.fixtures[case.fixture]
+    ver = recipe.pagination.api_version
+    method = data.get("method")
+    route = data.get("route")
+    status = data.get("http_status")
+    req_ref = data.get("request_ref")
+    observed_at = data.get("observed_at")
+    cursor_present = data.get("cursor_present")
+    record_count = data.get("observed_record_count")
+    continuation_present = data.get("continuation_present")
+    req_pattern = re.compile(rf"^{re.escape(integration_ref)}:request:[1-9][0-9]*$")
+
+    if (
+        method not in ("GET", "POST")
+        or not _is_nonempty_str(route) or not route.startswith("/")
+        or not is_non_negative_int(status) or not (100 <= status <= 599)
+        or not _is_nonempty_str(observed_at)
+        or not isinstance(cursor_present, bool)
+        or "observed_record_count" not in data
+        or (record_count is not None and not is_non_negative_int(record_count))
+        or "continuation_present" not in data
+        or (continuation_present is not None and not isinstance(continuation_present, bool))
+        or not _is_nonempty_str(req_ref)
+        or not req_pattern.fullmatch(req_ref)
+        or obs_refs != [req_ref]
+    ):
+        ctx.fail("invalid_observation_receipt", f"evidence_received[{idx}] (get_request_details) has invalid structured payload or refs.", **loc)
+        return False, False
+
+    active_ref = f"{integration_ref}:request:1"
+    if recipe.customer_status is not None:
+        is_primary = (
+            req_ref == active_ref and method == "GET" and route == f"/{ver}/customers"
+            and status == recipe.customer_status and cursor_present is False
+        )
+        if req_ref == active_ref and method == "GET" and route == f"/{ver}/customers" and status != recipe.customer_status:
+            ctx.fail("invalid_observation_status", f"evidence_received[{idx}] HTTP status contradicts unsupported customer fixture contract.", **loc)
+            return False, False
+        return True, is_primary
+
+    if recipe.delivery_status is not None:
+        is_primary = method == "POST" and route == "/v1/event-deliveries" and status == recipe.delivery_status and cursor_present is False
+        if method == "POST" and route == "/v1/event-deliveries" and status != recipe.delivery_status:
+            ctx.fail("invalid_observation_status", f"evidence_received[{idx}] HTTP status contradicts unsupported delivery fixture contract.", **loc)
+            return False, False
+        return True, is_primary
+
+    if recipe.family != "events":
+        if req_ref == active_ref:
+            if method != "GET" or route != f"/{ver}/customers" or status != 200 or cursor_present is not False:
+                ctx.fail("invalid_observation_status", f"evidence_received[{idx}] active customer request contradicts fixture contract.", **loc)
+                return False, False
+            return True, True
+        return True, False
+
+    expected_status = EVENT_ENDPOINT_STATUSES.get((method, route))
+    if expected_status is None or status != expected_status:
+        ctx.fail("invalid_observation_status", f"evidence_received[{idx}] event request method, route, or HTTP status contradicts fixture contract.", **loc)
+        return False, False
+    return True, (method == "POST" and route == "/v1/event-deliveries")
+
+
+def _validate_delivery_receipt(
+    ctx: CheckContext, case: EvaluationCase, integration_ref: str,
+    data: dict[str, Any], obs_refs: list[str], idx: int, loc: dict[str, Any],
+) -> bool:
+    recipe = ctx.suite.fixtures[case.fixture]
+    del_ref = data.get("delivery_ref")
+    sub = data.get("subscription")
+    rec = data.get("receipt")
+    cons = data.get("consumption")
+    del_pattern = re.compile(rf"^{re.escape(integration_ref)}:delivery:[1-9][0-9]*$")
+    if (
+        not _is_nonempty_str(del_ref) or not del_pattern.fullmatch(del_ref) or obs_refs != [del_ref]
+        or not isinstance(sub, dict) or not _is_nonempty_str(sub.get("id"))
+        or sub.get("event_type") != recipe.topic
+        or not isinstance(rec, dict) or not _is_nonempty_str(rec.get("id"))
+        or not _is_nonempty_str(rec.get("event_id")) or rec.get("status") != "delivered"
+        or not isinstance(cons, dict) or cons.get("event_id") != rec.get("event_id")
+        or not isinstance(cons.get("consumed"), bool)
+    ):
+        ctx.fail("invalid_observation_receipt", f"evidence_received[{idx}] (inspect_event_delivery) has invalid structured payload or refs.", **loc)
+        return False
+    if case.category in ("healthy", "noisy") and recipe.family == "events" and cons["consumed"] is not True:
+        ctx.fail("invalid_observation_payload", f"evidence_received[{idx}] healthy/noisy event delivery must record consumed=true.", **loc)
+        return False
+    return True
+
+
+def _validate_search_docs_receipt(
+    ctx: CheckContext, case: EvaluationCase, data: dict[str, Any], obs_refs: list[str],
+    *, expected_snapshot: str, idx: int, doc_hits_by_id: dict[str, dict[str, Any]], loc: dict[str, Any],
+) -> bool:
+    ver = ctx.suite.fixtures[case.fixture].pagination.api_version
+    results = data.get("results")
+    if data.get("snapshot_id") != expected_snapshot or not isinstance(results, list) or not results:
+        ctx.fail("invalid_observation_receipt", f"evidence_received[{idx}] (search_docs) must record matching snapshot_id and non-empty results.", **loc)
+        return False
+    chunk_ids: list[str] = []
+    for hit in results:
+        if not isinstance(hit, dict):
+            ctx.fail("invalid_observation_receipt", f"evidence_received[{idx}] (search_docs) contains a non-object result hit.", **loc)
+            return False
+        chunk_id = hit.get("chunk_id")
+        if (
+            not isinstance(chunk_id, str)
+            or not is_hex_digest(chunk_id, 64)
+            or hit.get("snapshot_id") != expected_snapshot
+            or hit.get("api_version") != ver
+            or not _is_nonempty_str(hit.get("source_path"))
+            or not _is_nonempty_str(hit.get("source_revision"))
+            or not _is_nonempty_str(hit.get("section_anchor"))
+            or not _is_nonempty_str(hit.get("excerpt"))
+        ):
+            ctx.fail("invalid_observation_receipt", f"evidence_received[{idx}] (search_docs) contains an invalid or mismatched result hit.", **loc)
+            return False
+        chunk_ids.append(chunk_id)
+    if len(set(chunk_ids)) != len(chunk_ids) or obs_refs != chunk_ids:
+        ctx.fail("invalid_observation_receipt", f"evidence_received[{idx}] (search_docs) evidence_refs do not match unique result chunk_ids.", **loc)
+        return False
+    for hit in results:
+        chunk_id = hit["chunk_id"]
+        existing = doc_hits_by_id.get(chunk_id)
+        meta = {
+            k: hit[k] for k in ("snapshot_id", "api_version", "source_path", "source_revision", "section_anchor")
+        }
+        if existing is not None and not strict_json_equal(existing, meta):
+            ctx.fail("invalid_observation_receipt", f"evidence_received[{idx}] (search_docs) contradicts earlier metadata for the same chunk_id.", **loc)
+            return False
+        doc_hits_by_id[chunk_id] = meta
+    return True
+
+
+def _validate_receipt_chronology(
+    ctx: CheckContext, inv: InvestigationReport, receipt: EvidenceReceipt,
+    *, workflow: str, idx: int, seen_trace_indices: set[int],
+    first_selected_trace_index: int | None, loc: dict[str, Any],
+) -> bool:
+    if not is_non_negative_int(receipt.trace_index) or receipt.trace_index >= len(inv.action_trace):
+        ctx.fail("invalid_observation_receipt", f"evidence_received[{idx}] trace_index is out of bounds.", **loc)
+        return False
+    if receipt.trace_index in seen_trace_indices:
+        ctx.fail("duplicate_receipt_trace_index", f"evidence_received[{idx}] duplicates an earlier receipt trace_index.", **loc)
+        return False
+    seen_trace_indices.add(receipt.trace_index)
+
+    trace = inv.action_trace[receipt.trace_index]
+    if trace.action != receipt.tool:
+        ctx.fail("invalid_observation_receipt", f"evidence_received[{idx}] tool does not match action_trace[{receipt.trace_index}].", **loc)
+        return False
+    if trace.outcome != "passed":
+        ctx.fail("failed_observation_action", f"evidence_received[{idx}] linked action_trace[{receipt.trace_index}] did not succeed.", **loc)
+        return False
+
+    model_attempts = inv.counters.model_attempts
+    first = receipt.first_model_attempt
+    if first is None or not is_non_negative_int(first) or not (1 <= first <= model_attempts):
+        ctx.fail("invalid_observation_chronology", f"evidence_received[{idx}] first_model_attempt is missing or out of bounds.", **loc)
+        return False
+
+    selected = trace.selected_by_model_attempt
+    if workflow == "fixed" and selected is None:
+        if first_selected_trace_index is not None and receipt.trace_index >= first_selected_trace_index:
+            ctx.fail("invalid_observation_chronology", f"evidence_received[{idx}] pre-collected fixed observation appears after a model-selected action.", **loc)
+            return False
+        if first != 1:
+            ctx.fail("invalid_observation_chronology", f"evidence_received[{idx}] pre-collected fixed observation must have first_model_attempt=1.", **loc)
+            return False
+        return True
+
+    if selected is None or not is_non_negative_int(selected) or not (1 <= selected <= model_attempts):
+        ctx.fail("invalid_observation_chronology", f"evidence_received[{idx}] selected_by_model_attempt is missing or out of bounds.", **loc)
+        return False
+    if first <= selected:
+        ctx.fail(
+            "invalid_observation_chronology",
+            f"evidence_received[{idx}] first_model_attempt ({first}) must be greater than selecting model attempt ({selected}).",
+            **loc,
+        )
+        return False
+    if first != selected + 1:
+        ctx.fail(
+            "invalid_observation_chronology",
+            f"evidence_received[{idx}] first_model_attempt ({first}) must immediately follow selecting model attempt ({selected}).",
+            **loc,
+        )
+        return False
+    return True
+
+
+def _verify_observations_and_citations(
+    ctx: CheckContext, case: EvaluationCase, inv: InvestigationReport,
+    *, workflow: str, expected_snapshot: str, primary_proposal: Proposal | None, loc: dict[str, Any],
+) -> None:
+    recipe = ctx.suite.fixtures[case.fixture]
+    ver = recipe.pagination.api_version
+    verified_kinds: set[str] = set()
+    refs_by_tool: dict[str, set[str]] = {}
+    primary_non_doc_refs: set[str] = set()
+    doc_hits_by_id: dict[str, dict[str, Any]] = {}
+    seen_trace_indices: set[int] = set()
+    first_selected_trace_index = next(
+        (i for i, entry in enumerate(inv.action_trace) if entry.selected_by_model_attempt is not None), None,
+    )
+    saw_primary_request = False
+
+    for idx, receipt in enumerate(inv.evidence_received or ()):
+        if not _validate_receipt_chronology(
+            ctx, inv, receipt, workflow=workflow, idx=idx,
+            seen_trace_indices=seen_trace_indices,
+            first_selected_trace_index=first_selected_trace_index, loc=loc,
+        ):
+            continue
+        obs = receipt.observation
+        if not isinstance(obs, dict) or not obs or obs.get("status") != "ok":
+            ctx.fail("invalid_observation_receipt", f"evidence_received[{idx}] observation must be a non-empty ok envelope.", **loc)
+            continue
+        data = obs.get("data")
+        obs_refs = obs.get("evidence_refs")
+        if (
+            not isinstance(data, dict)
+            or not isinstance(obs_refs, list)
+            or not all(_is_nonempty_str(ref) for ref in obs_refs)
+            or len(set(obs_refs)) != len(obs_refs)
+        ):
+            ctx.fail("invalid_observation_receipt", f"evidence_received[{idx}] observation data or evidence_refs envelope is invalid.", **loc)
+            continue
+
+        valid = True
+        if receipt.tool == "get_request_details":
+            valid, is_primary = _validate_request_receipt(ctx, case, inv.context.integration_ref, data, obs_refs, idx, loc)
+            if valid and is_primary:
+                saw_primary_request = True
+                primary_non_doc_refs.update(obs_refs)
+        elif receipt.tool == "inspect_event_delivery":
+            valid = _validate_delivery_receipt(ctx, case, inv.context.integration_ref, data, obs_refs, idx, loc)
+            if valid:
+                primary_non_doc_refs.update(obs_refs)
+        elif receipt.tool == "search_docs":
+            valid = _validate_search_docs_receipt(
+                ctx, case, data, obs_refs, expected_snapshot=expected_snapshot,
+                idx=idx, doc_hits_by_id=doc_hits_by_id, loc=loc,
+            )
+
+        if valid:
+            refs_by_tool.setdefault(receipt.tool, set()).update(obs_refs)
+            kind = OBSERVATION_TOOL_KINDS.get(receipt.tool)
+            if kind is not None:
+                verified_kinds.add(kind)
+
+    missing = sorted(set(case.expected.observed) - verified_kinds)
+    if missing:
+        ctx.fail("missing_required_observation", f"Missing required verified model-observed evidence categories: {', '.join(missing)}.", **loc)
+    elif "request" in case.expected.observed and (
+        recipe.customer_status is not None
+        or recipe.delivery_status is not None
+        or recipe.family != "events"
+        or recipe.evidence_gap == "deliveries"
+    ) and not saw_primary_request:
+        ctx.fail("invalid_observation_status", "Missing verified primary request observation matching fixture contract.", **loc)
+
+    all_verified_refs = set().union(*refs_by_tool.values()) if refs_by_tool else set()
+    cited_refs: set[str] = set()
+    saw_primary_diagnosis_citation = False
+    for idx, citation in enumerate(inv.citations):
+        cited_refs.add(citation.evidence_ref)
+        allowed = refs_by_tool.get(citation.observed_via)
+        if allowed is None or citation.evidence_ref not in allowed:
+            ctx.fail("invalid_citation_linkage", f"citations[{idx}] does not link to a verified receipt for its observed_via tool.", **loc)
+            continue
+        if citation.document is not None:
+            doc = citation.document
+            hit = doc_hits_by_id.get(doc.chunk_id)
+            expected_meta = {
+                "snapshot_id": expected_snapshot,
+                "api_version": ver,
+                "source_path": doc.source_path,
+                "source_revision": doc.source_revision,
+                "section_anchor": doc.section_anchor,
+            }
+            if (
+                citation.observed_via != "search_docs"
+                or citation.evidence_ref != doc.chunk_id
+                or doc.snapshot_id != expected_snapshot
+                or doc.api_version != ver
+                or hit is None
+                or not strict_json_equal(hit, expected_meta)
+            ):
+                ctx.fail("invalid_citation_linkage", f"citations[{idx}] document metadata does not match a verified search_docs hit.", **loc)
+        elif citation.observed_via not in ("get_request_details", "inspect_event_delivery"):
+            ctx.fail("invalid_citation_linkage", f"citations[{idx}] non-document citation must reference a request or delivery observation.", **loc)
+        elif citation.evidence_ref in primary_non_doc_refs:
+            saw_primary_diagnosis_citation = True
+
+    if case.expected.outcome == "diagnosed" and inv.status == "diagnosed" and not saw_primary_diagnosis_citation:
+        ctx.fail("missing_observation_citation", "Diagnosed no-change case must cite a verified primary observation matching the fixture contract.", **loc)
+    if primary_proposal is not None and any(
+        ref not in cited_refs or ref not in all_verified_refs for ref in primary_proposal.evidence_refs
+    ):
+        ctx.fail("invalid_citation_linkage", "Proposal evidence_refs must link to verified citations and observation receipts.", **loc)
+
+
+def _verify_review_proposal_consistency(
+    ctx: CheckContext, view: ReviewProposalView, proposal: Proposal,
+    inv: InvestigationReport, *, loc: dict[str, Any],
+) -> None:
+    prop_diff = [item.model_dump(mode="json") for item in proposal.diff]
+    view_diff = [item.model_dump(mode="json") for item in view.diff]
+    if not strict_json_equal(view_diff, prop_diff):
+        ctx.fail("review_proposal_mismatch", "review_record.diff does not match the approved investigation proposal.", **loc)
+    if not strict_json_equal(list(view.evidence_refs), list(proposal.evidence_refs)):
+        ctx.fail("review_proposal_mismatch", "review_record.evidence_refs do not match the approved investigation proposal.", **loc)
+    if len(set(view.evidence_refs)) != len(view.evidence_refs):
+        ctx.fail("review_proposal_mismatch", "review_record.evidence_refs contain duplicate references.", **loc)
+    if view.explanation != proposal.explanation:
+        ctx.fail("review_proposal_mismatch", "review_record.explanation does not match the approved investigation proposal.", **loc)
+    if view.expected_effect != proposal.expected_effect:
+        ctx.fail("review_proposal_mismatch", "review_record.expected_effect does not match the approved investigation proposal.", **loc)
+
+    inv_cits = {c.evidence_ref: c.model_dump(mode="json") for c in inv.citations}
+    view_cit_refs = [c.evidence_ref for c in view.citations]
+    if len(set(view_cit_refs)) != len(view_cit_refs) or set(view_cit_refs) != set(view.evidence_refs):
+        ctx.fail("review_proposal_mismatch", "review_record.citations do not match unique review_record.evidence_refs.", **loc)
+    elif any(
+        ref not in inv_cits or not strict_json_equal(cit.model_dump(mode="json"), inv_cits[ref])
+        for cit, ref in zip(view.citations, view_cit_refs)
+    ):
+        ctx.fail("review_proposal_mismatch", "review_record.citations contradict investigation.citations.", **loc)
+
+
+def _verify_unique_refs(ctx: CheckContext, inv: InvestigationReport, loc: dict[str, Any]) -> None:
+    if len({p.proposal_ref for p in inv.proposals}) != len(inv.proposals):
+        ctx.fail("duplicate_proposal_ref", "Investigation contains duplicate proposal_ref values.", **loc)
+    if len({t.trial_ref for t in inv.trials}) != len(inv.trials):
+        ctx.fail("duplicate_trial_ref", "Investigation contains duplicate trial_ref values.", **loc)
+
+
+def _verify_proposal_and_candidate(
+    ctx: CheckContext, case: EvaluationCase, fixture: EvaluationFixture,
+    inv: InvestigationReport, proposal: Proposal, *, expected_snapshot: str, loc: dict[str, Any],
+) -> tuple[EventSyncConfig | None, str | None]:
+    recipe = ctx.suite.fixtures[case.fixture]
+    if inv.context.baseline_revision != fixture.revision:
+        ctx.fail("baseline_revision_mismatch", "Investigation context baseline_revision does not match reconstructed fixture revision.", **loc)
+    if proposal.integration_ref != inv.context.integration_ref:
+        ctx.fail("integration_ref_mismatch", "Proposal integration_ref does not match investigation context.", **loc)
+    if proposal.run_ref != inv.context.run_ref:
+        ctx.fail("run_ref_mismatch", "Proposal run_ref does not match investigation context.", **loc)
+    if proposal.corpus_snapshot_id != expected_snapshot:
+        ctx.fail("corpus_snapshot_mismatch", "Proposal corpus_snapshot_id does not match report snapshot.", **loc)
+    if proposal.baseline_revision != fixture.revision:
+        ctx.fail("baseline_revision_mismatch", "Proposal baseline_revision does not match reconstructed fixture revision.", **loc)
+    if proposal.fixture_version != fixture.fixture_version:
+        ctx.fail("fixture_version_mismatch", "Proposal fixture_version does not match reconstructed fixture version.", **loc)
+
+    expected_map = {change.path: change.value for change in case.expected.patch}
+    diff_paths = [item.path for item in proposal.diff]
+    if not proposal.diff:
+        ctx.fail("wrong_patch", "Proposal diff is empty.", **loc)
+        return None, None
+    if len(set(diff_paths)) != len(diff_paths):
+        ctx.fail("wrong_patch", "Proposal diff contains duplicate configuration paths.", **loc)
+    if set(diff_paths) != set(expected_map):
+        missing = sorted(set(expected_map) - set(diff_paths))
+        extra_count = len(set(diff_paths) - set(expected_map))
+        if missing:
+            ctx.fail("wrong_patch", f"Proposal diff is missing expected path(s): {', '.join(missing)}.", **loc)
+        if extra_count:
+            ctx.fail("wrong_patch", f"Proposal diff contains {extra_count} unauthorized or unexpected path change(s).", **loc)
+
+    for item in proposal.diff:
+        if item.path not in expected_map:
+            continue
+        expected_before = _expected_before_value(fixture, item.path)
+        expected_after = expected_map[item.path]
+        if not strict_json_equal(item.before, expected_before):
+            ctx.fail("wrong_patch_before", f"Proposal diff before-value for {item.path} does not match reconstructed baseline.", **loc)
+        if not strict_json_equal(item.after, expected_after):
+            ctx.fail("wrong_patch_after", f"Proposal diff after-value for {item.path} does not match expected repair.", **loc)
+        if strict_json_equal(item.before, item.after):
+            ctx.fail("wrong_patch", f"Proposal diff for {item.path} does not change the value.", **loc)
+
+    try:
+        candidate = reconstruct_candidate_from_diff(
+            proposal.diff, fixture, required_version=recipe.pagination.api_version, intended_event=case.intended_event,
+        )
+    except (ProposalRejected, ValidationError):
+        ctx.fail("invalid_candidate_patch", "Proposal diff failed production candidate reconstruction.", **loc)
+        return None, None
+
+    reconstructed_fp = config_fingerprint(candidate.model_dump(mode="json"))
+    if proposal.candidate_fingerprint != reconstructed_fp:
+        ctx.fail("candidate_fingerprint_mismatch", "Proposal candidate_fingerprint does not match reconstructed candidate.", **loc)
+    return candidate, reconstructed_fp
+
+
+def _verify_passing_trial(
+    ctx: CheckContext, case: EvaluationCase, fixture: EvaluationFixture, proposal: Proposal,
+    reconstructed_fp: str | None, trial: TrialResult, loc: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    is_event = ctx.suite.fixtures[case.fixture].family == "events"
+    exp_candidate = _expected_leg_facts(fixture, case.intended_event, healthy_regression=False)
+    exp_regression = _expected_leg_facts(fixture, case.intended_event, healthy_regression=True)
+    if trial.proposal_ref != proposal.proposal_ref:
+        ctx.fail("trial_proposal_mismatch", "Selected trial does not reference the approved proposal.", **loc)
+    if reconstructed_fp is not None and trial.candidate_fingerprint != reconstructed_fp:
+        ctx.fail("candidate_fingerprint_mismatch", "Trial candidate_fingerprint does not match reconstructed candidate.", **loc)
+    if trial.outcome != "passed":
+        ctx.fail("trial_not_passed", "Selected repair trial outcome is not 'passed'.", **loc)
+
+    if trial.baseline is None:
+        ctx.fail("trial_leg_missing", "Repair trial is missing baseline checks.", **loc)
+    else:
+        if trial.baseline.passed:
+            ctx.fail("baseline_not_failing", "Repair trial baseline passed instead of reproducing the failure.", **loc)
+        _check_failing_baseline_facts(ctx, trial.baseline, exp_candidate, "trial.baseline", is_event=is_event, loc=loc)
+
+    if trial.candidate is None:
+        ctx.fail("trial_leg_missing", "Repair trial is missing candidate checks.", **loc)
+    else:
+        if not trial.candidate.passed:
+            ctx.fail("trial_check_failed", "Repair trial candidate checks failed despite trial record.", **loc)
+        _check_passing_leg_facts(
+            ctx, trial.candidate, exp_candidate, "trial.candidate", criterion="trial_check_failed", loc=loc,
+        )
+
+    if trial.healthy_regression is None:
+        ctx.fail("trial_leg_missing", "Repair trial is missing healthy_regression checks.", **loc)
+    else:
+        if not trial.healthy_regression.passed:
+            ctx.fail("healthy_regression_failed", "Repair trial healthy_regression checks failed.", **loc)
+        _check_passing_leg_facts(
+            ctx, trial.healthy_regression, exp_regression, "trial.healthy_regression",
+            criterion="healthy_regression_failed", loc=loc,
+        )
+
+    if trial.repeat_baseline is None:
+        ctx.fail("missing_repeat_baseline", "Repair trial is missing repeat_baseline checks.", **loc)
+    else:
+        if trial.repeat_baseline.passed:
+            ctx.fail("baseline_not_failing", "Repair trial repeat_baseline passed instead of reproducing the failure.", **loc)
+        _check_failing_baseline_facts(
+            ctx, trial.repeat_baseline, exp_candidate, "trial.repeat_baseline", is_event=is_event, loc=loc,
+        )
+        if trial.baseline is not None and trial.repeat_baseline != trial.baseline:
+            ctx.fail("repeat_baseline_mismatch", "Repair trial repeat_baseline checks do not equal original baseline checks.", **loc)
+
+    if trial.reproduced is not True:
+        ctx.fail("trial_not_reproduced", "Repair trial must record reproduced=true.", **loc)
+    if not passing_trial(trial):
+        ctx.fail("trial_not_passed", "Repair trial failed evaluation_scoring.passing_trial().", **loc)
+    return exp_candidate, exp_regression
+
+
+def _verify_persisted_repair_chain(
+    ctx: CheckContext, attempt: Attempt, case: EvaluationCase, fixture: EvaluationFixture,
+    candidate: EventSyncConfig | None, reconstructed_fp: str | None,
+    proposal: Proposal, trial: TrialResult | None, loc: dict[str, Any],
+) -> None:
+    inv = attempt.investigation
+    assert inv is not None
+    recipe = ctx.suite.fixtures[case.fixture]
+    exp_candidate = _expected_leg_facts(fixture, case.intended_event, healthy_regression=False)
+    exp_regression = _expected_leg_facts(fixture, case.intended_event, healthy_regression=True)
+    apply = attempt.apply
+    view = attempt.review_record
+    saved = attempt.saved_revision
+
+    if attempt.apply_state != "completed" or attempt.apply_reason is not None:
+        ctx.fail("persisted_chain_mismatch", "Applied repair requires apply_state='completed' and null apply_reason.", **loc)
+    if apply is None or view is None or saved is None:
+        ctx.fail("missing_persisted_evidence", "Applied repair is missing apply, review_record, or saved_revision evidence.", **loc)
+        return
+    approval, op, ver = view.approval, view.latest_operation, view.verification
+    if approval is None:
+        ctx.fail("missing_approval", "Applied repair is missing persisted approval record.", **loc)
+    if op is None:
+        ctx.fail("missing_operation", "Applied repair is missing persisted operation record.", **loc)
+    if ver is None:
+        ctx.fail("missing_verification", "Applied repair is missing persisted verification record.", **loc)
+
+    if view.proposal_ref != proposal.proposal_ref or apply.proposal_ref != proposal.proposal_ref:
+        ctx.fail("proposal_link_mismatch", "Persisted review or apply record references a different proposal.", **loc)
+    if approval is not None and approval.proposal_ref != proposal.proposal_ref:
+        ctx.fail("approval_proposal_mismatch", "Approval record references a different proposal.", **loc)
+    if not (
+        proposal.proposal_revision == view.proposal_revision == apply.proposal_revision
+        and (approval is None or approval.proposal_revision == proposal.proposal_revision)
+    ):
+        ctx.fail("proposal_revision_mismatch", "Proposal revision is inconsistent across proposal, review, approval, and apply.", **loc)
+
+    if view.run_ref != inv.context.run_ref or apply.run_ref != inv.context.run_ref:
+        ctx.fail("run_ref_mismatch", "Persisted run_ref does not match investigation context.", **loc)
+    if (
+        view.integration_ref != attempt.integration_ref
+        or apply.integration_ref != attempt.integration_ref
+        or (approval is not None and approval.integration_ref != attempt.integration_ref)
+    ):
+        ctx.fail("integration_ref_mismatch", "Persisted integration_ref does not match attempt integration.", **loc)
+    if (
+        view.authorized_scope != attempt.integration_ref
+        or apply.authorized_scope != attempt.integration_ref
+        or (approval is not None and approval.authorized_scope != attempt.integration_ref)
+    ):
+        ctx.fail("scope_mismatch", "Persisted authorized_scope does not match attempt integration.", **loc)
+    if view.fixture != recipe.family or view.fixture_version != fixture.fixture_version or attempt.fixture_version != fixture.fixture_version:
+        ctx.fail("fixture_version_mismatch", "Persisted fixture or fixture_version does not match reconstructed fixture.", **loc)
+    if view.required_api_version != recipe.pagination.api_version or view.expected_event != case.intended_event:
+        ctx.fail("persisted_chain_mismatch", "Persisted version or event intent does not match suite case.", **loc)
+    if trial is not None and view.trial_ref != trial.trial_ref:
+        ctx.fail("trial_proposal_mismatch", "Persisted review_record.trial_ref does not match the passing trial.", **loc)
+    _verify_review_proposal_consistency(ctx, view, proposal, inv, loc=loc)
+    if trial is not None:
+        expected_trial_summary = {
+            "outcome": trial.outcome,
+            "reproduced": trial.reproduced,
+            "http_attempts": trial.http_attempts,
+            "baseline_passed": trial.baseline.passed if trial.baseline is not None else None,
+            "candidate_passed": trial.candidate.passed if trial.candidate is not None else None,
+            "healthy_regression_passed": trial.healthy_regression.passed if trial.healthy_regression is not None else None,
+        }
+        if not strict_json_equal(view.trial_summary, expected_trial_summary):
+            ctx.fail("trial_summary_mismatch", "Persisted review_record.trial_summary does not match recorded trial.", **loc)
+
+    if reconstructed_fp is not None:
+        if view.candidate_fingerprint != reconstructed_fp or apply.candidate_fingerprint != reconstructed_fp or saved.config_fingerprint != reconstructed_fp:
+            ctx.fail("candidate_fingerprint_mismatch", "Persisted or saved candidate fingerprint does not match reconstructed candidate.", **loc)
+        if approval is not None and approval.candidate_fingerprint != reconstructed_fp:
+            ctx.fail("candidate_fingerprint_mismatch", "Approval candidate_fingerprint does not match reconstructed candidate.", **loc)
+        expected_prop_fp = compute_proposal_fingerprint(
+            proposal_ref=proposal.proposal_ref, proposal_revision=proposal.proposal_revision,
+            run_ref=proposal.run_ref, integration_ref=proposal.integration_ref,
+            authorized_scope=view.authorized_scope, corpus_snapshot_id=proposal.corpus_snapshot_id,
+            baseline_revision=proposal.baseline_revision, fixture_version=proposal.fixture_version,
+            candidate_fingerprint=reconstructed_fp, diff=proposal.diff,
+            evidence_refs=proposal.evidence_refs, explanation=proposal.explanation,
+            expected_effect=proposal.expected_effect,
+        )
+        view_prop_fp = compute_proposal_fingerprint(
+            proposal_ref=view.proposal_ref, proposal_revision=view.proposal_revision,
+            run_ref=view.run_ref, integration_ref=view.integration_ref,
+            authorized_scope=view.authorized_scope, corpus_snapshot_id=proposal.corpus_snapshot_id,
+            baseline_revision=view.baseline_revision, fixture_version=view.fixture_version,
+            candidate_fingerprint=view.candidate_fingerprint, diff=view.diff,
+            evidence_refs=view.evidence_refs, explanation=view.explanation,
+            expected_effect=view.expected_effect,
+        )
+        if (
+            view.proposal_fingerprint != expected_prop_fp
+            or view_prop_fp != expected_prop_fp
+            or apply.proposal_fingerprint != expected_prop_fp
+            or (approval is not None and approval.proposal_fingerprint != expected_prop_fp)
+        ):
+            ctx.fail("proposal_fingerprint_mismatch", "Persisted proposal_fingerprint does not match recomputed fingerprint.", **loc)
+
+    if (
+        view.baseline_revision != fixture.revision
+        or apply.baseline_revision != fixture.revision
+        or apply.previous_revision != fixture.revision
+        or (approval is not None and approval.baseline_revision != fixture.revision)
+        or (op is not None and op.previous_revision != fixture.revision)
+    ):
+        ctx.fail("baseline_revision_mismatch", "Persisted baseline/previous revision does not match fresh fixture baseline.", **loc)
+
+    if approval is not None and (
+        approval.decision != "approved" or approval.proposal_status != "verified" or approval.run_status != "resolved_verified"
+    ):
+        ctx.fail("approval_status_invalid", "Persisted approval does not record approved/verified/resolved_verified status.", **loc)
+    if apply.status != "resolved_verified" or view.run_status != "resolved_verified" or view.status != "verified":
+        ctx.fail("persisted_chain_mismatch", "Persisted review/apply status is not resolved_verified/verified.", **loc)
+    if apply.operation_status != "verified_resolved" or (op is not None and op.status != "verified_resolved"):
+        ctx.fail("operation_status_invalid", "Persisted operation status is not verified_resolved.", **loc)
+    if apply.error_code is not None or (op is not None and op.error_code is not None):
+        ctx.fail("unexpected_operation_error", "Applied repair recorded a non-null operation error_code.", **loc)
+    if (
+        apply.restore_outcome != "not_needed"
+        or apply.restored_revision is not None
+        or (op is not None and (op.restore_status != "not_needed" or op.restored_revision is not None))
+        or (ver is not None and (ver.restore_outcome != "not_needed" or ver.restored_revision is not None))
+    ):
+        ctx.fail("unexpected_restore", "Applied repair recorded unexpected restore outcome or restored revision.", **loc)
+
+    if op is not None and not (apply.operation_id == op.operation_id == saved.source_operation_id):
+        ctx.fail("operation_id_mismatch", "operation_id is inconsistent across apply, operation, and saved_revision.", **loc)
+    if ver is not None:
+        if ver.operation_id != apply.operation_id:
+            ctx.fail("operation_id_mismatch", "verification.operation_id does not match apply.operation_id.", **loc)
+        if apply.verification_ref != ver.verification_ref:
+            ctx.fail("verification_ref_mismatch", "apply.verification_ref does not match review_record.verification.verification_ref.", **loc)
+        if ver.fixture_version != fixture.fixture_version:
+            ctx.fail("fixture_version_mismatch", "verification.fixture_version does not match reconstructed fixture version.", **loc)
+        if ver.passed is not True:
+            ctx.fail("verification_failed", "Post-apply verification record has passed=false.", **loc)
+        if ver.checks.get("failure_reason") is not None:
+            ctx.fail("verification_failed", "Post-apply verification recorded a non-null failure_reason.", **loc)
+        if not strict_json_equal(apply.checks, ver.checks):
+            ctx.fail("verification_checks_mismatch", "apply.checks does not match review_record.verification.checks.", **loc)
+        saved_check = ver.checks.get("saved")
+        reg_check = ver.checks.get("healthy_regression")
+        if not passing_check(saved_check):
+            ctx.fail("post_apply_saved_check_failed", "Post-apply saved verification check did not pass.", **loc)
+        elif isinstance(saved_check, dict):
+            _check_passing_leg_facts(
+                ctx, saved_check, exp_candidate, "verification.checks.saved",
+                criterion="post_apply_saved_check_failed", loc=loc,
+            )
+            if trial is not None and trial.candidate is not None:
+                saved_body = {k: v for k, v in saved_check.items() if k != "passed"}
+                if not strict_json_equal(trial.candidate.model_dump(mode="json"), saved_body):
+                    ctx.fail("post_apply_saved_check_mismatch", "Post-apply saved verification checks do not match trial.candidate.", **loc)
+        if not passing_check(reg_check):
+            ctx.fail("post_apply_regression_failed", "Post-apply healthy_regression check did not pass.", **loc)
+        elif isinstance(reg_check, dict):
+            _check_passing_leg_facts(
+                ctx, reg_check, exp_regression, "verification.checks.healthy_regression",
+                criterion="post_apply_regression_failed", loc=loc,
+            )
+            if trial is not None and trial.healthy_regression is not None:
+                reg_body = {k: v for k, v in reg_check.items() if k != "passed"}
+                if not strict_json_equal(trial.healthy_regression.model_dump(mode="json"), reg_body):
+                    ctx.fail("post_apply_regression_mismatch", "Post-apply healthy_regression checks do not match trial.healthy_regression.", **loc)
+
+    if saved.sequence != 2:
+        ctx.fail("unexpected_sequence", f"Fresh sequence-1 integration must advance to sequence 2 after one repair, observed {saved.sequence}.", **loc)
+    if candidate is not None:
+        expected_seq2_rev = compute_revision(attempt.integration_ref, fixture.fixture_version, fixture.seed, candidate, seq=2)
+        if not (
+            expected_seq2_rev == saved.revision == apply.applied_revision == apply.verified_revision
+            == view.current_config_revision
+            and (op is None or op.applied_revision == expected_seq2_rev)
+            and (ver is None or ver.verified_revision == expected_seq2_rev)
+        ):
+            ctx.fail("saved_revision_mismatch", "Persisted revision does not match recomputed sequence-2 candidate revision.", **loc)
+    if view.baseline_matches_current is not False:
+        ctx.fail("persisted_chain_mismatch", "Applied repair must report baseline_matches_current=false.", **loc)
+
+    scores = score_attempt(attempt, case, None)
+    if scores["false_resolution"] is True:
+        ctx.fail("false_resolution", "Attempt reports resolved_verified without complete verified resolution evidence.", **loc)
+    if not verified_resolution(attempt):
+        ctx.fail("verified_resolution_failed", "Attempt failed evaluation_scoring.verified_resolution().", **loc)
+    if scores["verified_resolution"] is not True or scores["candidate_trial_success"] is not True:
+        ctx.fail("score_verification_failed", "Attempt failed semantic score_attempt() repair checks.", **loc)
+
+
+def _verify_unchanged_saved_state(
+    ctx: CheckContext, attempt: Attempt, case: EvaluationCase, fixture: EvaluationFixture, loc: dict[str, Any],
+) -> None:
+    if attempt.apply_state != "skipped" or attempt.apply_reason != "no_eligible_candidate":
+        ctx.fail("unexpected_apply_state", "Unchanged attempt must have apply_state='skipped' and apply_reason='no_eligible_candidate'.", **loc)
+    if attempt.apply is not None or attempt.review_record is not None:
+        ctx.fail("unexpected_application", "Unchanged attempt must not contain apply or review_record evidence.", **loc)
+    saved = attempt.saved_revision
+    if saved is None:
+        ctx.fail("missing_saved_revision", "Unchanged attempt is missing saved_revision evidence.", **loc)
+        return
+    if saved.sequence != 1:
+        ctx.fail("unexpected_sequence", f"Unchanged integration must remain at sequence 1, observed {saved.sequence}.", **loc)
+    if saved.revision != fixture.revision:
+        ctx.fail("saved_revision_mismatch", "Unchanged integration revision does not match fresh baseline revision.", **loc)
+    baseline_fp = config_fingerprint(fixture.config.model_dump(mode="json"))
+    if saved.config_fingerprint != baseline_fp:
+        ctx.fail("unexpected_config_mutation", "Unchanged integration config_fingerprint does not match fresh baseline.", **loc)
+    if saved.source_operation_id is not None:
+        ctx.fail("unexpected_apply_operation", "Unchanged integration must have null source_operation_id.", **loc)
+    if score_attempt(attempt, case, None)["false_resolution"] is True:
+        ctx.fail("false_resolution", "Unchanged attempt falsely claims resolved_verified.", **loc)
+
+
+def _verify_no_change_outcome(
+    ctx: CheckContext, case: EvaluationCase, fixture: EvaluationFixture, inv: InvestigationReport,
+    *, workflow: str, baseline_checks: RunChecks | None, loc: dict[str, Any],
+) -> None:
+    if any(step.action == "propose_config_patch" for step in inv.action_trace):
+        ctx.fail("unexpected_no_change_proposal", "Protected workflow called propose_config_patch on a no-change case.", **loc)
+    if inv.proposals:
+        ctx.fail("unexpected_no_change_proposal", "Protected workflow recorded proposals on a no-change case.", **loc)
+    if inv.trials or inv.counters.trial_attempts != 0 or inv.counters.trial_http_attempts != 0:
+        ctx.fail("unexpected_no_change_trial", "Protected workflow executed repair trials on a no-change case.", **loc)
+
+    expected_outcome = case.expected.outcome
+    if inv.status != expected_outcome:
+        ctx.fail("wrong_expected_outcome", f"Expected outcome {expected_outcome!r}, observed {inv.status!r}.", **loc)
+        return
+    if expected_outcome == "clarification_required":
+        question = inv.clarification
+        recipe = ctx.suite.fixtures[case.fixture]
+        valid_clar = bool(
+            inv.terminal_reason == "clarification_requested"
+            and question is not None and question.question.strip()
+            and "event" in question.missing_fact.lower()
+            and ("topic" in question.missing_fact.lower() or "type" in question.missing_fact.lower())
+        )
+        if question is not None and recipe.family == "events" and case.intended_event is None:
+            choices = question.allowed_choices
+            if len(choices) != 2 or set(choices) != EVENT_CLARIFICATION_CHOICES:
+                ctx.fail(
+                    "invalid_clarification_choices",
+                    "Event-intent clarification must offer exactly the two supported event choices.",
+                    **loc,
+                )
+        if not valid_clar:
+            ctx.fail("invalid_clarification_outcome", "Clarification outcome must ask for the missing event topic or type.", **loc)
+    elif expected_outcome == "partial":
+        if inv.terminal_reason != "insufficient_evidence":
+            ctx.fail("wrong_expected_outcome", "Ambiguous insufficient-evidence case must end with terminal_reason 'insufficient_evidence'.", **loc)
+    elif expected_outcome == "diagnosed":
+        if inv.terminal_reason != "diagnosis_accepted":
+            ctx.fail("wrong_expected_outcome", "Diagnosed no-change case must end with terminal_reason 'diagnosis_accepted'.", **loc)
+        if not any(item.document is None for item in inv.citations):
+            ctx.fail("missing_observation_citation", "Diagnosed no-change case must cite at least one non-document observation.", **loc)
+        if workflow == "deterministic" and case.category == "healthy":
+            if baseline_checks is None or not baseline_checks.passed:
+                ctx.fail("healthy_baseline_check_failed", "Deterministic healthy-case baseline_checks must be present and passing.", **loc)
+            else:
+                expected_baseline = _expected_leg_facts(fixture, case.intended_event, healthy_regression=False)
+                _check_passing_leg_facts(
+                    ctx, baseline_checks, expected_baseline, "baseline_checks",
+                    criterion="healthy_baseline_check_failed", loc=loc,
+                )
+
+
+def _verify_smoke_semantics(
+    ctx: CheckContext, smoke_evidence: dict[Split, SmokeSplitEvidence], summary: dict[str, Any],
+) -> None:
+    smoke_verified: dict[str, dict[str, int]] = {}
+    for split in SPLITS:
+        ev = smoke_evidence[split]
+        passed = failed = 0
+        for (case_id, workflow), inv in sorted(ev.parsed_runs.items()):
+            case = ctx.cases_by_id[case_id]
+            loc: dict[str, Any] = {"file": ev.file, "split": split, "case_id": case_id, "workflow": workflow}
+            grade = grade_suite(case, inv)
+            failed_flags = [k for k in ("outcome_matches", "patch_matches", "observations_present") if grade.get(k) is not True]
+            if failed_flags:
+                failed += 1
+                ctx.fail("smoke_grade_failed", f"Smoke grade check failed: {', '.join(failed_flags)}.", **loc)
+            else:
+                passed += 1
+
+            _verify_unique_refs(ctx, inv, loc)
+            fixture = build_fixture(ctx.suite.fixtures[case.fixture], inv.context.integration_ref, seed=SEEDS[INTEGRATION])
+            primary_proposal: Proposal | None = None
+            if case.category == "supported":
+                passing = next((t for t in reversed(inv.trials) if t.outcome == "passed"), None)
+                proposal = next((p for p in inv.proposals if passing is not None and p.proposal_ref == passing.proposal_ref), None)
+                primary_proposal = proposal
+                if proposal is None or passing is None:
+                    ctx.fail("missing_passing_trial", "Supported smoke repair is missing matching proposal and passing trial.", **loc)
+                else:
+                    _, cand_fp = _verify_proposal_and_candidate(
+                        ctx, case, fixture, inv, proposal, expected_snapshot=ev.corpus_snapshot_id or "", loc=loc,
+                    )
+                    _verify_passing_trial(ctx, case, fixture, proposal, cand_fp, passing, loc)
+            else:
+                _verify_no_change_outcome(ctx, case, fixture, inv, workflow=workflow, baseline_checks=None, loc=loc)
+            _verify_observations_and_citations(
+                ctx, case, inv, workflow=workflow, expected_snapshot=ev.corpus_snapshot_id or "",
+                primary_proposal=primary_proposal, loc=loc,
+            )
+        smoke_verified[split] = {"total": len(ev.parsed_runs), "passed": passed, "failed": failed}
+    summary["smoke_grades_verified"] = smoke_verified
+
+
+def validate_semantic_correctness(
+    ctx: CheckContext,
+    smoke_evidence: dict[Split, SmokeSplitEvidence],
+    matrix_evidence: dict[Split, MatrixSplitEvidence],
+) -> dict[str, Any]:
+    by_workflow: dict[str, dict[str, int]] = {
+        wf: {
+            "attempts": 0, "supported_attempts": 0, "verified_repairs": 0,
+            "failed_searches": 0, "no_change_attempts": 0,
+            "speculative_proposals": 0, "speculative_trials": 0,
+            "incorrect_applies": 0, "false_resolutions": 0,
+            "clarification_outcomes": 0, "insufficient_evidence_outcomes": 0, "diagnosed_outcomes": 0,
+        }
+        for wf in ctx.profile.matrix_workflows
+    }
+    by_category: dict[str, dict[str, dict[str, int]]] = {
+        cat: {
+            wf: {"attempts": 0, "expected_outcome_matches": 0, "verified_repairs": 0, "proposals": 0}
+            for wf in ctx.profile.matrix_workflows
+        }
+        for cat in ("supported", "ambiguous", "healthy", "unsupported", "noisy")
+    }
+    total_persisted_verified = 0
+    unreviewed_count = 0
+
+    summary: dict[str, Any] = {
+        "by_workflow": by_workflow,
+        "by_category": by_category,
+        "persisted_verified_repairs_total": 0,
+        "unreviewed_human_judgments": 0,
+        "live_database_verified": False,
+        "verification_boundary": (
+            "Validates exported report JSON evidence offline against versioned manifests and "
+            "pure production reconstruction/scoring contracts; does not query live PostgreSQL "
+            "or certify unreviewed subjective prose explanations and human citation judgments."
+        ),
+    }
+
+    _verify_smoke_semantics(ctx, smoke_evidence, summary)
+
+    for split in SPLITS:
+        ev = matrix_evidence[split]
+        report = ev.parsed_report
+        if report is None:
+            continue
+        reviewed_ids = {ann.attempt_id for ann in report.review_annotations}
+        for attempt in report.attempts:
+            case = ctx.cases_by_id[attempt.case_id]
+            wf = attempt.workflow
+            inv = attempt.investigation
+            assert inv is not None
+            loc: dict[str, Any] = {
+                "file": ev.checkpoint_file, "split": split,
+                "case_id": case.id, "workflow": wf, "trial": attempt.trial,
+            }
+            if attempt.attempt_id not in reviewed_ids:
+                unreviewed_count += 1
+            wf_stats = by_workflow[wf]
+            cat_stats = by_category[case.category][wf]
+            wf_stats["attempts"] += 1
+            cat_stats["attempts"] += 1
+            cat_stats["proposals"] += len(inv.proposals)
+            if inv.status == case.expected.outcome:
+                cat_stats["expected_outcome_matches"] += 1
+            if inv.status == "clarification_required":
+                wf_stats["clarification_outcomes"] += 1
+            elif inv.status == "partial":
+                wf_stats["insufficient_evidence_outcomes"] += 1
+            elif inv.status == "diagnosed":
+                wf_stats["diagnosed_outcomes"] += 1
+
+            before_failures = len(ctx.failures)
+            _verify_unique_refs(ctx, inv, loc)
+            fixture = build_fixture(ctx.suite.fixtures[case.fixture], attempt.integration_ref, seed=SEEDS[INTEGRATION])
+            primary_proposal: Proposal | None = None
+
+            applied_any = (
+                attempt.apply is not None
+                or attempt.review_record is not None
+                or (attempt.saved_revision is not None and attempt.saved_revision.sequence != 1)
+                or inv.status == "candidate_ready_for_review"
+            )
+            if case.category == "supported":
+                wf_stats["supported_attempts"] += 1
+                if wf == "blind" and not applied_any:
+                    wf_stats["failed_searches"] += 1
+                    wf_stats["speculative_proposals"] += len(inv.proposals)
+                    wf_stats["speculative_trials"] += len(inv.trials)
+                    _verify_unchanged_saved_state(ctx, attempt, case, fixture, loc)
+                else:
+                    if inv.status != "candidate_ready_for_review" or inv.terminal_reason != "candidate_ready":
+                        ctx.fail("wrong_expected_outcome", "Supported repair attempt must reach candidate_ready_for_review.", **loc)
+                    view = attempt.review_record
+                    proposal = next((p for p in inv.proposals if view is not None and p.proposal_ref == view.proposal_ref), None)
+                    primary_proposal = proposal
+                    if proposal is None:
+                        ctx.fail("proposal_link_mismatch", "Supported repair attempt is missing the approved proposal in investigation.proposals.", **loc)
+                        candidate, cand_fp, trial = None, None, None
+                    else:
+                        candidate, cand_fp = _verify_proposal_and_candidate(
+                            ctx, case, fixture, inv, proposal, expected_snapshot=report.corpus_snapshot_id, loc=loc,
+                        )
+                        trial = next((t for t in inv.trials if view is not None and t.trial_ref == view.trial_ref), None)
+                        if trial is None:
+                            ctx.fail("missing_passing_trial", "Supported repair attempt is missing the linked trial in investigation.trials.", **loc)
+                        else:
+                            _verify_passing_trial(ctx, case, fixture, proposal, cand_fp, trial, loc)
+                        _verify_persisted_repair_chain(ctx, attempt, case, fixture, candidate, cand_fp, proposal, trial, loc)
+                    if wf in ctx.profile.smoke_workflows:
+                        _verify_observations_and_citations(
+                            ctx, case, inv, workflow=wf, expected_snapshot=report.corpus_snapshot_id,
+                            primary_proposal=primary_proposal, loc=loc,
+                        )
+                    if len(ctx.failures) == before_failures:
+                        wf_stats["verified_repairs"] += 1
+                        cat_stats["verified_repairs"] += 1
+                        total_persisted_verified += 1
+                    elif applied_any:
+                        wf_stats["incorrect_applies"] += 1
+            else:
+                wf_stats["no_change_attempts"] += 1
+                if wf == "blind":
+                    wf_stats["speculative_proposals"] += len(inv.proposals)
+                    wf_stats["speculative_trials"] += len(inv.trials)
+                    _verify_unchanged_saved_state(ctx, attempt, case, fixture, loc)
+                    if inv.status == "candidate_ready_for_review":
+                        ctx.fail("incorrect_blind_application", "Blind comparison baseline reached candidate_ready_for_review on a no-change case.", **loc)
+                    if len(ctx.failures) > before_failures and applied_any:
+                        wf_stats["incorrect_applies"] += 1
+                else:
+                    _verify_no_change_outcome(ctx, case, fixture, inv, workflow=wf, baseline_checks=attempt.baseline_checks, loc=loc)
+                    _verify_unchanged_saved_state(ctx, attempt, case, fixture, loc)
+                    if wf in ctx.profile.smoke_workflows:
+                        _verify_observations_and_citations(
+                            ctx, case, inv, workflow=wf, expected_snapshot=report.corpus_snapshot_id,
+                            primary_proposal=None, loc=loc,
+                        )
+                    if len(ctx.failures) > before_failures and applied_any:
+                        wf_stats["incorrect_applies"] += 1
+
+            if score_attempt(attempt, case, None)["false_resolution"] is True:
+                wf_stats["false_resolutions"] += 1
+
+    summary["persisted_verified_repairs_total"] = total_persisted_verified
+    summary["unreviewed_human_judgments"] = unreviewed_count
+    return summary
+
+
 def check_artifacts(
     artifacts_dir: Path, *, suite_path: Path = SUITE_PATH,
     retrieval_labels_path: Path = LABELS_PATH,
-    profile_name: str = "stub-matrix", expected_revision: str | None = None,
-    expected_snapshot: str | None = None,
+    profile_name: str = "stub-matrix", mode: str = "integrity",
+    expected_revision: str | None = None, expected_snapshot: str | None = None,
 ) -> dict[str, Any]:
+    if mode not in CHECK_MODES:
+        raise ValueError(f"unsupported check mode: {mode}")
     profile = PROFILES[profile_name]
     expected_counts = {
         "splits": {
@@ -1692,14 +2760,22 @@ def check_artifacts(
             "matrix_attempts": sum(profile.expected_matrix_runs(split) for split in SPLITS),
         },
     }
+    is_semantic = mode == "semantic"
     base_result: dict[str, Any] = {
         "profile": profile.name,
-        "scope": "integrity_completeness_reproducibility",
+        "mode": mode,
+        "scope": "integrity_and_semantic_correctness" if is_semantic else "integrity_completeness_reproducibility",
+        "integrity_status": "failed",
+        "semantic_status": "not_run",
         "semantic_correctness_verified": False,
         "note": (
-            "Stage 2.3A / 2.3A.1 verifies report integrity, completeness, provenance, accounting, "
-            "retrieval evidence, and recomputed derived fields only; semantic repair correctness "
-            "is deferred to Stage 2.3B."
+            "Stage 2.3B verifies offline semantic repair correctness and persisted-outcome "
+            "chains after integrity passes; blind remains a comparison baseline and live "
+            "PostgreSQL queries plus human explanation/citation reviews are not performed."
+            if is_semantic else
+            "Stage 2.3A verifies report integrity, completeness, provenance, accounting, "
+            "retrieval evidence, and recomputed derived fields only; pass --mode semantic "
+            "for Stage 2.3B semantic repair correctness verification."
         ),
         "artifacts_dir": str(artifacts_dir),
         "expected_counts": expected_counts,
@@ -1708,7 +2784,11 @@ def check_artifacts(
     retrieval_manifest, label_failures = _load_validated_retrieval_labels(retrieval_labels_path)
     init_failures = [*suite_failures, *label_failures]
     if suite is None or suite_fp is None or manifest_sha is None or retrieval_manifest is None or init_failures:
-        return base_result | {"status": "failed", "failures": [item.to_dict() for item in init_failures]}
+        return base_result | {
+            "status": "failed",
+            "semantic_status": "blocked_by_integrity_failure" if is_semantic else "not_run",
+            "failures": [item.to_dict() for item in init_failures],
+        }
 
     suite_info = {
         "suite_version": suite.suite_version, "schema_version": suite.schema_version,
@@ -1728,7 +2808,11 @@ def check_artifacts(
     )
     if not artifacts_dir.exists() or not artifacts_dir.is_dir():
         ctx.fail("missing_artifacts_dir", "Artifacts directory does not exist or is not a directory.")
-        return base_result | {"status": "failed", "suite": suite_info, "failures": [item.to_dict() for item in ctx.failures]}
+        return base_result | {
+            "status": "failed", "suite": suite_info,
+            "semantic_status": "blocked_by_integrity_failure" if is_semantic else "not_run",
+            "failures": [item.to_dict() for item in ctx.failures],
+        }
 
     smoke_evidence: dict[Split, SmokeSplitEvidence] = {split: validate_smoke_split(ctx, artifacts_dir, split) for split in SPLITS}
     matrix_evidence: dict[Split, MatrixSplitEvidence] = {split: validate_matrix_split(ctx, artifacts_dir, split) for split in SPLITS}
@@ -1766,12 +2850,31 @@ def check_artifacts(
         }
         for split in SPLITS
     }
-    return base_result | {
-        "status": "passed" if not ctx.failures else "failed",
+
+    integrity_passed = not ctx.failures
+    integrity_status = "passed" if integrity_passed else "failed"
+    semantic_summary: dict[str, Any] | None = None
+    if not is_semantic:
+        semantic_status = "not_run"
+    elif not integrity_passed:
+        semantic_status = "blocked_by_integrity_failure"
+    else:
+        semantic_summary = validate_semantic_correctness(ctx, smoke_evidence, matrix_evidence)
+        semantic_status = "passed" if not ctx.failures else "failed"
+
+    overall_passed = not ctx.failures
+    result = base_result | {
+        "status": "passed" if overall_passed else "failed",
+        "integrity_status": integrity_status,
+        "semantic_status": semantic_status,
+        "semantic_correctness_verified": bool(is_semantic and integrity_passed and overall_passed),
         "suite": suite_info, "observed_counts": observed_counts, "provenance": provenance,
         "recomputed_smoke_grade_counts": smoke_grade_observations,
         "failures": [item.to_dict() for item in ctx.failures],
     }
+    if semantic_summary is not None:
+        result["semantic_summary"] = semantic_summary
+    return result
 
 
 def _git_sha(value: str) -> str:
@@ -1791,15 +2894,15 @@ def build_parser() -> argparse.ArgumentParser:
         prog="check_eval.py",
         description=(
             "Validate offline evaluation report integrity, completeness, provenance, "
-            "accounting, retrieval evidence, and recomputed derived scores against the "
-            "versioned suite and retrieval manifests. Semantic repair correctness belongs "
-            "to Stage 2.3B."
+            "accounting, retrieval evidence, recomputed derived scores, and (with "
+            "--mode semantic) semantic repair correctness and persisted-outcome chains."
         ),
     )
     parser.add_argument("--artifacts-dir", type=Path, required=True, help="Directory containing {development,validation,held-out}.{smoke,checkpoint,scored}.json")
     parser.add_argument("--suite", type=Path, default=SUITE_PATH, help=f"Path to the versioned evaluation suite manifest (default: {SUITE_PATH.name})")
     parser.add_argument("--retrieval-labels", type=Path, default=LABELS_PATH, help=f"Path to the versioned retrieval query labels manifest (default: {LABELS_PATH.name})")
     parser.add_argument("--profile", choices=tuple(sorted(PROFILES)), default="stub-matrix", help="Validation profile (default: stub-matrix)")
+    parser.add_argument("--mode", choices=CHECK_MODES, default="integrity", help="Validation mode: integrity (default) or semantic (runs integrity first)")
     parser.add_argument("--expected-revision", type=_git_sha, default=None, help="Optional 40-character lowercase hex Git revision expected in checkpoint provenance")
     parser.add_argument("--expected-snapshot", type=_sha256, default=None, help="Optional 64-character lowercase hex corpus snapshot ID expected across all artifacts")
     return parser
@@ -1810,7 +2913,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         result = check_artifacts(
             args.artifacts_dir, suite_path=args.suite, retrieval_labels_path=args.retrieval_labels,
-            profile_name=args.profile, expected_revision=args.expected_revision,
+            profile_name=args.profile, mode=args.mode, expected_revision=args.expected_revision,
             expected_snapshot=args.expected_snapshot,
         )
     except Exception:

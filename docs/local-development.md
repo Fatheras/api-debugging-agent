@@ -507,9 +507,24 @@ evidence and recomputed retrieval metrics, raw checkpoint vs scored equality,
 recomputed `summary`/`per_attempt`/`coverage` via `load_report()` and
 `score_report()`, and recomputed smoke grades via `grade_suite()`. Untrusted
 report identifiers, unexpected keys, and raw payloads are redacted from failure
-diagnostics. It exits nonzero on integrity failures and explicitly sets
-`semantic_correctness_verified: false` (full semantic repair verification is
-deferred to Stage 2.3B).
+diagnostics. Pass `--mode semantic` to run Stage 2.3B semantic repair correctness and
+persisted-outcome verification after integrity checks pass (the default
+`--mode integrity` keeps Stage 2.3A integrity-only validation independently
+available and sets `semantic_correctness_verified: false`). Semantic mode
+reconstructs original fixtures and candidates with production helpers, verifies
+exact expected patches, proposal-to-trial links, all four trial legs,
+recomputed proposal fingerprints and sequence-2 revisions, operator-facing
+`review_record` consistency with the approved proposal, deterministic
+`RunChecks` facts across trial and post-apply legs (including failing baseline
+invariants), persisted approval / operation / verification chains
+(`verified_resolution()` plus additional invariants), protected no-change and
+structured event-intent clarification choice invariants, structured observation
+receipt chronology, action linkage, and citation linkage (for
+`adaptive`/`fixed`), smoke grade criteria,
+and `blind` comparison behavior (rejecting incorrect applies and false
+resolutions while allowing speculative unapplied searches). It exits
+nonzero on failures and distinguishes offline JSON verification from live
+PostgreSQL queries and unreviewed human judgments.
 
 ## Review, approve, and apply a tested candidate
 
