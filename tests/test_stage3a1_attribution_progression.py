@@ -866,7 +866,7 @@ def test_progression_reuses_attempt_and_review_validation(tmp_path: Path, capsys
     def clone() -> dict[str, Any]:
         return json.loads(json.dumps(raw_live))
 
-    # 1. Duplicate attempt ID (73 attempts, exact Codex repro).
+    # 1. Regression case: duplicate attempt ID across 73 attempts.
     dup = clone()
     dup["attempts"].append(json.loads(json.dumps(dup["attempts"][0])))
     dup_path = write_case("dup_attempt", dup)

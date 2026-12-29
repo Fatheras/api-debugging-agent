@@ -102,7 +102,7 @@ CHECKPOINT_DATABASE_URL=postgresql://checkpoint:checkpoint-local@127.0.0.1:55432
 
 `./scripts/verify.sh integration` never installs packages, downloads models, or
 starts, stops, or removes Docker projects or volumes, and it never runs
-migrations against existing corpus (`checkpoint_probe`) or evaluation
+migrations against existing corpus (`checkpoint_probe`) or historical evaluation
 (`portfolio_eval`) databases. The target PostgreSQL instance must still be
 **disposable**: while the script's own prerequisite check is read-only, the
 integration test fixtures create, initialize, and drop temporary
@@ -182,7 +182,7 @@ existing databases (`checkpoint_probe`, historical `portfolio_eval`, etc.).
    `.cache/embedding-model`) against `EMBEDDING_ARTIFACT_MANIFEST` (default
    `knowledge/embedding-manifest.json`).
 3. Runs `eval-validate` and allocates a fresh private directory under
-   `.cache/portfolio/eval-gate-*` (or an explicit empty/non-existent
+   `.cache/evaluations/eval-gate-*` (or an explicit empty/non-existent
    `EVAL_OUTPUT_DIR`) with separate `artifacts/`, `summaries/`, and `logs/`
    subdirectories (`0700` / `0600`).
 4. Creates two uniquely named disposable child databases
@@ -558,13 +558,23 @@ the live validation blocker.
 
 ### Check evaluation report integrity offline
 
-Run `scripts/check_eval.py` against a completed evaluation artifact directory
-containing `{development,validation,held-out}.{smoke,checkpoint,scored}.json`
-without PostgreSQL, Docker, network access, or model calls:
+Each `./scripts/verify.sh eval` run creates a unique directory under
+`.cache/evaluations/eval-gate-*` with three subdirectories:
+
+- `artifacts/` — input directory containing
+  `{development,validation,held-out}.{smoke,checkpoint,scored}.json`
+- `summaries/` — gate-generated `summary.json` and `summary.md`
+- `logs/` — private step stderr logs and `timings.json`
+
+Run `scripts/check_eval.py` against the `artifacts/` subdirectory of an
+existing completed run without PostgreSQL, Docker, network access, or model
+calls. Replace `eval-gate-REPLACE_ME` with the name of an actual completed
+evaluation gate directory:
 
 ```bash
+RUN_DIR=".cache/evaluations/eval-gate-REPLACE_ME"
 uv run --offline --no-sync --frozen python scripts/check_eval.py \
-  --artifacts-dir .cache/portfolio/<run-dir> \
+  --artifacts-dir "$RUN_DIR/artifacts" \
   --suite eval/investigations-v1.json
 ```
 
@@ -599,16 +609,21 @@ resolutions while allowing speculative unapplied searches). It exits
 nonzero on failures and distinguishes offline JSON verification from live
 PostgreSQL queries and unreviewed human judgments.
 
-To emit reproducible offline summary reports into a separate directory (never
-inside `--artifacts-dir`), pass optional `--summary-json` and/or `--summary-md`:
+To emit reproducible offline summary reports into a separate preview directory
+(outside `"$RUN_DIR/artifacts"` and separate from the gate-generated
+`"$RUN_DIR/summaries"` so existing evidence and summaries are not overwritten),
+replace both placeholders and pass optional `--summary-json` and/or
+`--summary-md`:
 
 ```bash
+RUN_DIR=".cache/evaluations/eval-gate-REPLACE_ME"
+PREVIEW_DIR=".cache/evaluations/preview-REPLACE_ME"
 uv run --offline --no-sync --frozen python scripts/check_eval.py \
-  --artifacts-dir .cache/portfolio/<run-dir> \
+  --artifacts-dir "$RUN_DIR/artifacts" \
   --suite eval/investigations-v1.json \
   --mode semantic \
-  --summary-json .cache/portfolio/<preview-dir>/summary.json \
-  --summary-md .cache/portfolio/<preview-dir>/summary.md
+  --summary-json "$PREVIEW_DIR/summary.json" \
+  --summary-md "$PREVIEW_DIR/summary.md"
 ```
 
 Both outputs render from one versioned summary structure (`scripts/eval_report.py`,

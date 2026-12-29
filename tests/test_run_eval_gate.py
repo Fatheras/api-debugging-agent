@@ -227,6 +227,7 @@ def test_cleanup_owned_databases_checks_cluster_and_oid(monkeypatch: pytest.Monk
     owned = [
         gate.OwnedDatabase(name="api_dbg_eval_corpus_0123456789abcdef", oid=101, role="corpus"),
         gate.OwnedDatabase(name="api_dbg_eval_matrix_0123456789abcdef", oid=202, role="matrix"),
+        # Preserve the historical evaluation database.
         gate.OwnedDatabase(name="portfolio_eval", oid=303, role="matrix"),
     ]
 
@@ -394,6 +395,24 @@ def test_output_dir_rejects_non_empty_symlink_and_repo_source_dirs(tmp_path: Pat
 
     with pytest.raises(gate.GateError):
         gate.allocate_run_directories(ROOT / "src" / "bad-out")
+
+
+def test_default_output_dir_uses_evaluations_cache(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    assert gate.DEFAULT_EVALUATIONS_DIR == ROOT / ".cache" / "evaluations"
+    target_root = tmp_path / "evaluations"
+    monkeypatch.setattr(gate, "DEFAULT_EVALUATIONS_DIR", target_root)
+    run_dir, artifacts_dir, summaries_dir, logs_dir = gate.allocate_run_directories(None)
+    assert run_dir.parent == target_root
+    assert run_dir.name.startswith("eval-gate-")
+    assert (run_dir.stat().st_mode & 0o777) == 0o700
+    assert (artifacts_dir, summaries_dir, logs_dir) == (
+        run_dir / "artifacts", run_dir / "summaries", run_dir / "logs",
+    )
+    for child in (artifacts_dir, summaries_dir, logs_dir):
+        assert child.is_dir()
+        assert (child.stat().st_mode & 0o777) == 0o700
 
 
 class _MockCursor:

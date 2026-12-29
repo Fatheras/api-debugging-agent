@@ -5,6 +5,7 @@ __pycache__/
 .uv-cache/
 
 .cache/
+/local-planning/
 web/node_modules/
 web/dist/
 .terraform/

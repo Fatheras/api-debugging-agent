@@ -47,7 +47,7 @@ CORPUS_MANIFEST_PATH = REPO_ROOT / "knowledge" / "manifest.yaml"
 SUITE_PATH = REPO_ROOT / "eval" / "investigations-v1.json"
 DEFAULT_EMBEDDING_DIR = REPO_ROOT / ".cache" / "embedding-model"
 DEFAULT_EMBEDDING_MANIFEST = REPO_ROOT / "knowledge" / "embedding-manifest.json"
-DEFAULT_PORTFOLIO_DIR = REPO_ROOT / ".cache" / "portfolio"
+DEFAULT_EVALUATIONS_DIR = REPO_ROOT / ".cache" / "evaluations"
 CHECK_EVAL_SCRIPT = REPO_ROOT / "scripts" / "check_eval.py"
 
 SPLIT_SPECS: tuple[tuple[str, int], ...] = (
@@ -55,6 +55,7 @@ SPLIT_SPECS: tuple[tuple[str, int], ...] = (
     ("validation", 6),
     ("held-out", 12),
 )
+# Preserve the historical evaluation database.
 RESERVED_DB_NAMES: frozenset[str] = frozenset({
     "postgres", "template0", "template1", "checkpoint_probe", "portfolio_eval",
 })
@@ -527,8 +528,8 @@ def _has_symlink_component(path: Path) -> bool:
 
 def allocate_run_directories(output_dir: Path | None) -> tuple[Path, Path, Path, Path]:
     if output_dir is None:
-        DEFAULT_PORTFOLIO_DIR.mkdir(parents=True, exist_ok=True)
-        run_dir = Path(tempfile.mkdtemp(prefix="eval-gate-", dir=DEFAULT_PORTFOLIO_DIR))
+        DEFAULT_EVALUATIONS_DIR.mkdir(parents=True, exist_ok=True)
+        run_dir = Path(tempfile.mkdtemp(prefix="eval-gate-", dir=DEFAULT_EVALUATIONS_DIR))
         os.chmod(run_dir, 0o700)
     else:
         if _has_symlink_component(output_dir):

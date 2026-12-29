@@ -1,4 +1,3 @@
 {
-  "antigravity.autoAcceptOnChat": false,
   "python.defaultInterpreterPath": "${workspaceFolder}/.venv"
 }
