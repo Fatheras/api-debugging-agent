@@ -21,6 +21,7 @@ usage() {
   cat <<'EOF'
 Usage: verify.sh [--diff-base <rev>] [--diff-head <rev>] [--diff-mode <mode>] offline
        verify.sh integration
+       verify.sh eval
        verify.sh -h | --help
 
 Run shared repository verification checks from the repository root without
@@ -43,6 +44,19 @@ Modes:
                        migrations on existing corpus or evaluation databases
                        and does not start, stop, or remove Docker projects or
                        volumes.
+  eval                 Verify CHECKPOINT_DATABASE_URL points to an already
+                       running disposable loopback PostgreSQL 16 instance with
+                       pgvector and CREATEDB privilege, verify local embedding
+                       cache checksums without downloading, create fresh
+                       uniquely named corpus and evaluation databases, run all
+                       three deterministic stub splits (--stub, --apply against
+                       only the newly created evaluation database), enforce
+                       semantic checks via scripts/check_eval.py --mode semantic
+                       and the documented hybrid retrieval Recall@5 threshold,
+                       write sanitized JSON and Markdown summaries in a fresh
+                       directory, and drop only databases created by the run.
+                       Existing corpus and evaluation databases are never
+                       modified, reused, or dropped.
 
 Options (offline mode only):
   --diff-base <rev>    Compare committed changes from <rev> to --diff-head
@@ -460,6 +474,35 @@ run_integration() {
   printf '\nIntegration verification completed successfully.\n'
 }
 
+run_eval() {
+  local model_path=$1
+  local manifest_path=$2
+  local output_dir=$3
+
+  require_tool uv
+
+  if [[ -z ${CHECKPOINT_DATABASE_URL+x} || -z $CHECKPOINT_DATABASE_URL ]]; then
+    die "CHECKPOINT_DATABASE_URL must be set to an already running disposable loopback PostgreSQL 16 URL."
+  fi
+
+  local -a env_overrides=(
+    CHECKPOINT_DATABASE_URL="$CHECKPOINT_DATABASE_URL"
+    EMBEDDING_MODEL_PATH="$model_path"
+    EMBEDDING_ARTIFACT_MANIFEST="$manifest_path"
+    HF_HUB_OFFLINE=1
+    HF_HUB_DISABLE_TELEMETRY=1
+    UV_OFFLINE=1
+    LANGGRAPH_STRICT_MSGPACK=true
+  )
+  if [[ -n $output_dir ]]; then
+    env_overrides+=(EVAL_OUTPUT_DIR="$output_dir")
+  fi
+
+  run_isolated_env \
+    "${env_overrides[@]}" \
+    uv run --offline --no-sync --frozen python scripts/run_eval_gate.py
+}
+
 main() {
   local mode=""
   local diff_cli_set=0
@@ -533,18 +576,18 @@ main() {
 
   [[ -n $mode ]] || usage_error "Missing mode argument."
 
-  if [[ $mode != offline && $mode != integration ]]; then
+  if [[ $mode != offline && $mode != integration && $mode != eval ]]; then
     if [[ $mode =~ ^[A-Za-z0-9_.-]{1,32}$ ]]; then
-      usage_error "Unsupported mode '${mode}' (currently supported: offline, integration)."
+      usage_error "Unsupported mode '${mode}' (currently supported: offline, integration, eval)."
     fi
-    usage_error "Unsupported mode (currently supported: offline, integration)."
+    usage_error "Unsupported mode (currently supported: offline, integration, eval)."
   fi
 
-  local orig_pwd repo_root model_path manifest_path
+  local orig_pwd repo_root model_path manifest_path eval_output_dir
   orig_pwd=$(pwd -P)
   repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 
-  if [[ $mode == integration ]]; then
+  if [[ $mode == integration || $mode == eval ]]; then
     if (( diff_cli_set )); then
       usage_error "--diff-base, --diff-head, and --diff-mode are only supported in offline mode."
     fi
@@ -571,9 +614,23 @@ main() {
       manifest_path="${repo_root}/knowledge/embedding-manifest.json"
     fi
 
+    eval_output_dir=""
+    if [[ $mode == eval && -n ${EVAL_OUTPUT_DIR+x} ]]; then
+      [[ -n $EVAL_OUTPUT_DIR ]] || die "EVAL_OUTPUT_DIR must not be empty."
+      if [[ $EVAL_OUTPUT_DIR == /* ]]; then
+        eval_output_dir=$EVAL_OUTPUT_DIR
+      else
+        eval_output_dir="${orig_pwd}/${EVAL_OUTPUT_DIR}"
+      fi
+    fi
+
     cd -- "$repo_root"
     printf 'Running verification mode: %s\n' "$mode"
-    run_integration "$model_path" "$manifest_path"
+    if [[ $mode == integration ]]; then
+      run_integration "$model_path" "$manifest_path"
+    else
+      run_eval "$model_path" "$manifest_path" "$eval_output_dir"
+    fi
     return 0
   fi
 

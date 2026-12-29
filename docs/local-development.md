@@ -84,8 +84,8 @@ for `uv run`, and exits nonzero on the first failed check. It runs:
 
 Note that `uv run --offline` only prevents `uv` from accessing the network; it
 does not guarantee application-level network isolation if you invoke other
-commands or live modes. Only the `offline` and `integration` modes are
-currently implemented; unsupported modes (`eval`, `all`, etc.) exit nonzero.
+commands or live modes. The `offline`, `integration`, and `eval` modes are
+implemented; unsupported modes (`all`, etc.) exit nonzero.
 
 ## Shared integration verification
 
@@ -156,6 +156,79 @@ stage, commit, or switch branches:
 
 `.github/workflows/deployment.yml` remains separate for Terraform, Helm, and
 manual image release checks.
+
+## Shared evaluation verification
+
+After provisioning pinned Python tools and embedding artifacts once
+(`uv sync --frozen` and `uv run --frozen python scripts/cache_embedding_model.py`),
+point `CHECKPOINT_DATABASE_URL` at an already running disposable loopback
+PostgreSQL 16 + `pgvector` instance and run:
+
+```bash
+CHECKPOINT_DATABASE_URL=postgresql://checkpoint:checkpoint-local@127.0.0.1:55432/checkpoint_probe \
+  ./scripts/verify.sh eval
+```
+
+`./scripts/verify.sh eval` delegates to `scripts/run_eval_gate.py` in an
+isolated environment (stripping inherited database, cloud, provider, app, diff,
+and pytest override variables). It never installs packages, downloads models,
+invokes live providers, manages Docker containers, or modifies, reuses, or drops
+existing databases (`checkpoint_probe`, historical `portfolio_eval`, etc.).
+
+1. Validates `CHECKPOINT_DATABASE_URL` (explicit loopback PostgreSQL 16 with
+   `pgvector` available and `CONNECT`/`CREATE`/`CREATEDB` privileges) and
+   records the PostgreSQL cluster `system_identifier`.
+2. Verifies SHA-256 checksums of `EMBEDDING_MODEL_PATH` (default
+   `.cache/embedding-model`) against `EMBEDDING_ARTIFACT_MANIFEST` (default
+   `knowledge/embedding-manifest.json`).
+3. Runs `eval-validate` and allocates a fresh private directory under
+   `.cache/portfolio/eval-gate-*` (or an explicit empty/non-existent
+   `EVAL_OUTPUT_DIR`) with separate `artifacts/`, `summaries/`, and `logs/`
+   subdirectories (`0700` / `0600`).
+4. Creates two uniquely named disposable child databases
+   (`api_dbg_eval_corpus_<hex>` and `api_dbg_eval_matrix_<hex>`) using safe
+   SQL identifier composition. While creating each database, `SIGINT` and
+   `SIGTERM` are deferred across `CREATE DATABASE`, OID lookup, and ownership
+   registration inside the creation connection context, then honored once the
+   handlers are restored. Generated identities are tracked as pending until
+   a positive integer OID is captured and registered.
+5. Enables `pgvector` (`001-vector.sql`), runs `db-migrate --include-corpus`,
+   and runs `docs-index --manifest knowledge/manifest.yaml` in the corpus DB;
+   runs `db-migrate` in the separate evaluation DB.
+6. Runs all three splits (`development`: 18, `validation`: 6, `held-out`: 12)
+   with `--stub` exclusively and `--apply` exclusively against the disposable
+   evaluation DB (`72` smoke attempts and `144` scored matrix attempts, 1 trial
+   per workflow across `adaptive`, `fixed`, `deterministic`, and `blind`).
+7. Runs `scripts/check_eval.py --mode semantic` with the evaluated Git revision
+   and indexed corpus snapshot, writes sanitized `summaries/summary.json` and
+   `summaries/summary.md`, and enforces the documented hybrid retrieval
+   Recall@5 threshold (`0.85`).
+8. During cleanup, drops **only** databases whose cluster
+   `system_identifier`, generated name (not reserved and not the admin
+   database), and recorded OID match what this invocation created (never
+   solely by name), while retaining `artifacts/`, `summaries/`, and private
+   `logs/` locally for post-failure inspection. Automated cleanup cannot
+   guarantee removal after uncatchable signals (`SIGKILL`), process crashes,
+   connection loss during or immediately after `CREATE DATABASE`, or failed
+   OID lookup. When a creation outcome is uncertain or OID capture fails, the
+   gate leaves the database untouched, prints sanitized unresolved-cleanup
+   diagnostics (`UNRESOLVED_DB:`) with read-only verification instructions
+   for manual recovery, and marks the GitHub step summary `FAILED`.
+
+Expected local runtime is roughly **1.5–2 minutes** once PostgreSQL and the
+embedding cache are warm. Exit status `0` requires all steps, semantic
+verification, retrieval threshold enforcement, summary generation, no
+unresolved pending databases, and disposable database cleanup to succeed; any
+failure exits nonzero with a sanitized criterion (`eval_smoke_failed`,
+`eval_run_failed`, `semantic_check_failed`, `retrieval_recall_below_target`,
+`database_ownership_unconfirmed`, `cleanup_failed`, etc.).
+
+The independent `evaluation-quality` job in
+[`.github/workflows/quality.yml`](../.github/workflows/quality.yml) runs this
+same command without Node/pnpm, cloud secrets, or publishing permissions, and
+writes a concise sanitized summary to `$GITHUB_STEP_SUMMARY`. Downloadable
+artifact upload is deferred until an official `actions/upload-artifact` commit
+SHA can be verified online.
 
 The reusable synthetic pagination scenario uses the existing real loopback HTTP
 server and client with three fixture pages. Run its integration test separately:

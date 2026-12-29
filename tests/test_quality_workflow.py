@@ -141,6 +141,7 @@ def test_verify_script_is_executable_and_reports_usage(tmp_path):
     assert "Usage: verify.sh" in result.stdout
     assert "offline" in result.stdout
     assert "integration" in result.stdout
+    assert "eval" in result.stdout
     assert "read-only" in result.stdout
     assert "temporary databases and test roles" in result.stdout
     assert "disposable instance" in result.stdout
@@ -152,7 +153,6 @@ def test_verify_script_is_executable_and_reports_usage(tmp_path):
     "args",
     [
         [],
-        ["eval"],
         ["all"],
         ["unknown-mode"],
         ["--unknown-flag", "offline"],
@@ -160,11 +160,15 @@ def test_verify_script_is_executable_and_reports_usage(tmp_path):
         ["--diff-base", "HEAD", "integration"],
         ["--diff-head", "HEAD", "integration"],
         ["--diff-mode", "merge-base", "integration"],
+        ["--diff-base", "HEAD", "eval"],
+        ["--diff-head", "HEAD", "eval"],
+        ["--diff-mode", "merge-base", "eval"],
         ["--diff-head", "HEAD", "offline"],
         ["--diff-mode", "bogus", "offline"],
         ["--diff-mode", "worktree", "--diff-base", "HEAD", "offline"],
         ["offline", "extra"],
         ["integration", "extra"],
+        ["eval", "extra"],
     ],
 )
 def test_verify_script_rejects_invalid_invocations(tmp_path, args):
@@ -210,7 +214,8 @@ def test_verify_script_arg_validation_isolated_from_inherited_ci_env(tmp_path, m
         ["--diff-head", "HEAD", "offline"],
         ["--diff-mode", "worktree", "--diff-base", "HEAD", "offline"],
         ["--diff-base", "HEAD", "integration"],
-        ["eval"],
+        ["--diff-base", "HEAD", "eval"],
+        ["all"],
     ):
         result = subprocess.run(
             [str(VERIFY_SCRIPT), *args],
@@ -1069,7 +1074,11 @@ def test_quality_workflow_uses_pinned_actions_min_permissions_and_shared_script(
     assert workflow["permissions"] == {"contents": "read"}
     assert workflow["defaults"] == {"run": {"shell": "bash"}}
 
-    assert list(workflow["jobs"].keys()) == ["build-and-offline-quality", "integration-quality"]
+    assert list(workflow["jobs"].keys()) == [
+        "build-and-offline-quality",
+        "integration-quality",
+        "evaluation-quality",
+    ]
 
     # Both jobs stay independently executable (no `needs:` dependency) with read-only permissions.
     for job in workflow["jobs"].values():
@@ -1137,6 +1146,44 @@ def test_quality_workflow_uses_pinned_actions_min_permissions_and_shared_script(
         "EMBEDDING_MODEL_PATH": ".cache/embedding-model",
     }
 
+    eval_job = workflow["jobs"]["evaluation-quality"]
+    assert list(eval_job["services"].keys()) == ["postgres"]
+    eval_pg = eval_job["services"]["postgres"]
+    assert eval_pg["image"] == compose_data["services"]["postgres"]["image"]
+    assert eval_pg["image"].startswith("pgvector/pgvector:pg16@sha256:")
+    assert eval_pg["env"] == {
+        "POSTGRES_USER": "checkpoint",
+        "POSTGRES_PASSWORD": "checkpoint-ci-disposable",
+        "POSTGRES_DB": "checkpoint_probe",
+    }
+    assert eval_pg["ports"] == ["127.0.0.1:55432:5432"]
+    for flag in ("--health-cmd", "pg_isready", "--health-interval", "--health-timeout", "--health-retries"):
+        assert flag in eval_pg["options"]
+
+    eval_steps = eval_job["steps"]
+    assert not any(step.get("uses", "").startswith("actions/setup-node@") for step in eval_steps)
+    eval_checkout = next(step for step in eval_steps if step.get("uses", "").startswith("actions/checkout@"))
+    assert eval_checkout["with"]["persist-credentials"] is False
+    eval_runs = "\n".join(step["run"] for step in eval_steps if "run" in step)
+    assert "uv python install 3.13.18" in eval_runs
+    assert "uv sync --frozen" in eval_runs
+    assert "pnpm" not in eval_runs
+    eval_cache = next(step for step in eval_steps if step.get("uses", "").startswith("actions/cache@"))
+    assert eval_cache["id"] == "embedding-cache"
+    assert eval_cache["with"]["path"] == ".cache/embedding-model"
+    assert "hashFiles('knowledge/embedding-manifest.json')" in eval_cache["with"]["key"]
+    assert "restore-keys" not in eval_cache["with"]
+    eval_bootstrap = next(step for step in eval_steps if "scripts/cache_embedding_model.py" in step.get("run", ""))
+    assert eval_bootstrap["if"] == "steps.embedding-cache.outputs.cache-hit != 'true'"
+    assert "rm -rf -- .cache/embedding-model/.cache" in eval_bootstrap["run"]
+    eval_verify = eval_steps[-1]
+    assert eval_verify["run"] == "./scripts/verify.sh eval"
+    assert eval_verify["env"] == {
+        "CHECKPOINT_DATABASE_URL": "postgresql://checkpoint:checkpoint-ci-disposable@127.0.0.1:55432/checkpoint_probe",
+        "EMBEDDING_ARTIFACT_MANIFEST": "knowledge/embedding-manifest.json",
+        "EMBEDDING_MODEL_PATH": ".cache/embedding-model",
+    }
+
     # No duplicated test/type commands, secrets, cloud variables, provider settings, or Docker CLI calls.
     for forbidden in (
         "secrets.",
@@ -1152,5 +1199,87 @@ def test_quality_workflow_uses_pinned_actions_min_permissions_and_shared_script(
         "GEMINI_",
         "VERTEX_",
         "--live",
+        "upload-artifact",
     ):
         assert forbidden not in quality_text
+
+
+def test_verify_eval_requires_env_and_isolates_inherited_settings(tmp_path):
+    fail_bin = tmp_path / "fail-bin"
+    _write_fail_fast_stubs(fail_bin)
+    for extra_env in (
+        {},
+        {"CHECKPOINT_DATABASE_URL": ""},
+        {"CHECKPOINT_DATABASE_URL": TEST_DB_URL, "EMBEDDING_MODEL_PATH": ""},
+        {"CHECKPOINT_DATABASE_URL": TEST_DB_URL, "EMBEDDING_ARTIFACT_MANIFEST": ""},
+        {"CHECKPOINT_DATABASE_URL": TEST_DB_URL, "EVAL_OUTPUT_DIR": ""},
+    ):
+        result = subprocess.run(
+            [str(VERIFY_SCRIPT), "eval"],
+            cwd=tmp_path,
+            env=_clean_env(fail_bin, **extra_env),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 1, f"extra_env={extra_env} err={result.stderr}"
+        assert "ERROR:" in result.stderr
+        assert "synthetic-local-pass" not in result.stdout + result.stderr
+        assert "unexpected tool invocation:" not in result.stderr
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    env_dump = tmp_path / "eval-env.json"
+    uv_stub = bin_dir / "uv"
+    uv_stub.write_text(
+        textwrap.dedent(
+            f"""\
+            #!/usr/bin/env bash
+            set -euo pipefail
+            {sys.executable!r} -c 'import json, os, sys; open(sys.argv[1], "w").write(json.dumps({{"argv": sys.argv[2:], "env": dict(os.environ)}}))' {str(env_dump)!r} "$@"
+            """
+        ),
+        encoding="utf-8",
+    )
+    uv_stub.chmod(uv_stub.stat().st_mode | stat.S_IXUSR)
+
+    caller = tmp_path / "caller"
+    caller.mkdir()
+    result = subprocess.run(
+        [str(VERIFY_SCRIPT), "eval"],
+        cwd=caller,
+        env=_clean_env(
+            bin_dir,
+            CHECKPOINT_DATABASE_URL=TEST_DB_URL,
+            EMBEDDING_MODEL_PATH="rel-model",
+            EMBEDDING_ARTIFACT_MANIFEST="rel-manifest.json",
+            EVAL_OUTPUT_DIR="rel-out",
+            DATABASE_URL="postgresql://evil:pass@remote.invalid/prod",
+            OPERATOR_DATABASE_URL="postgresql://evil:pass@remote.invalid/prod",
+            CORPUS_DATABASE_URL="postgresql://evil:pass@remote.invalid/prod",
+            EVAL_DATABASE_URL="postgresql://evil:pass@remote.invalid/prod",
+            GOOGLE_CLOUD_PROJECT="leaked-project",
+            AGENT_MODE="live",
+            PYTEST_ADDOPTS="--collect-only",
+            GITHUB_STEP_SUMMARY=str(tmp_path / "gh-summary.md"),
+        ),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr + result.stdout
+    captured = json.loads(env_dump.read_text(encoding="utf-8"))
+    assert captured["argv"] == ["run", "--offline", "--no-sync", "--frozen", "python", "scripts/run_eval_gate.py"]
+    env = captured["env"]
+    assert env["CHECKPOINT_DATABASE_URL"] == TEST_DB_URL
+    assert env["EMBEDDING_MODEL_PATH"] == str(caller / "rel-model")
+    assert env["EMBEDDING_ARTIFACT_MANIFEST"] == str(caller / "rel-manifest.json")
+    assert env["EVAL_OUTPUT_DIR"] == str(caller / "rel-out")
+    assert env["GITHUB_STEP_SUMMARY"] == str(tmp_path / "gh-summary.md")
+    assert env["LANGGRAPH_STRICT_MSGPACK"] == "true"
+    assert env["UV_OFFLINE"] == "1"
+    for leaked in (
+        "DATABASE_URL", "OPERATOR_DATABASE_URL", "CORPUS_DATABASE_URL",
+        "EVAL_DATABASE_URL", "GOOGLE_CLOUD_PROJECT", "AGENT_MODE", "PYTEST_ADDOPTS",
+    ):
+        assert leaked not in env
