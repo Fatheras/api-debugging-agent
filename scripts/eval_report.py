@@ -1707,6 +1707,10 @@ def _public_provenance(
         "legacy_baseline_agent_backend_stub_attempts": (
             _safe_nonneg_int(raw_prov.get("legacy_baseline_agent_backend_stub_attempts")) or 0
         ),
+        "allow_legacy_diagnostics": bool(raw_prov.get("allow_legacy_diagnostics")),
+        "legacy_missing_diagnostic_fields_attempts": (
+            _safe_nonneg_int(raw_prov.get("legacy_missing_diagnostic_fields_attempts")) or 0
+        ),
         "budget_accounting_note": (
             "In stub mode, token and USD cost budgets/reservations are nonbillable accounting "
             "estimates, not actual provider spending."
@@ -1724,6 +1728,7 @@ def _build_limitations(
     reviewed_attempts: int | None,
     total_attempts: int | None,
     legacy_baseline_stub_attempts: int = 0,
+    legacy_missing_diagnostic_attempts: int = 0,
 ) -> list[str]:
     notes: list[str] = []
     if status != "passed":
@@ -1776,6 +1781,12 @@ def _build_limitations(
             f"Pre-Stage-3A.1 compatibility: {legacy_baseline_stub_attempts} deterministic/blind baseline "
             "attempts recorded context.agent_backend='stub' and were accepted only under "
             "--allow-legacy-baseline-backend."
+        )
+    if legacy_missing_diagnostic_attempts > 0:
+        notes.append(
+            f"Pre-Stage-3A.2 compatibility: {legacy_missing_diagnostic_attempts} attempts omitted "
+            "optional Stage 3A.2 diagnostic fields and were accepted only under "
+            "--allow-legacy-diagnostics."
         )
     return notes
 
@@ -1969,6 +1980,7 @@ def build_evaluation_summary(
         trusted_model_id=trusted_model_id if isinstance(trusted_model_id, str) else None,
     )
     legacy_baseline_stub_attempts = int(provenance.get("legacy_baseline_agent_backend_stub_attempts") or 0)
+    legacy_missing_diagnostic_attempts = int(provenance.get("legacy_missing_diagnostic_fields_attempts") or 0)
 
     return base_summary | {
         "workflow_groups": {
@@ -2035,6 +2047,7 @@ def build_evaluation_summary(
             reviewed_attempts=reviewed_total,
             total_attempts=scored_total,
             legacy_baseline_stub_attempts=legacy_baseline_stub_attempts,
+            legacy_missing_diagnostic_attempts=legacy_missing_diagnostic_attempts,
         ),
         "workflows": workflows_summary,
         "progression": progression_summary,

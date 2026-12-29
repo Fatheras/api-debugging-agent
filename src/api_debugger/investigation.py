@@ -1,10 +1,12 @@
 """Local, read-only GenerateContent investigation over authenticated MCP."""
 
 import asyncio
-from collections.abc import Callable, Sequence
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AsyncExitStack
 from decimal import Decimal
 import json
+import logging
 import re
 import time
 from typing import Any, Literal, NotRequired, TypedDict, cast
@@ -25,8 +27,8 @@ from api_debugger.investigation_trial import (
 from api_debugger.lab.cases import EventType, FixtureName, SavedIntegration, config_fingerprint, load_saved_integration
 from api_debugger.lab.customer_client import EventSyncConfig
 from api_debugger.live_probe import (
-    InputAllowanceExceeded, LocalAttemptLimits, ModelInputDiagnostic, ProbeFailure,
-    generate_once, pack_content, unpack_content,
+    InputAllowanceExceeded, LocalAttemptLimits, ModelBudgetRefused, ModelInputDiagnostic, ProbeFailure,
+    generate_once, model_input_material, pack_content, serialized_model_input_bytes, unpack_content,
 )
 from api_debugger.observation_payload import INVESTIGATION_SCOPE_META, scrub_payload, scrub_text
 from api_debugger.probe_diagnostics import error_code
@@ -41,7 +43,9 @@ MODEL_SEARCH_EXCERPT_BYTES = 768
 MODEL_SEARCH_MAX_BYTES = 5_632
 MODEL_READ_EVIDENCE_EXCERPT_BYTES = 2_048
 MAX_SYMPTOM_CHARS = 2_000
+MAX_DISPATCH_DIAGNOSTICS = 32
 COMPACT_CHUNK_ID = re.compile(r"[a-f0-9]{64}")
+logger = logging.getLogger(__name__)
 TerminalReason = Literal[
     "diagnosis_accepted", "clarification_requested", "insufficient_evidence", "unsupported_claim",
     "invalid_action", "repeated_action", "budget_exhausted", "deadline_exhausted",
@@ -163,6 +167,7 @@ class InvestigationReport(BaseModel):
     terminal_reason: TerminalReason
     model_error: str | None = None
     model_input_diagnostic: ModelInputDiagnostic | None = None
+    model_dispatch_diagnostics: list[ModelInputDiagnostic] | None = None
     context: RunContext
     counters: Counters
     action_trace: list[TraceEntry]
@@ -192,6 +197,7 @@ class InvestigationState(TypedDict):
     terminal_reason: TerminalReason | None
     model_error: NotRequired[str]
     model_input_diagnostic: NotRequired[dict[str, Any]]
+    model_dispatch_diagnostics: NotRequired[list[dict[str, Any]]]
     accepted_action: AskUser | FinishInvestigation | None
     proposals: NotRequired[dict[str, Proposal]]
     trials: NotRequired[list[TrialResult]]
@@ -216,14 +222,41 @@ PARTIAL_SUMMARIES = {
 }
 
 
+def summarize_evidence_categories(ledger: Mapping[str, Evidence]) -> tuple[dict[str, int], int]:
+    """Return closed category counts and total reference count without exposing refs."""
+    counts: Counter[str] = Counter()
+    for item in ledger.values():
+        if item.document is not None:
+            category = "document"
+        elif item.observed_via == "get_request_details":
+            category = "request"
+        elif item.observed_via == "inspect_event_delivery":
+            category = "delivery"
+        elif item.observed_via == "probe_api":
+            category = "probe"
+        elif item.observed_via == "read_evidence":
+            category = "read_evidence"
+        elif item.observed_via == "query_requests":
+            category = "request_list"
+        else:
+            category = "other"
+        counts[category] += 1
+    return dict(sorted(counts.items())), len(ledger)
+
+
 def build_report(state: InvestigationState) -> InvestigationReport:
     reason = state["terminal_reason"]
     assert reason is not None
     action = state["accepted_action"]
     diagnostic = state.get("model_input_diagnostic")
+    dispatch_diags = state.get("model_dispatch_diagnostics")
     report = InvestigationReport(
         status="partial", terminal_reason=reason, context=state["context"], model_error=state.get("model_error"),
         model_input_diagnostic=ModelInputDiagnostic.model_validate(diagnostic) if diagnostic else None,
+        model_dispatch_diagnostics=(
+            [ModelInputDiagnostic.model_validate(item) for item in dispatch_diags]
+            if dispatch_diags is not None else None
+        ),
         counters=state["counters"], action_trace=state["action_trace"],
         citations=list(state["evidence"].values()), summary=PARTIAL_SUMMARIES.get(reason, ""),
         proposals=list(state.get("proposals", {}).values()), trials=state.get("trials", []),
@@ -244,6 +277,12 @@ def build_report(state: InvestigationState) -> InvestigationReport:
             report.status = "diagnosed"
             report.summary = action.explanation
             report.citations = [state["evidence"][ref] for ref in dict.fromkeys(action.evidence_refs)]
+        elif reason == "insufficient_evidence":
+            report.status = "partial"
+            report.summary = action.explanation or PARTIAL_SUMMARIES["insufficient_evidence"]
+            report.citations = [
+                state["evidence"][ref] for ref in dict.fromkeys(action.evidence_refs) if ref in state["evidence"]
+            ]
     return report
 
 
@@ -636,25 +675,118 @@ def investigation_graph(
             "system_instruction": config.system_instruction + patch_instruction(state["context"]),
         })
         before = limits.model_requests
+        contents = [unpack_content(item) for item in state["provider_history"]]
+        material = model_input_material(contents, turn_config)
+        estimate = serialized_model_input_bytes(material)
+        evidence_categories, evidence_ref_count = summarize_evidence_categories(state["evidence"])
+        common_diag: dict[str, Any] = {
+            "evidence_categories": evidence_categories,
+            "evidence_ref_count": evidence_ref_count,
+            "message_count": len(contents),
+        }
+        pre_diag = limits.build_input_diagnostic(
+            estimate, model_attempt=before + 1, reserved=False, dispatched=False,
+            response_received=False, refusal_code=None,
+        ).model_copy(update=common_diag)
+        dispatched_attempt: int | None = None
+        was_dispatched = False
+        was_response_received = False
+
+        def emit_diag(phase: str, payload: dict[str, Any]) -> None:
+            logger.info("model_dispatch_diagnostic %s", json.dumps({"phase": phase, **payload}, sort_keys=True))
+
+        def snapshot_diag(
+            *,
+            dispatched: bool,
+            response_received: bool,
+            refusal_code: str | None = None,
+            base: ModelInputDiagnostic | None = None,
+        ) -> ModelInputDiagnostic:
+            attempt = dispatched_attempt if dispatched and dispatched_attempt is not None else before + 1
+            return (base if base is not None else pre_diag).model_copy(update={
+                **common_diag,
+                "model_attempt": attempt,
+                "reserved": limits.model_requests > before,
+                "dispatched": dispatched,
+                "response_received": response_received,
+                "refusal_code": refusal_code,
+                "remaining_model_attempts": limits.model_request_limit - limits.model_requests,
+                "remaining_tokens": limits.settings.max_run_tokens - limits.tokens_charged,
+                "remaining_cost_usd": limits.settings.max_estimated_run_cost - limits.cost_charged,
+                "remaining_active_seconds": max(0.0, limits.deadline - time.monotonic()),
+            })
+
+        def mark_dispatched(attempt: int | None) -> None:
+            nonlocal dispatched_attempt, was_dispatched
+            was_dispatched = True
+            dispatched_attempt = attempt if attempt is not None else limits.model_requests
+            pre_entry = snapshot_diag(dispatched=True, response_received=False, refusal_code=None)
+            emit_diag("pre_dispatch", pre_entry.model_dump(mode="json", exclude_none=True))
+
+        def mark_response_received() -> None:
+            nonlocal was_response_received
+            was_response_received = True
+
         content = None
         update: dict[str, Any] = {}
         try:
             response = await generate_once(
-                client, settings, limits, [unpack_content(item) for item in state["provider_history"]], turn_config,
+                client, settings, limits, contents, turn_config,
+                material=material, input_bytes=estimate,
+                on_dispatch=mark_dispatched, on_response=mark_response_received,
             )
+        except asyncio.CancelledError:
+            cancelled_diag = snapshot_diag(
+                dispatched=was_dispatched,
+                response_received=was_response_received,
+                refusal_code=None if was_dispatched else "cancelled",
+            )
+            emit_diag("outcome", cancelled_diag.model_dump(mode="json", exclude_none=True))
+            raise
         except ProbeFailure as error:
             reason = "deadline_exhausted" if error.args == ("deadline_exhausted",) else "budget_exhausted"
             code = error_code(error)
-            update["model_error"] = reason if code == "unexpected_error" else code
-            if isinstance(error, InputAllowanceExceeded):
-                update["model_input_diagnostic"] = error.diagnostic.model_dump(mode="json")
+            failure_code = reason if code == "unexpected_error" else code
+            update["model_error"] = failure_code
+            diag = snapshot_diag(
+                dispatched=was_dispatched,
+                response_received=was_response_received,
+                refusal_code=None if was_dispatched else failure_code,
+                base=error.diagnostic if isinstance(error, (InputAllowanceExceeded, ModelBudgetRefused)) else None,
+            )
+            diag_dict = diag.model_dump(mode="json", exclude_none=True)
+            if not was_dispatched:
+                update["model_input_diagnostic"] = diag_dict
         except TimeoutError:
             reason = "deadline_exhausted" if time.monotonic() >= limits.deadline else "model_failed"
             update["model_error"] = "timeout"
+            diag = snapshot_diag(
+                dispatched=was_dispatched,
+                response_received=was_response_received,
+                refusal_code=None if was_dispatched else "timeout",
+            )
+            diag_dict = diag.model_dump(mode="json", exclude_none=True)
+            if not was_dispatched:
+                update["model_input_diagnostic"] = diag_dict
         except Exception as error:
             reason = "model_failed"
-            update["model_error"] = error_code(error)
+            code = error_code(error)
+            update["model_error"] = code
+            diag = snapshot_diag(
+                dispatched=was_dispatched,
+                response_received=was_response_received,
+                refusal_code=None if was_dispatched else code,
+            )
+            diag_dict = diag.model_dump(mode="json", exclude_none=True)
+            if not was_dispatched:
+                update["model_input_diagnostic"] = diag_dict
         else:
+            diag = snapshot_diag(
+                dispatched=was_dispatched,
+                response_received=was_response_received,
+                refusal_code=None,
+            )
+            diag_dict = diag.model_dump(mode="json", exclude_none=True)
             content = response.candidates[0].content if response.candidates else None
             reason = "invalid_action"
             counted = counters(state, model=1)
@@ -668,10 +800,14 @@ def investigation_graph(
                         accumulated[field] = accumulated.get(field, 0) + count
                 counted.provider_usage = accumulated
             update["counters"] = counted
-        if "evidence_received" in state and limits.model_requests > before:
+        emit_diag("outcome", diag_dict)
+        update["model_dispatch_diagnostics"] = [
+            *state.get("model_dispatch_diagnostics", ()), diag_dict,
+        ][-MAX_DISPATCH_DIAGNOSTICS:]
+        if "evidence_received" in state and was_dispatched:
             update["evidence_received"] = [
                 receipt if receipt.first_model_attempt is not None else receipt.model_copy(
-                    update={"first_model_attempt": limits.model_requests},
+                    update={"first_model_attempt": dispatched_attempt},
                 ) for receipt in state["evidence_received"]
             ]
         if content and content.role == "model" and any(part.function_call for part in content.parts or ()):

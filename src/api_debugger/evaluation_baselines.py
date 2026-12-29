@@ -51,6 +51,16 @@ def candidate_changes(fixture: EvaluationFixture, public: PublicCase, baseline: 
             yield CHANGE.validate_python({"path": path, "value": value})
 
 
+def _deterministic_explanation(change: Change) -> str:
+    if change.path == "/pagination/max_requests":
+        return (
+            "The API documentation defines cursor continuation; test raising "
+            f"{change.path} to {change.value} against the seeded fixture to determine "
+            "whether the saved request ceiling cuts off later pages."
+        )
+    return f"The saved setting {change.path} differs from the contract value {change.value}."
+
+
 def run_baseline(
     fixture: EvaluationFixture, public: PublicCase, corpus: CorpusRetriever, baseline: Baseline,
     limits: LocalAttemptLimits,
@@ -112,7 +122,7 @@ def run_baseline(
                 base_config_revision=fixture.revision, changes=[change],
                 evidence_refs=list(dict.fromkeys(item.evidence_ref for item in report.citations)),
                 explanation=(
-                    f"The saved setting {change.path} differs from the contract value {change.value}."
+                    _deterministic_explanation(change)
                     if baseline == "deterministic" else "Test the next value in the fixed candidate enumeration."
                 ),
                 expected_effect="The exact candidate passes the shared lab outcome and regression checks.",

@@ -1,7 +1,7 @@
 """Bounded manual Phase 0 probe. No durable accounting or restart guarantee."""
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 import base64
 import json
 import time
@@ -37,12 +37,41 @@ class ModelInputDiagnostic(BaseModel):
     remaining_tokens: int
     remaining_cost_usd: Decimal
     remaining_active_seconds: float
+    model_attempt: int | None = None
+    reserved: bool | None = None
+    dispatched: bool | None = None
+    response_received: bool | None = None
+    refusal_code: str | None = None
+    evidence_categories: dict[str, int] | None = None
+    evidence_ref_count: int | None = None
+    message_count: int | None = None
 
 
 class InputAllowanceExceeded(ProbeFailure):
     def __init__(self, diagnostic: ModelInputDiagnostic):
         super().__init__("input_allowance_exceeded")
         self.diagnostic = diagnostic
+
+
+class ModelBudgetRefused(ProbeFailure):
+    """Raised when attempt, token, or cost limits block a model dispatch before send."""
+
+    def __init__(self, code: str, diagnostic: ModelInputDiagnostic):
+        super().__init__(code)
+        self.diagnostic = diagnostic
+
+
+def model_input_material(
+    contents: Sequence[types.Content],
+    config: types.GenerateContentConfig,
+) -> list[types.Content]:
+    """Build the exact content list measured against the input byte allowance."""
+    return [*contents, types.Content(parts=[types.Part(text=config.model_dump_json())])]
+
+
+def serialized_model_input_bytes(contents: Sequence[types.Content]) -> int:
+    """Exact UTF-8 serialized byte estimate used for input-allowance enforcement."""
+    return len(json.dumps([c.model_dump(mode="json") for c in contents]).encode("utf-8"))
 
 
 def pack_content(content: types.Content) -> str:
@@ -106,22 +135,46 @@ class LocalAttemptLimits:
             raise ProbeFailure("deadline_exhausted")
         return min(remaining, self.settings.probe_request_timeout_seconds)
 
-    def reserve_model(self, contents) -> int:
+    def build_input_diagnostic(
+        self,
+        size: int,
+        *,
+        model_attempt: int | None = None,
+        reserved: bool | None = None,
+        dispatched: bool | None = None,
+        response_received: bool | None = None,
+        refusal_code: str | None = None,
+    ) -> ModelInputDiagnostic:
+        return ModelInputDiagnostic(
+            estimate=size,
+            limit=self.settings.probe_input_token_allowance,
+            remaining_model_attempts=self.model_request_limit - self.model_requests,
+            remaining_tokens=self.settings.max_run_tokens - self.tokens_charged,
+            remaining_cost_usd=self.settings.max_estimated_run_cost - self.cost_charged,
+            remaining_active_seconds=max(0.0, self.deadline - time.monotonic()),
+            model_attempt=self.model_requests + 1 if model_attempt is None else model_attempt,
+            reserved=reserved,
+            dispatched=dispatched,
+            response_received=response_received,
+            refusal_code=refusal_code,
+        )
+
+    def reserve_model(self, contents, *, input_bytes: int | None = None) -> int:
         self.remaining_timeout()
         # UTF-8 serialized bytes conservatively bound text/signature input tokens.
-        size = len(json.dumps([c.model_dump(mode="json") for c in contents]).encode())
+        size = serialized_model_input_bytes(contents) if input_bytes is None else input_bytes
         if size > self.settings.probe_input_token_allowance:
-            raise InputAllowanceExceeded(ModelInputDiagnostic(
-                estimate=size, limit=self.settings.probe_input_token_allowance,
-                remaining_model_attempts=self.model_request_limit - self.model_requests,
-                remaining_tokens=self.settings.max_run_tokens - self.tokens_charged,
-                remaining_cost_usd=self.settings.max_estimated_run_cost - self.cost_charged,
-                remaining_active_seconds=max(0, self.deadline - time.monotonic()),
+            raise InputAllowanceExceeded(self.build_input_diagnostic(
+                size, reserved=False, dispatched=False, response_received=False,
+                refusal_code="input_allowance_exceeded",
             ))
         if (self.model_requests >= self.model_request_limit
                 or self.tokens_charged + self.per_request_tokens > self.settings.max_run_tokens
                 or self.cost_charged + self.per_request_cost > self.settings.max_estimated_run_cost):
-            raise ProbeFailure("probe_budget_exhausted")
+            raise ModelBudgetRefused("probe_budget_exhausted", self.build_input_diagnostic(
+                size, reserved=False, dispatched=False, response_received=False,
+                refusal_code="probe_budget_exhausted",
+            ))
         self.model_requests += 1
         self.tokens += self.per_request_tokens
         self.cost += self.per_request_cost
@@ -357,24 +410,34 @@ def manual_probe(settings: LiveProbeSettings) -> dict:
         return asyncio.run(run_probe(settings, lab_url))
 
 
-async def generate_once(client, settings, limits, contents, config, *, accounting=None, attempt_id=None):
+async def generate_once(
+    client, settings, limits, contents, config,
+    *, accounting=None, attempt_id=None,
+    material: Sequence[types.Content] | None = None,
+    input_bytes: int | None = None,
+    on_dispatch: Callable[[int | None], None] | None = None,
+    on_response: Callable[[], None] | None = None,
+):
     """Shared pre-send reservation, timeout and usage checks for one SDK request."""
-    material = contents + [types.Content(parts=[types.Part(text=config.model_dump_json())])]
+    measured = list(material) if material is not None else model_input_material(contents, config)
     timeout = settings.probe_request_timeout_seconds
     saved = None
     local_attempt = None
     if accounting is None:
-        local_attempt = limits.reserve_model(material)
+        local_attempt = limits.reserve_model(measured, input_bytes=input_bytes)
         timeout = limits.remaining_timeout()
     else:
         if config.automatic_continuation is not False or not config.automatic_function_calling.disable:
             raise ProbeFailure("automatic_execution_must_be_disabled")
-        size = len(json.dumps([c.model_dump(mode="json") for c in material]).encode())
+        size = serialized_model_input_bytes(measured) if input_bytes is None else input_bytes
         saved = await accounting.reserve(attempt_id, size, config.max_output_tokens)
         from datetime import datetime, timezone
         timeout = min(saved["call_timeout"], (saved["deadline"] - datetime.now(timezone.utc)).total_seconds())
         if timeout <= 0:
             raise ProbeFailure("deadline_exhausted")
+    # Signal the actual SDK dispatch boundary only after reservation and deadline checks succeed.
+    if on_dispatch is not None:
+        on_dispatch(local_attempt)
     try:
         async with asyncio.timeout(timeout):
             response = await client.aio.models.generate_content(
@@ -385,6 +448,9 @@ async def generate_once(client, settings, limits, contents, config, *, accountin
             await accounting.complete(attempt_id, "failed")
         # Timeouts/transport errors/cancellation retain their unknown outcome.
         raise
+    # Record response receipt before usage validation, accounting completion, or settlement.
+    if on_response is not None:
+        on_response()
     usage = response.usage_metadata
     metadata = usage.model_dump(mode="json") if usage is not None else None
     if accounting is not None:

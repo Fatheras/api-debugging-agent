@@ -145,6 +145,10 @@ SMOKE_UNAVAILABLE_METADATA: tuple[str, ...] = (
 TECHNICAL_TERMINAL_REASONS = frozenset({"model_failed", "mcp_setup_failed", "scope_mismatch", "trial_failed"})
 BUDGET_TERMINAL_REASONS = frozenset({"budget_exhausted", "deadline_exhausted"})
 UNEXPECTED_PARTIAL_REASONS = frozenset({"invalid_action", "repeated_action", "unsupported_claim"})
+LEGACY_OPTIONAL_DIAGNOSTIC_KEYS = frozenset({
+    "model_attempt", "reserved", "dispatched", "response_received",
+    "refusal_code", "evidence_categories", "evidence_ref_count", "message_count",
+})
 GIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 ALLOWED_SCALAR_DIFF_TYPES = (bool, int, type(None))
@@ -324,6 +328,8 @@ class CheckContext:
     expected_fixture_versions: dict[str, str]
     allow_legacy_baseline_backend: bool = False
     legacy_baseline_backend_count: int = 0
+    allow_legacy_diagnostics: bool = False
+    legacy_diagnostics_count: int = 0
     seen_attempt_ids: dict[str, str] = field(default_factory=dict)
     seen_integration_refs: dict[str, str] = field(default_factory=dict)
     failures: list[Failure] = field(default_factory=list)
@@ -1475,6 +1481,78 @@ def _compare_raw_evidence(
     ctx.fail("scored_raw_evidence_mismatch", f"Scored report raw evidence differs from checkpoint ({'; '.join(parts)}).", file=scored_file, split=split)
 
 
+def _strip_legacy_optional_diagnostic_keys(
+    raw_diag: Any, expected_diag: Any,
+) -> tuple[Any, bool]:
+    if not isinstance(raw_diag, dict) or not isinstance(expected_diag, dict):
+        return expected_diag, False
+    updated = dict(expected_diag)
+    changed = False
+    for key in LEGACY_OPTIONAL_DIAGNOSTIC_KEYS:
+        if key not in raw_diag and key in updated and updated[key] is None:
+            updated.pop(key)
+            changed = True
+    return (updated if changed else expected_diag), changed
+
+
+def _normalize_legacy_diagnostics_dump(
+    raw_checkpoint: dict[str, Any], expected_dump: dict[str, Any],
+) -> tuple[dict[str, Any], int]:
+    """Allow historical checkpoints to omit only Stage 3A.2 optional diagnostic keys."""
+    raw_attempts = raw_checkpoint.get("attempts")
+    exp_attempts = expected_dump.get("attempts")
+    if not isinstance(raw_attempts, list) or not isinstance(exp_attempts, list) or len(raw_attempts) != len(exp_attempts):
+        return expected_dump, 0
+    normalized_attempts: list[Any] = list(exp_attempts)
+    compat_attempts = 0
+    for idx, (raw_att, exp_att) in enumerate(zip(raw_attempts, exp_attempts)):
+        if not isinstance(raw_att, dict) or not isinstance(exp_att, dict):
+            continue
+        raw_inv = raw_att.get("investigation")
+        exp_inv = exp_att.get("investigation")
+        if not isinstance(raw_inv, dict) or not isinstance(exp_inv, dict):
+            continue
+        updated_inv = dict(exp_inv)
+        used_legacy = False
+        if (
+            "model_dispatch_diagnostics" not in raw_inv
+            and "model_dispatch_diagnostics" in updated_inv
+            and updated_inv["model_dispatch_diagnostics"] is None
+        ):
+            updated_inv.pop("model_dispatch_diagnostics")
+            used_legacy = True
+        if "model_input_diagnostic" in raw_inv and "model_input_diagnostic" in updated_inv:
+            stripped_diag, changed = _strip_legacy_optional_diagnostic_keys(
+                raw_inv["model_input_diagnostic"], updated_inv["model_input_diagnostic"],
+            )
+            if changed:
+                updated_inv["model_input_diagnostic"] = stripped_diag
+                used_legacy = True
+        raw_dispatch = raw_inv.get("model_dispatch_diagnostics")
+        exp_dispatch = updated_inv.get("model_dispatch_diagnostics")
+        if (
+            isinstance(raw_dispatch, list)
+            and isinstance(exp_dispatch, list)
+            and len(raw_dispatch) == len(exp_dispatch)
+        ):
+            new_dispatch = list(exp_dispatch)
+            dispatch_changed = False
+            for d_idx, (raw_item, exp_item) in enumerate(zip(raw_dispatch, exp_dispatch)):
+                stripped_item, changed = _strip_legacy_optional_diagnostic_keys(raw_item, exp_item)
+                if changed:
+                    new_dispatch[d_idx] = stripped_item
+                    dispatch_changed = True
+            if dispatch_changed:
+                updated_inv["model_dispatch_diagnostics"] = new_dispatch
+                used_legacy = True
+        if used_legacy:
+            normalized_attempts[idx] = {**exp_att, "investigation": updated_inv}
+            compat_attempts += 1
+    if not compat_attempts:
+        return expected_dump, 0
+    return {**expected_dump, "attempts": normalized_attempts}, compat_attempts
+
+
 def validate_matrix_split(ctx: CheckContext, artifacts_dir: Path, split: Split) -> MatrixSplitEvidence:
     ckpt_file, scored_file = f"{split}.checkpoint.json", f"{split}.scored.json"
     ckpt_path, scored_path = artifacts_dir / ckpt_file, artifacts_dir / scored_file
@@ -1507,6 +1585,9 @@ def validate_matrix_split(ctx: CheckContext, artifacts_dir: Path, split: Split) 
 
     if not unexpected_derived:
         expected_dump = ckpt_report.model_dump(mode="json")
+        if ctx.allow_legacy_diagnostics:
+            expected_dump, compat_count = _normalize_legacy_diagnostics_dump(ckpt_json, expected_dump)
+            ctx.legacy_diagnostics_count += compat_count
         if not strict_json_equal(ckpt_json, expected_dump):
             diffs = collect_diff_paths(expected_dump, ckpt_json, "checkpoint")
             ctx.fail("invalid_schema", f"Raw checkpoint differs from strict schema dump: {'; '.join(diffs)}.", file=ckpt_file, split=split)
@@ -1689,6 +1770,8 @@ def validate_cross_artifact_provenance(
         "model_id": ctx.profile.model_id,
         "allow_legacy_baseline_backend": ctx.allow_legacy_baseline_backend,
         "legacy_baseline_agent_backend_stub_attempts": ctx.legacy_baseline_backend_count,
+        "allow_legacy_diagnostics": ctx.allow_legacy_diagnostics,
+        "legacy_missing_diagnostic_fields_attempts": ctx.legacy_diagnostics_count,
         "apply_enabled": ctx.profile.apply_enabled,
         "trial_count": ctx.profile.trial_count,
         "smoke_max_runs": {split: smoke_evidence[split].max_runs for split in SPLITS},
@@ -2791,6 +2874,7 @@ def _check_artifacts_impl(
     profile_name: str = "stub-matrix", mode: str = "integrity",
     expected_revision: str | None = None, expected_snapshot: str | None = None,
     allow_legacy_baseline_backend: bool = False,
+    allow_legacy_diagnostics: bool = False,
 ) -> tuple[
     dict[str, Any],
     EvaluationSuite | None,
@@ -2855,6 +2939,7 @@ def _check_artifacts_impl(
         profile=profile, suite=suite, suite_fingerprint=suite_fp, suite_manifest_sha256=manifest_sha,
         retrieval_manifest=retrieval_manifest, expected_revision=expected_revision,
         expected_snapshot=expected_snapshot, allow_legacy_baseline_backend=allow_legacy_baseline_backend,
+        allow_legacy_diagnostics=allow_legacy_diagnostics,
         cases_by_id={case.id: case for case in suite.cases},
         cases_by_split={split: suite.select(split=split) for split in SPLITS},
         expected_case_versions={case.id: case_version(suite, case) for case in suite.cases},
@@ -2940,12 +3025,14 @@ def check_artifacts(
     profile_name: str = "stub-matrix", mode: str = "integrity",
     expected_revision: str | None = None, expected_snapshot: str | None = None,
     allow_legacy_baseline_backend: bool = False,
+    allow_legacy_diagnostics: bool = False,
 ) -> dict[str, Any]:
     result, _, _, _, _ = _check_artifacts_impl(
         artifacts_dir, suite_path=suite_path, retrieval_labels_path=retrieval_labels_path,
         profile_name=profile_name, mode=mode, expected_revision=expected_revision,
         expected_snapshot=expected_snapshot,
         allow_legacy_baseline_backend=allow_legacy_baseline_backend,
+        allow_legacy_diagnostics=allow_legacy_diagnostics,
     )
     return result
 
@@ -2956,6 +3043,7 @@ def check_and_write_reports(
     profile_name: str = "stub-matrix", mode: str = "integrity",
     expected_revision: str | None = None, expected_snapshot: str | None = None,
     allow_legacy_baseline_backend: bool = False,
+    allow_legacy_diagnostics: bool = False,
     summary_json: Path | None = None, summary_md: Path | None = None,
 ) -> dict[str, Any]:
     path_failures = _eval_report_mod.validate_output_paths(
@@ -2983,6 +3071,7 @@ def check_and_write_reports(
         profile_name=profile_name, mode=mode, expected_revision=expected_revision,
         expected_snapshot=expected_snapshot,
         allow_legacy_baseline_backend=allow_legacy_baseline_backend,
+        allow_legacy_diagnostics=allow_legacy_diagnostics,
     )
     if summary_json is not None or summary_md is not None:
         if (
@@ -3049,6 +3138,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--allow-legacy-baseline-backend", action="store_true",
         help="Accept pre-Stage-3A.1 deterministic/blind baseline context.agent_backend='stub' and record an attribution limitation",
     )
+    parser.add_argument(
+        "--allow-legacy-diagnostics", action="store_true",
+        help="Accept pre-Stage-3A.2 checkpoints omitting optional Stage 3A.2 diagnostic fields and record a compatibility limitation",
+    )
     parser.add_argument("--summary-json", type=Path, default=None, help="Optional path to write a versioned machine-readable JSON evaluation summary (must be outside --artifacts-dir)")
     parser.add_argument("--summary-md", type=Path, default=None, help="Optional path to write a concise human-readable Markdown evaluation summary (must be outside --artifacts-dir)")
     return parser
@@ -3063,6 +3156,7 @@ def main(argv: list[str] | None = None) -> int:
                 profile_name=args.profile, mode=args.mode, expected_revision=args.expected_revision,
                 expected_snapshot=args.expected_snapshot,
                 allow_legacy_baseline_backend=args.allow_legacy_baseline_backend,
+                allow_legacy_diagnostics=args.allow_legacy_diagnostics,
                 summary_json=args.summary_json,
                 summary_md=args.summary_md,
             )
@@ -3072,6 +3166,7 @@ def main(argv: list[str] | None = None) -> int:
                 profile_name=args.profile, mode=args.mode, expected_revision=args.expected_revision,
                 expected_snapshot=args.expected_snapshot,
                 allow_legacy_baseline_backend=args.allow_legacy_baseline_backend,
+                allow_legacy_diagnostics=args.allow_legacy_diagnostics,
             )
     except Exception:
         result = {
