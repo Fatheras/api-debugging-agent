@@ -9,6 +9,7 @@
 web/node_modules/
 web/dist/
 .cache/embedding-model/.cache/
+.cache/browser-evidence/
 .cache/managed-demo/
 .cache/evaluations/
 .cache/portfolio/

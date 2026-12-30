@@ -95,3 +95,100 @@ To repeat the interactive webhook walkthrough from a fresh broken seed, run
 (`api-debugger-demo`) instead, use `demo down --volumes` only inside that
 manual shell session; never run `down --volumes` against
 `api-debugger-managed-demo` or any QA Compose project.
+
+## Browser end-to-end verification and rehearsal
+
+Automated browser checks exercise the **production-built React console** served
+by the actual local FastAPI server, worker, MCP service, and PostgreSQL inside
+`api-debugger-managed-demo` (`AGENT_MODE=stub`, `ARTIFACT_BACKEND=local`). They
+remain separate from `./scripts/verify.sh offline`, which requires no browser,
+Docker daemon, cloud credentials, or network access.
+
+### Prerequisites (one-time setup)
+
+- Node.js 24, `pnpm` 12.23.0, and a running managed demo (`./scripts/demo.sh up`)
+- Build the frontend when checking source changes (`pnpm --dir web build`;
+  `./scripts/demo.sh reset` rebuilds `api-debugger:managed-demo` from the
+  current tree)
+- Install frozen frontend dependencies and Chromium:
+
+```bash
+pnpm --dir web install --frozen-lockfile
+pnpm --dir web exec playwright install chromium
+```
+
+On Ubuntu 24.04 / WSL hosts missing Chromium shared libraries (`libnspr4.so`,
+`libnss3.so`, `libnssutil3.so`, `libsmime3.so`, or `libasound.so.2`), install
+the narrow system packages explicitly once:
+
+```bash
+sudo apt-get update && sudo apt-get install -y libnspr4 libnss3 libasound2t64
+```
+
+Alternatively, install the full Playwright Chromium system dependency set
+directly using the local Playwright binary (without running `pnpm` under
+`sudo`):
+
+```bash
+sudo ./web/node_modules/.bin/playwright install-deps chromium
+```
+
+Do not modify Docker Desktop or WSL settings automatically when diagnosing a
+missing library or stopped daemon.
+
+### Test commands and reset safety
+
+All Playwright projects run serialized (`workers: 1`, `retries: 0`) against
+strict loopback `http://127.0.0.1:8000/` with `trace`, `screenshot`, and
+`video` disabled by default. Every mutating test verifies managed-demo
+ownership labels, port isolation, `AGENT_MODE=stub`, `ARTIFACT_BACKEND=local`,
+worker readiness, and zero active/queued/claimed jobs before resetting or
+creating investigations.
+
+```bash
+# Typecheck production frontend and browser tests separately (strict)
+pnpm --dir web typecheck
+pnpm --dir web typecheck:e2e
+
+# Discover all browser tests without contacting Docker or the browser
+pnpm --dir web test:e2e:list
+
+# Safe default: non-destructive smoke check (does NOT reset or delete history)
+pnpm --dir web test:e2e
+
+# Full suite: explicitly enables isolated managed-demo reset (E2E_ALLOW_RESET=1)
+pnpm --dir web test:e2e:reset
+
+# Optional: capture private diagnostic screenshots under ignored .cache/browser-evidence/
+E2E_CAPTURE_SCREENSHOTS=1 pnpm --dir web test:e2e:reset
+```
+
+The `acceptance` and `async-regressions` projects refuse to run without
+`E2E_ALLOW_RESET=1`, so an ordinary Playwright invocation never destroys
+existing investigation history, QA databases on port `55432`, or unrelated
+Docker resources.
+
+| Project | Coverage |
+| --- | --- |
+| `smoke` | Loopback target, ownership, scripted mode, worker readiness, auth shell, keyboard navigation, and responsive checks (`1366×768` and `1440×900`). |
+| `acceptance` | Full approval flow (`config_seq 1 → 2`, 1 operation, 1 verification, canonical JSON and Markdown export, reload and fresh-context persistence), rejection flow (`diagnosed` / `proposal_rejected`, `config_seq 1`, 0 operations/verifications, deduplicated terminal Markdown export), and reset + repeat approval with fresh generated IDs. |
+| `async-regressions` | Controlled Playwright route delays verifying stale start, clarification, and approval/rejection responses cannot corrupt a new session, clear a new credential, repopulate history, or leak stale conflicts after switching runs or returning to a prior run. |
+
+Raw diagnostic screenshots, downloads, and test output stay under ignored
+`.cache/browser-evidence/` (also excluded in `.dockerignore`). Playwright
+`1.66` matcher failures attach ARIA snapshots containing password input values
+inside `error-context.md`; `web/playwright.config.ts` sets
+`PLAYWRIGHT_NO_COPY_PROMPT=1` to disable fallback page snapshots, and
+`unlockConsole()` uses `waitFor()` instead of `expect()` matchers while the
+credential input is mounted and scrubs the input on failure. Inspect generated
+artifacts before sharing to confirm no operator credentials appear.
+
+### Browser test troubleshooting
+
+| Symptom | Cause and recovery |
+| --- | --- |
+| `libnspr4.so: cannot open shared object file` | Ubuntu/WSL Chromium shared libraries are missing. Install `libnspr4 libnss3 libasound2t64` or run `sudo ./web/node_modules/.bin/playwright install-deps chromium`. |
+| `Refusing destructive managed-demo reset without E2E_ALLOW_RESET=1` | An `acceptance` or `async-regressions` test was invoked without opting into reset. Use `pnpm --dir web test:e2e` for non-destructive checks or `pnpm --dir web test:e2e:reset` to reset only `api-debugger-managed-demo`. |
+| `Managed demo is not ready` / `worker_ready_event_missing` | Start or inspect the managed stack with `./scripts/demo.sh up` and `./scripts/demo.sh status`. |
+| `Refusing reset: active work detected` | Let queued/claimed work finish before retrying, or follow the [confirmed-stop recovery procedure](local-development.md#recover-a-stopped-local-worker) for a stopped worker claim. |
+| `Refusing non-managed-demo target URL` | `E2E_BASE_URL` must be `http://127.0.0.1:8000`. Do not point browser reset tests at remote hosts or QA stacks. |

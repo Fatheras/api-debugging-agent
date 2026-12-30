@@ -228,11 +228,15 @@ export function buildMarkdownReport(
       "- Verification scope: `resolved_verified` reflects passing saved-config and healthy-regression checks on the seeded fixture; semantic diagnosis support is evaluated offline.",
     );
   } else if (report.status === "diagnosed") {
-    lines.push(
-      proposal?.approval?.decision === "rejected"
-        ? "- No configuration change was applied and no post-apply verification was performed (proposal rejected)."
-        : "- No configuration change was applied and no post-apply verification was performed.",
-    );
+    if (proposal?.approval?.decision === "rejected") {
+      lines.push(
+        "- Outcome status: Terminal (`diagnosed` / `proposal_rejected`); diagnosis and evidence are preserved for review.",
+      );
+    } else {
+      lines.push(
+        `- Outcome status: Terminal (\`diagnosed\` / \`${report.terminal_reason}\`); diagnosis and evidence are preserved.`,
+      );
+    }
   } else if (report.status === "unresolved") {
     lines.push(
       `- Unresolved outcome (\`${report.terminal_reason}\`): check operation, post-apply verification, or restore details before retrying.`,

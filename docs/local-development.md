@@ -787,7 +787,10 @@ operator attention when its spent allowance cannot be established.
 For the isolated one-command stub demo (`api-debugger-managed-demo`, PostgreSQL
 internal to Compose, persistent `down`/`up`, safe `reset`), use
 `./scripts/demo.sh up` as documented in [README.md](../README.md#local-quickstart)
-and [docs/demo.md](demo.md#managed-demo-lifecycle-and-troubleshooting). The
+and [docs/demo.md](demo.md#managed-demo-lifecycle-and-troubleshooting). For
+Playwright browser end-to-end tests against the production console (separate
+from `./scripts/verify.sh offline`), see
+[docs/demo.md](demo.md#browser-end-to-end-verification-and-rehearsal). The
 manual commands below bind PostgreSQL on `127.0.0.1:55432` and are separate
 from the managed demo and QA Compose projects.
 

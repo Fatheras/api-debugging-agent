@@ -167,7 +167,7 @@ export function TrialLegsGrid({
                     <dd className="mono">{leg.checks.event_consumed ? "yes" : "no"}</dd>
                   </div>
                 ) : null}
-                <div>
+                <div className="trial-leg-fact-wide">
                   <dt>Topics</dt>
                   <dd className="mono wrap-anywhere">
                     {leg.checks.received_topics.length > 0 ? leg.checks.received_topics.join(", ") : "none"}

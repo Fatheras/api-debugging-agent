@@ -980,6 +980,7 @@ def test_compose_override_and_dockerignore_isolation():
         assert demo_yaml["services"][svc]["image"] == IMAGE
     ignored = {line.strip() for line in DOCKERIGNORE.read_text(encoding="utf-8").splitlines() if line.strip() and not line.startswith("#")}
     assert "local-planning/" in ignored
+    assert ".cache/browser-evidence/" in ignored
     assert ".cache/evaluations/" in ignored
     assert ".cache/portfolio/" in ignored
     assert ".cache/preflight-artifacts/" in ignored

@@ -67,7 +67,7 @@ export function RunChecksTable({ rows }: RunChecksTableProps) {
                 <td>{boolBadge(checks.record_values)}</td>
                 <td>{boolBadge(checks.event_delivered)}</td>
                 <td>{boolBadge(checks.event_consumed)}</td>
-                <td className="mono wrap-anywhere">
+                <td className="mono nowrap">
                   {checks.received_topics.length > 0 ? checks.received_topics.join(", ") : "—"}
                 </td>
                 <td className="mono tabular">{checks.http_responses}</td>
