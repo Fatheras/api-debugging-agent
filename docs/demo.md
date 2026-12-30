@@ -159,6 +159,11 @@ pnpm --dir web test:e2e
 # Full suite: explicitly enables isolated managed-demo reset (E2E_ALLOW_RESET=1)
 pnpm --dir web test:e2e:reset
 
+# Shared verification entry points (validates E2E_ALLOW_RESET=1 and Chromium first,
+# runs typecheck:e2e and recorder regression tests, then runs test:e2e:reset)
+E2E_ALLOW_RESET=1 ./scripts/verify.sh browser
+E2E_ALLOW_RESET=1 CHECKPOINT_DATABASE_URL=postgresql://checkpoint:checkpoint-local@127.0.0.1:55432/checkpoint_probe ./scripts/verify.sh all
+
 # Optional: capture private diagnostic screenshots under ignored .cache/browser-evidence/
 E2E_CAPTURE_SCREENSHOTS=1 pnpm --dir web test:e2e:reset
 ```

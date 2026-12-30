@@ -84,8 +84,15 @@ for `uv run`, and exits nonzero on the first failed check. It runs:
 
 Note that `uv run --offline` only prevents `uv` from accessing the network; it
 does not guarantee application-level network isolation if you invoke other
-commands or live modes. The `offline`, `integration`, and `eval` modes are
-implemented; unsupported modes (`all`, etc.) exit nonzero.
+commands or live modes. The `offline`, `integration`, `eval`, `browser`, and
+`all` modes are implemented. The configured `pyrightconfig.json` covers 9
+project entries (`config.py`, `local_checks.py`, `preflight.py`, `cli.py`,
+`lab`, `schema_bridge.py`, `execution_database.py`, `durable_execution.py`,
+and `review_cli.py`); `offline` mode runs that configured project plus the
+explicit check of `src/api_debugger/config.py`,
+`src/api_debugger/investigation_trial.py`, and
+`tests/integration/test_reference_repairs.py`. Modules outside those entries
+are not covered by `pyrightconfig.json`.
 
 ## Shared integration verification
 
@@ -135,8 +142,8 @@ exact `actions/cache` key derived from
 before caching; `./scripts/verify.sh integration` still verifies checksums on
 every hit or miss.
 
-Git whitespace checks (offline mode only) stay strictly read-only and never
-stage, commit, or switch branches:
+Git whitespace checks (supported in `offline` and `all` modes) stay strictly
+read-only and never stage, commit, or switch branches:
 
 - By default locally, the script inspects unstaged changes, staged changes, and
   untracked non-ignored regular files (symlinks are skipped and noted). If all
@@ -156,6 +163,111 @@ stage, commit, or switch branches:
 
 `.github/workflows/deployment.yml` remains separate for Terraform, Helm, and
 manual image release checks.
+
+## Shared browser verification
+
+After provisioning frontend dependencies and Chromium once (see
+[Browser end-to-end verification and rehearsal](demo.md#browser-end-to-end-verification-and-rehearsal)),
+run the complete browser acceptance suite through the shared script with
+explicit destructive-test authorization:
+
+```bash
+E2E_ALLOW_RESET=1 ./scripts/verify.sh browser
+```
+
+This command resets **only** the recognized `api-debugger-managed-demo`
+database (never QA databases on port `55432` or unrelated Docker resources). It
+refuses unset, empty, or invalid `E2E_ALLOW_RESET` values (only exact `1` is
+accepted) and rejects any `E2E_BASE_URL` other than `http://127.0.0.1:8000`
+before starting work or invoking `pnpm --dir web test:e2e:reset`.
+
+Prerequisites: `uv`, Node.js 24, `pnpm` 12.23.0, frozen `web/node_modules`,
+Playwright Chromium (plus required system libraries on Ubuntu/WSL), Docker with
+Compose v2.24.4+, `jq`, `curl`, and `flock`. `uv` is required even when a
+managed demo is already running because `test:e2e:reset` invokes
+`scripts/demo.sh reset`, which checks the Python environment and embedding
+cache and rebuilds `api-debugger:managed-demo`. On cold or incomplete
+environments, `scripts/demo.sh up`/`reset` may download Python dependencies,
+checksummed embedding artifacts, or Docker base layers; `verify.sh` itself
+never installs Chromium or system packages, and `offline` mode remains
+network-independent once dependencies are installed. It runs:
+
+1. Playwright and Chromium prerequisite check (verifies `web/node_modules` and
+   that Chromium exists and launches headless cleanly)
+2. `pnpm --dir web typecheck:e2e`
+3. `node --test web/e2e/capture-media.test.mjs` (recorder regression tests;
+   executed here rather than `offline` mode because `capture-media.mjs` imports
+   `@playwright/test` and exercises Playwright's bundled `ffmpeg-linux`)
+4. Managed-demo lifecycle check via `./scripts/demo.sh status` in an isolated
+   environment:
+   - Exit `0` (already ready): reuses the existing verified managed demo and
+     leaves it running after verification.
+   - Exit `3` (absent): runs `./scripts/demo.sh up` with a private startup
+     outcome file (`DEMO_STARTUP_OUTCOME_FILE`). Only when `demo.sh up`
+     succeeds after confirming absence under its exclusive `lifecycle.lock`
+     does `verify.sh` claim teardown ownership and run `./scripts/demo.sh down`
+     (before printing final success, or during failure/interruption cleanup,
+     preserving the volume and caches). Concurrent startups or pre-existing
+     reused resources are left running, and failed or partial startups are left
+     intact for explicit inspection (`./scripts/demo.sh status`) rather than
+     torn down automatically.
+   - Exit `1` (stopped, unhealthy, stale image, or ownership/port conflict):
+     fails closed with recovery instructions and never auto-resets or overwrites
+     pre-existing resources.
+5. `pnpm --dir web test:e2e:reset` (`smoke`, `acceptance`, and
+   `async-regressions` projects; serialized, `retries: 0`)
+
+For a **non-destructive** smoke check that never resets demo history, run
+`pnpm --dir web test:e2e` directly against a running managed demo. For common
+prerequisite and recovery actions:
+
+- Missing `web/node_modules`: `pnpm --dir web install --frozen-lockfile`
+- Missing Chromium binary: `pnpm --dir web exec playwright install chromium`
+- Missing Ubuntu/WSL Chromium libraries:
+  `sudo apt-get update && sudo apt-get install -y libnspr4 libnss3 libasound2t64`
+  (or `sudo ./web/node_modules/.bin/playwright install-deps chromium`)
+- Stale demo image (`worker_image_mismatch`): inspect `./scripts/demo.sh status`,
+  confirm no active work remains, then run `./scripts/demo.sh reset` manually
+- Stopped pre-existing demo: start explicitly with `./scripts/demo.sh up`
+- Ownership or port conflicts: resolve manually without running broad Docker
+  cleanup or stopping QA PostgreSQL on port `55432`
+
+## Shared full local gate (`all`)
+
+To execute the complete deterministic local quality gate (no cloud credentials
+or paid inference), pass both `E2E_ALLOW_RESET=1` and a running disposable
+loopback PostgreSQL 16 + `pgvector` URL via `CHECKPOINT_DATABASE_URL`:
+
+```bash
+E2E_ALLOW_RESET=1 \
+CHECKPOINT_DATABASE_URL=postgresql://checkpoint:checkpoint-local@127.0.0.1:55432/checkpoint_probe \
+  ./scripts/verify.sh all
+```
+
+`all` validates `--diff-*` options, `E2E_ALLOW_RESET=1`, and `E2E_BASE_URL`
+(if set), checks that `CHECKPOINT_DATABASE_URL` is set and non-empty (full URL
+validation, loopback connectivity, PostgreSQL 16, `pgvector`, and privilege
+checks run during `integration` and `eval`), resolves relative paths
+(`EMBEDDING_MODEL_PATH`, `EMBEDDING_ARTIFACT_MANIFEST`, `EVAL_OUTPUT_DIR`), and
+checks required CLI tools before starting work. It then runs the same underlying
+stage functions in order, failing fast and reporting the failing stage:
+
+1. `offline` (receives `--diff-*` / `VERIFY_DIFF_*` options; requires no Docker,
+   PostgreSQL, browser, or network)
+2. `integration` (isolated environment with `CHECKPOINT_DATABASE_URL` and
+   verified embedding cache)
+3. `eval` (isolated environment; writes artifacts, summaries, and logs to a
+   fresh `.cache/evaluations/eval-gate-*` directory or `EVAL_OUTPUT_DIR`)
+4. `browser` (isolated environment stripping QA, evaluation, cloud, Compose, and
+   `E2E_CAPTURE_SCREENSHOTS` variables so nothing can redirect the demo)
+
+| Mode | Offline | Docker & PostgreSQL | Chromium | Resets managed demo |
+| --- | :---: | :---: | :---: | :---: |
+| `offline` | Yes | No | No | No |
+| `integration` | No | Disposable loopback PG 16 | No | No |
+| `eval` | No | Disposable loopback PG 16 | No | No |
+| `browser` | No | Managed demo Compose stack | Yes | Yes (`E2E_ALLOW_RESET=1`) |
+| `all` | No | Disposable PG 16 + demo stack | Yes | Yes (`E2E_ALLOW_RESET=1`) |
 
 ## Shared evaluation verification
 

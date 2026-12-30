@@ -1532,3 +1532,53 @@ def test_credential_redaction_on_bootstrap_failure_and_missing_state_refusal(tmp
     assert res2.returncode == 1
     assert "state.json" in res2.stderr
     _assert_no_secrets(res2.stdout + res2.stderr)
+
+
+def test_up_records_startup_ownership_outcome_accurately(tmp_path):
+    # 1. Absent -> successful startup writes started_from_absent.
+    repo_new, bin_new, _, _ = _setup_harness(tmp_path / "new", with_stack=False)
+    out_new = tmp_path / "new.outcome"
+    out_new.write_text("", encoding="utf-8")
+    res_new = _run_demo(repo_new, bin_new, "up", extra_env={"DEMO_STARTUP_OUTCOME_FILE": str(out_new)})
+    assert res_new.returncode == 0, res_new.stdout + res_new.stderr
+    assert out_new.read_text(encoding="utf-8").strip() == "started_from_absent"
+
+    # 2. Pre-existing ready demo writes reused_existing.
+    repo_reuse, bin_reuse, _, _ = _setup_harness(tmp_path / "reuse", with_stack=True)
+    _write_state(repo_reuse)
+    out_reuse = tmp_path / "reuse.outcome"
+    out_reuse.write_text("", encoding="utf-8")
+    res_reuse = _run_demo(repo_reuse, bin_reuse, "up", extra_env={"DEMO_STARTUP_OUTCOME_FILE": str(out_reuse)})
+    assert res_reuse.returncode == 0, res_reuse.stdout + res_reuse.stderr
+    assert out_reuse.read_text(encoding="utf-8").strip() == "reused_existing"
+
+    # 3. Lock conflict leaves outcome file empty.
+    repo_lock, bin_lock, _, _ = _setup_harness(tmp_path / "lock", with_stack=False)
+    out_lock = tmp_path / "lock.outcome"
+    out_lock.write_text("", encoding="utf-8")
+    lock_path = repo_lock / ".cache" / "managed-demo" / "lifecycle.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("w", encoding="utf-8") as lock_fh:
+        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        res_lock = _run_demo(repo_lock, bin_lock, "up", extra_env={"DEMO_STARTUP_OUTCOME_FILE": str(out_lock)})
+        assert res_lock.returncode == 1
+        assert "already running" in res_lock.stderr
+    assert out_lock.read_text(encoding="utf-8") == ""
+
+    # 4. Partial startup failure after beginning from absent records starting_from_absent (never started_from_absent).
+    repo_part, bin_part, state_part, _ = _setup_harness(tmp_path / "partial", with_stack=False)
+    _update_state(state_part, lambda s: s.update({"bootstrap_fail": "docs-index"}))
+    out_part = tmp_path / "partial.outcome"
+    out_part.write_text("", encoding="utf-8")
+    res_part = _run_demo(repo_part, bin_part, "up", extra_env={"DEMO_STARTUP_OUTCOME_FILE": str(out_part)})
+    assert res_part.returncode == 1
+    assert out_part.read_text(encoding="utf-8").strip() == "starting_from_absent"
+
+    # 5. Symlink outcome path is ignored without modifying its target.
+    target = tmp_path / "target.txt"
+    target.write_text("preserve\n", encoding="utf-8")
+    sym = tmp_path / "sym.outcome"
+    sym.symlink_to(target)
+    res_sym = _run_demo(repo_reuse, bin_reuse, "up", extra_env={"DEMO_STARTUP_OUTCOME_FILE": str(sym)})
+    assert res_sym.returncode == 0, res_sym.stdout + res_sym.stderr
+    assert target.read_text(encoding="utf-8") == "preserve\n"

@@ -1638,6 +1638,18 @@ Lifecycle commands:
 EOF
 }
 
+# Optionally record cmd_up's ownership outcome to an existing caller-owned
+# regular file (never a symlink) so callers like scripts/verify.sh know whether
+# this invocation created the stack from an absent state under lifecycle.lock.
+record_startup_outcome() {
+  local outcome=$1
+  [[ -n ${DEMO_STARTUP_OUTCOME_FILE+x} && -n $DEMO_STARTUP_OUTCOME_FILE ]] || return 0
+  if [[ -L $DEMO_STARTUP_OUTCOME_FILE || ! -f $DEMO_STARTUP_OUTCOME_FILE || ! -O $DEMO_STARTUP_OUTCOME_FILE ]]; then
+    return 0
+  fi
+  printf '%s\n' "$outcome" >"$DEMO_STARTUP_OUTCOME_FILE" 2>/dev/null || true
+}
+
 cmd_up() {
   require_tool flock
   require_tool jq
@@ -1655,6 +1667,11 @@ cmd_up() {
   fi
   check_api_port_available "$api_id"
 
+  local was_absent=0
+  if (( ${#OWNED_CONTAINER_IDS[@]} == 0 && VOLUME_EXISTS == 0 && NETWORK_EXISTS == 0 )); then
+    was_absent=1
+  fi
+
   local already_ready=0
   if check_running_services_already_healthy; then
     already_ready=1
@@ -1665,9 +1682,16 @@ cmd_up() {
   init_state_file
 
   if (( already_ready )); then
+    record_startup_outcome "reused_existing"
     log "Existing demo services are healthy and match the verified state (leaving running containers untouched)."
     print_ready_summary
     return 0
+  fi
+
+  if (( was_absent )); then
+    record_startup_outcome "starting_from_absent"
+  else
+    record_startup_outcome "preexisting_resources"
   fi
 
   build_demo_image_if_needed 0
@@ -1690,6 +1714,9 @@ cmd_up() {
   wait_for_full_readiness "$image_id"
 
   print_ready_summary
+  if (( was_absent )); then
+    record_startup_outcome "started_from_absent"
+  fi
 }
 
 cmd_status() {
