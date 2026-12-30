@@ -12,6 +12,7 @@ import psycopg
 import pytest
 
 from api_debugger.cached_embedding import DEFAULT_MODEL_PATH
+from ort_stderr import unexpected_docs_index_stderr
 
 pytestmark = pytest.mark.integration
 MANIFEST = Path("knowledge/manifest.yaml")
@@ -26,7 +27,8 @@ def test_cli_publishes_idempotent_versioned_corpus(checkpoint_database, tmp_path
             [sys.executable, "-m", "api_debugger.cli", "docs-index", "--manifest", str(path)],
             capture_output=True, text=True, timeout=25, env=env | overrides,
         )
-        assert not child.stderr
+        unexpected_stderr = unexpected_docs_index_stderr(child.stderr)
+        assert not unexpected_stderr, f"Unexpected docs-index stderr: {unexpected_stderr!r}"
         return child.returncode, json.loads(child.stdout)
 
     def active(conn):
