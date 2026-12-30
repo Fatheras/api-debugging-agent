@@ -299,7 +299,14 @@ export function TimelineView({
           </div>
         ) : null}
 
-        {run.summary ? <p className="summary-text">{run.summary}</p> : null}
+        {run.summary &&
+        !(
+          run.status === "clarification_required" &&
+          run.clarification &&
+          run.summary.trim() === run.clarification.question.trim()
+        ) ? (
+          <p className="summary-text">{run.summary}</p>
+        ) : null}
 
         {run.status === "recovery_required" ? (
           <div className="alert alert-danger" role="alert">

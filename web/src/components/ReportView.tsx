@@ -10,6 +10,7 @@ import {
   formatSequenceTransition,
   formatTimestamp,
   shortHash,
+  shortRef,
 } from "../format";
 import { buildMarkdownReport, triggerFileDownload } from "../reportExport";
 import type {
@@ -308,8 +309,9 @@ export function ReportView({
               {investigation.counters.trial_http_attempts}
             </dd>
             <span className="muted small">
-              Cost reserved / charged: {formatCostUsd(investigation.counters.estimated_cost_reserved_usd)} /{" "}
-              {formatCostUsd(investigation.counters.estimated_cost_charged_usd)}
+              Cost reserved / charged:{" "}
+              <span className="nowrap">{formatCostUsd(investigation.counters.estimated_cost_reserved_usd)}</span> /{" "}
+              <span className="nowrap">{formatCostUsd(investigation.counters.estimated_cost_charged_usd)}</span>
             </span>
           </div>
           <div className="metric-box">
@@ -401,16 +403,20 @@ export function ReportView({
               <div className="verif-ref-strip">
                 <div>
                   <span className="muted small">Operation ref</span>
-                  <div className="mono small wrap-anywhere">{proposal.verification.operation_id}</div>
+                  <div className="mono small nowrap" title={proposal.verification.operation_id}>
+                    {shortRef(proposal.verification.operation_id, 12, 6)}
+                  </div>
                 </div>
                 <div>
                   <span className="muted small">Verification ref</span>
-                  <div className="mono small wrap-anywhere">{proposal.verification.verification_ref}</div>
+                  <div className="mono small nowrap" title={proposal.verification.verification_ref}>
+                    {shortRef(proposal.verification.verification_ref, 14, 6)}
+                  </div>
                 </div>
                 <div>
                   <span className="muted small">Verified revision</span>
-                  <div className="mono small wrap-anywhere" title={proposal.verification.verified_revision}>
-                    {shortHash(proposal.verification.verified_revision, 16)}
+                  <div className="mono small nowrap" title={proposal.verification.verified_revision}>
+                    {shortRef(proposal.verification.verified_revision, 12, 6)}
                   </div>
                 </div>
                 <div>
@@ -467,6 +473,14 @@ export function ReportView({
                     ]}
                   />
                   <dl className="id-grid small" style={{ marginTop: "0.75rem" }}>
+                    <div>
+                      <dt>Operation ref</dt>
+                      <dd className="mono wrap-anywhere">{proposal.verification.operation_id}</dd>
+                    </div>
+                    <div>
+                      <dt>Verification ref</dt>
+                      <dd className="mono wrap-anywhere">{proposal.verification.verification_ref}</dd>
+                    </div>
                     <div>
                       <dt>Baseline revision</dt>
                       <dd className="mono wrap-anywhere">{ctx.baseline_revision ?? "—"}</dd>

@@ -821,6 +821,13 @@ export function shortHash(value: string | null | undefined, length = 12): string
   return value.length <= length ? value : `${value.slice(0, length)}…`;
 }
 
+export function shortRef(value: string | null | undefined, head = 14, tail = 6): string {
+  if (!value) {
+    return "—";
+  }
+  return value.length <= head + tail + 1 ? value : `${value.slice(0, head)}…${value.slice(-tail)}`;
+}
+
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
