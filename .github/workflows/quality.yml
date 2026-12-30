@@ -148,3 +148,45 @@ jobs:
           EMBEDDING_ARTIFACT_MANIFEST: knowledge/embedding-manifest.json
           EMBEDDING_MODEL_PATH: .cache/embedding-model
         run: ./scripts/verify.sh eval
+
+  browser-quality:
+    name: Browser acceptance quality
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          version: '0.13.8'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Provision Python dependencies
+        run: |
+          uv python install 3.13.18
+          uv sync --frozen
+          uv run --offline --no-sync --frozen python --version
+      - name: Provision web dependencies
+        run: |
+          npm install --global pnpm@12.23.0
+          pnpm --dir web install --frozen-lockfile
+          pnpm --version
+      - name: Provision Playwright Chromium and system libraries
+        run: pnpm --dir web exec playwright install --with-deps chromium
+      - name: Restore cached embedding artifacts
+        id: embedding-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: .cache/embedding-model
+          key: embedding-model-${{ runner.os }}-${{ hashFiles('knowledge/embedding-manifest.json') }}
+      - name: Provision embedding artifacts on cache miss
+        if: steps.embedding-cache.outputs.cache-hit != 'true'
+        run: |
+          uv run --frozen --no-sync python scripts/cache_embedding_model.py
+          rm -rf -- .cache/embedding-model/.cache
+      - name: Run browser acceptance quality gate
+        env:
+          E2E_ALLOW_RESET: '1'
+        run: ./scripts/verify.sh browser

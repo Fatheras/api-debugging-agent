@@ -133,7 +133,7 @@ integration test fixtures create, initialize, and drop temporary
 
 The `integration-quality` job in
 [`.github/workflows/quality.yml`](../.github/workflows/quality.yml) runs this
-same command independently alongside `build-and-offline-quality`, using the
+same command independently alongside the other quality jobs, using the
 digest-pinned `pgvector/pgvector:pg16` image from `compose.yaml`, disposable
 CI-only credentials, loopback port binding `'127.0.0.1:55432:5432'`, and an
 exact `actions/cache` key derived from
@@ -268,6 +268,63 @@ stage functions in order, failing fast and reporting the failing stage:
 | `eval` | No | Disposable loopback PG 16 | No | No |
 | `browser` | No | Managed demo Compose stack | Yes | Yes (`E2E_ALLOW_RESET=1`) |
 | `all` | No | Disposable PG 16 + demo stack | Yes | Yes (`E2E_ALLOW_RESET=1`) |
+
+## GitHub Actions quality workflow
+
+[`.github/workflows/quality.yml`](../.github/workflows/quality.yml) runs four
+independent jobs with `permissions: contents: read` on pull requests and pushes
+to `main` (all actions pinned to full commit SHAs, checkout credentials
+disabled, no cloud secrets, no artifact uploads, and no live provider calls).
+`./scripts/verify.sh all` is the combined local equivalent; it is not run as a
+fifth CI job.
+
+| Hosted job (`quality.yml`) | Timeout | Local equivalent | Dependencies & services | Mode / determinism | Resets managed demo |
+| --- | ---: | --- | --- | --- | :---: |
+| `build-and-offline-quality` | 10 min | `./scripts/verify.sh offline` | Python 3.13.18 (`uv 0.13.8`), Node.js 24 (`pnpm 12.23.0`), full Git history | Offline deterministic (no DB/browser/network after install) | No |
+| `integration-quality` | 20 min | `CHECKPOINT_DATABASE_URL=... ./scripts/verify.sh integration` | Python, Node.js/pnpm, disposable PG 16 + `pgvector` on `127.0.0.1:55432`, embedding cache | Stubbed Gemini; real loopback DB/HTTP/MCP and CPU embeddings | No |
+| `evaluation-quality` | 20 min | `CHECKPOINT_DATABASE_URL=... ./scripts/verify.sh eval` | Python only, disposable PG 16 + `pgvector` on `127.0.0.1:55432`, embedding cache | Deterministic stub (`--stub`); isolated disposable DBs | No |
+| `browser-quality` | 30 min | `E2E_ALLOW_RESET=1 ./scripts/verify.sh browser` | Python, Node.js/pnpm, Playwright Chromium + system deps (bundled FFmpeg), embedding cache, runner Docker/Compose (internal demo PG only) | Scripted stub (`AGENT_MODE=stub`); real managed demo stack | Yes (`E2E_ALLOW_RESET=1`) |
+
+- **Embedding integrity:** `integration-quality`, `evaluation-quality`, and
+  `browser-quality` share the exact `actions/cache` key derived from
+  `hashFiles('knowledge/embedding-manifest.json')` (no `restore-keys`), remove
+  `.cache/embedding-model/.cache` after cache-miss downloads via
+  `scripts/cache_embedding_model.py`, and verify SHA-256 checksums before use.
+  In `integration` and `eval`, `./scripts/verify.sh` fails on any missing or
+  corrupted artifact. In `browser-quality`, `scripts/demo.sh up` fails closed
+  on corrupt caches, downloads and checksum-verifies missing artifacts, and
+  re-verifies the cache inside the `Dockerfile` image build (`.dockerignore`
+  excludes `.cache/embedding-model/.cache/`, credentials, demo state, and
+  browser evidence while retaining `.cache/embedding-model/`).
+- **Clean-runner browser lifecycle:** `browser-quality` provisions Chromium and
+  required Ubuntu 24.04 system libraries via
+  `pnpm --dir web exec playwright install --with-deps chromium` (using the
+  repository's pinned `@playwright/test` version, including Playwright's
+  bundled FFmpeg required by `web/e2e/capture-media.test.mjs`) and runs
+  `./scripts/verify.sh browser` with `E2E_ALLOW_RESET: '1'` scoped to that
+  step only. On a clean runner, `scripts/demo.sh status` reports absent (exit
+  `3`), `scripts/demo.sh up` builds and starts the isolated
+  `api-debugger-managed-demo` stack (keeping PostgreSQL internal rather than
+  publishing port `55432`, restricting the console to `http://127.0.0.1:8000`),
+  establishes startup ownership under `lifecycle.lock`, verifies readiness,
+  runs the recorder regressions and serialized Playwright suite (`retries: 0`),
+  and tears down via `scripts/demo.sh down` before reporting success. Do not
+  pre-start the managed demo in a separate step. Note that hosted execution of
+  the new `browser-quality` job has **not** run yet and will only be verified
+  after the change is pushed.
+- **Reproducing browser failures locally:** Run
+  `E2E_ALLOW_RESET=1 ./scripts/verify.sh browser` (destroys only
+  `api-debugger-managed-demo` history, never QA databases on port `55432`). For
+  a non-destructive check against an already running demo, run
+  `pnpm --dir web test:e2e`. To inspect failures without uploading raw browser
+  traces or screenshots in CI, rely on the sanitized console output or rerun
+  locally with `E2E_CAPTURE_SCREENSHOTS=1 pnpm --dir web test:e2e:reset` (writes
+  only to ignored `.cache/browser-evidence/`).
+- **Outside `quality.yml`:** Terraform validation, Helm linting/rendering,
+  deployment config tests, and manual container image builds/releases remain in
+  [`.github/workflows/deployment.yml`](../.github/workflows/deployment.yml).
+  Live Gemini/Vertex AI inference, cloud deployments, human grading, and raw
+  report/trace artifact uploads are excluded from `quality.yml`.
 
 ## Shared evaluation verification
 
@@ -753,8 +810,9 @@ writing; each file is replaced atomically on its own (best-effort cleanup on
 write failure, not a multi-file transaction). If integrity or semantic
 validation fails, the checker keeps its nonzero exit status and writes clearly
 labeled `failed` summaries with sanitized actionable criteria and no passing
-benchmark tables. Evaluation CI automation (`./scripts/verify.sh eval` and
-workflow wiring) follows separately.
+benchmark tables. For the automated evaluation gate wired into
+[`.github/workflows/quality.yml`](../.github/workflows/quality.yml), see
+[Shared evaluation verification](#shared-evaluation-verification).
 
 ## Review, approve, and apply a tested candidate
 

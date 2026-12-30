@@ -1076,6 +1076,7 @@ def test_verify_integration_rejects_missing_and_corrupt_embedding_cache(tmp_path
 def test_quality_workflow_uses_pinned_actions_min_permissions_and_shared_script():
     quality_text = QUALITY_WORKFLOW.read_text(encoding="utf-8")
     deployment_text = DEPLOYMENT_WORKFLOW.read_text(encoding="utf-8")
+    deployment_workflow = yaml.safe_load(deployment_text)
     compose_data = yaml.safe_load(COMPOSE_FILE.read_text(encoding="utf-8"))
     workflow = yaml.safe_load(quality_text)
 
@@ -1086,25 +1087,36 @@ def test_quality_workflow_uses_pinned_actions_min_permissions_and_shared_script(
 
     assert workflow["permissions"] == {"contents": "read"}
     assert workflow["defaults"] == {"run": {"shell": "bash"}}
+    assert "env" not in workflow
 
     assert list(workflow["jobs"].keys()) == [
         "build-and-offline-quality",
         "integration-quality",
         "evaluation-quality",
+        "browser-quality",
     ]
 
-    # Both jobs stay independently executable (no `needs:` dependency) with read-only permissions.
-    for job in workflow["jobs"].values():
+    # All four jobs stay independently executable (no `needs:` dependency) with read-only permissions.
+    cache_pins: set[str] = set()
+    for job_id, job in workflow["jobs"].items():
         assert job["runs-on"] == "ubuntu-24.04"
         assert isinstance(job["timeout-minutes"], int) and 0 < job["timeout-minutes"] <= 30
         assert "permissions" not in job
         assert "needs" not in job
+        assert "continue-on-error" not in job
+        assert "E2E_ALLOW_RESET" not in (job.get("env") or {})
         for step in job["steps"]:
+            assert "continue-on-error" not in step
             if "uses" in step:
                 ref = step["uses"]
                 assert re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}", ref), ref
-                if not ref.startswith("actions/cache@"):
+                if ref.startswith("actions/cache@"):
+                    cache_pins.add(ref)
+                else:
                     assert ref in deployment_text, f"action pin {ref} should reuse deployment.yml"
+            if job_id != "browser-quality":
+                assert "E2E_ALLOW_RESET" not in (step.get("env") or {})
+    assert len(cache_pins) == 1
 
     offline_job = workflow["jobs"]["build-and-offline-quality"]
     assert "services" not in offline_job
@@ -1197,22 +1209,89 @@ def test_quality_workflow_uses_pinned_actions_min_permissions_and_shared_script(
         "EMBEDDING_MODEL_PATH": ".cache/embedding-model",
     }
 
-    # No duplicated test/type commands, secrets, cloud variables, provider settings, or Docker CLI calls.
+    browser_job = workflow["jobs"]["browser-quality"]
+    assert browser_job["name"] == "Browser acceptance quality"
+    assert 20 <= browser_job["timeout-minutes"] <= 30
+    assert "services" not in browser_job
+    browser_steps = browser_job["steps"]
+    browser_checkout = next(step for step in browser_steps if step.get("uses", "").startswith("actions/checkout@"))
+    assert browser_checkout["with"]["persist-credentials"] is False
+    browser_uv = next(step for step in browser_steps if step.get("uses", "").startswith("astral-sh/setup-uv@"))
+    assert browser_uv["with"]["version"] == "0.13.8"
+    browser_node = next(step for step in browser_steps if step.get("uses", "").startswith("actions/setup-node@"))
+    assert browser_node["with"]["node-version"] == "24"
+    browser_runs = "\n".join(step["run"] for step in browser_steps if "run" in step)
+    assert "uv python install 3.13.18" in browser_runs
+    assert "uv sync --frozen" in browser_runs
+    assert "npm install --global pnpm@12.23.0" in browser_runs
+    assert "pnpm --dir web install --frozen-lockfile" in browser_runs
+
+    pw_steps = [step for step in browser_steps if "playwright" in step.get("run", "")]
+    assert len(pw_steps) == 1
+    assert pw_steps[0]["run"] == "pnpm --dir web exec playwright install --with-deps chromium"
+
+    browser_cache = next(step for step in browser_steps if step.get("uses", "").startswith("actions/cache@"))
+    assert browser_cache["id"] == "embedding-cache"
+    assert browser_cache["with"]["path"] == ".cache/embedding-model"
+    assert "hashFiles('knowledge/embedding-manifest.json')" in browser_cache["with"]["key"]
+    assert "restore-keys" not in browser_cache["with"]
+    browser_bootstrap = next(step for step in browser_steps if "scripts/cache_embedding_model.py" in step.get("run", ""))
+    assert browser_bootstrap["if"] == "steps.embedding-cache.outputs.cache-hit != 'true'"
+    assert "rm -rf -- .cache/embedding-model/.cache" in browser_bootstrap["run"]
+
+    # Explicit reset authorization is scoped solely to the final browser verification step.
+    reset_steps = [step for step in browser_steps if "E2E_ALLOW_RESET" in (step.get("env") or {})]
+    browser_verify = browser_steps[-1]
+    assert reset_steps == [browser_verify]
+    assert browser_verify["run"] == "./scripts/verify.sh browser"
+    assert browser_verify["env"] == {"E2E_ALLOW_RESET": "1"}
+
+    # Preserve clear separation from deployment.yml.
+    deployment_triggers = deployment_workflow.get("on", deployment_workflow.get(True))
+    assert "workflow_dispatch" in deployment_triggers
+    assert "workflow_dispatch" not in triggers
+    assert "browser-quality" not in deployment_workflow["jobs"]
+    assert "./scripts/verify.sh" not in deployment_text
+    assert deployment_workflow["name"] != workflow["name"]
+
+    # No duplicated test/type/demo commands, secrets, cloud variables, provider settings,
+    # artifact uploads, publishing/deployment actions, or Docker CLI calls.
     for forbidden in (
         "secrets.",
         "vars.",
         "id-token",
+        "packages:",
+        "deployments:",
+        "pull_request_target",
+        "workflow_dispatch",
+        "terraform",
+        "helm ",
+        "infra/",
+        "deploy/chart",
+        "google-github-actions/",
         "pytest",
         "pyright",
         "eval-validate",
         "preflight",
         "docker ",
+        "demo.sh",
+        "test:e2e",
+        "capture-media",
+        "typecheck:e2e",
         "AGENT_MODE",
         "GOOGLE_",
         "GEMINI_",
         "VERTEX_",
+        "E2E_BASE_URL",
+        "E2E_CAPTURE_SCREENSHOTS",
+        "state.json",
+        "browser-evidence",
+        "playwright-report",
         "--live",
         "upload-artifact",
+        "download-artifact",
+        "continue-on-error",
+        "verify.sh all",
     ):
         assert forbidden not in quality_text
 
