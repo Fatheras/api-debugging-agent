@@ -135,7 +135,7 @@ database Jobs and private cluster rollout below.
 5. **Run the separate controlled bootstrap Jobs** (`values-bootstrap.yaml`) one
    step at a time (`db-migrate` → `docs-index` → `seed-integration`), passing
    `--set "networkPolicy.cloudSqlCidr=${SQL_PRIVATE_IP}/32"` because PSA peering
-   may allocate an IP outside `10.0.0.0/8` (for example `172.18.0.3`):
+   may allocate an IP outside `10.0.0.0/8` (for example in `172.16.0.0/12`):
    ```bash
    gcloud container clusters get-credentials "$CLUSTER_NAME" --region "$REGION" --project "$PROJECT_ID"
    kubectl create namespace api-debugger --dry-run=client -o yaml | kubectl apply -f -

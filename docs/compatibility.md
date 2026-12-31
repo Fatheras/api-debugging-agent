@@ -463,7 +463,7 @@ See the [GCP deployment lifecycle and teardown runbook](gcp-deployment.md).
 | Live Vertex worker selection, pre-claim validation, and checkpoint pinning | passed | Added `007-worker-backend.sql` (`app.runs.agent_backend`), `WorkerEnvironmentSettings.agent_mode` (`stub` default, `live`), pre-claim `LiveProbeSettings` + per-request budget admission in `WorkerRuntimeSettings` for both `worker` and `runs work-once`, backend/model/target claim & resume pinning in `claim_job` and `RunContext.agent_backend`, and `deploy/chart/values-live.yaml` (`agent.mode=live` injected only into `worker`; `api` and `mcp` startup requirements unchanged). |
 | Helm chart modes and Terraform validation | passed | `helm lint` (`Helm v3.22.1`) passed across default `values.yaml`, `values-demo.yaml`, `values-live.yaml`, and `values-bootstrap.yaml`. `helm template` rendered 12 runtime manifests each for `values-demo.yaml` (`AGENT_MODE=stub`) and `values-live.yaml` (`AGENT_MODE=live`, `gemini-3.8-flash`, `GOOGLE_CLOUD_LOCATION=global`, `PROBE_PRICING_REVISION=vertex-gemini-3.8-flash-global-2026-11-29`) with `ClusterIP` services, single `Recreate` worker, and zero `AGENT_*` env vars on `api` or `mcp`; `--set agent.mode=live` without required `agent.live.*` settings failed template validation. `terraform fmt -check -recursive infra` and `terraform validate` (`infra/bootstrap`, `infra/lab`) exited `0`. |
 | Offline checks, type check, and focused PostgreSQL 16 integration suite | passed | `UV_OFFLINE=1 uv run --frozen python -m api_debugger.cli preflight --component lab --mode deterministic`, Pyright (**0 errors, 0 warnings, 0 informations**), offline suite (**224 passed** across `tests/test_*.py` including legacy `RunContext` msgpack compatibility and incomplete live-setting refusal tests), focused integration batch (**18 passed in 176.39s** across `test_live_worker_mode.py`, `test_phase8_bootstrap.py`, `test_investigation_worker.py`, `test_worker_loop.py`, `test_console_api.py`, `test_worker_recovery.py`), and `git diff --check` exited `0`. |
-| Bounded live Vertex AI API-to-queue webhook validation probe | passed | Executed one bounded webhook run (`run-447c009177004b2985a3704685fb2539`) via `POST /api/runs` on `serve-api` (`127.0.0.1`, no Vertex env) -> `runs work-once` (`AGENT_MODE=live`, `eval/phase6-benchmark/profile-45000.sh`, ADC on `project-d27e705f-8a98-409e-89f`, `gemini-3.8-flash`, `global`, `v1`) with `serve-mcp`. Worker bound `agent_backend='live'`, made **8 Vertex AI calls** and **19 MCP calls**, recorded provider usage on all 8 responses (`prompt_token_count: 22,295`, `candidates_token_count: 468`, `thoughts_token_count: 824`, `total_token_count: 23,587`), and settled usage charges from `392,768` reserved tokens (`$0.39288`) down to **`23,587` charged tokens (`$0.02156625`)**. Run stopped cleanly before turn 9 at the **`45,000`-byte serialized input guard** (`status: "partial"`, `terminal_reason: "budget_exhausted"`, `model_error: "input_allowance_exceeded"`, `estimate: 45,099`, `limit: 45,000`), without reaching proposal approval or verification (`config_seq=1`, `customer.created`). |
+| Bounded live Vertex AI API-to-queue webhook validation probe | passed | Executed one bounded webhook run (`run-447c009177004b2985a3704685fb2539`) via `POST /api/runs` on `serve-api` (`127.0.0.1`, no Vertex env) -> `runs work-once` (`AGENT_MODE=live`, `eval/phase6-benchmark/profile-45000.sh`, ADC on `PROJECT_ID`, `gemini-3.8-flash`, `global`, `v1`) with `serve-mcp`. Worker bound `agent_backend='live'`, made **8 Vertex AI calls** and **19 MCP calls**, recorded provider usage on all 8 responses (`prompt_token_count: 22,295`, `candidates_token_count: 468`, `thoughts_token_count: 824`, `total_token_count: 23,587`), and settled usage charges from `392,768` reserved tokens (`$0.39288`) down to **`23,587` charged tokens (`$0.02156625`)**. Run stopped cleanly before turn 9 at the **`45,000`-byte serialized input guard** (`status: "partial"`, `terminal_reason: "budget_exhausted"`, `model_error: "input_allowance_exceeded"`, `estimate: 45,099`, `limit: 45,000`), without reaching proposal approval or verification (`config_seq=1`, `customer.created`). |
 | GKE Workload Identity Vertex execution, GCS artifacts, and cloud recovery | not_run | Live Vertex validation ran against local PostgreSQL 16 and host ADC; in-cluster GKE Autopilot provisioning (`terraform apply` / `helm upgrade`), `worker` Workload Identity (`roles/aiplatform.user`), Dataplane V2 `NetworkPolicy` Vertex egress, `ARTIFACT_BACKEND=gcs`, and GKE Pod recovery remain pending in the [GCP deployment guide](gcp-deployment.md#remaining-cloud-acceptance-work-phase-8-cloud-gate). |
 
 See the [GCP deployment lifecycle and teardown runbook](gcp-deployment.md).
@@ -491,11 +491,16 @@ See the [GCP deployment lifecycle and teardown runbook](gcp-deployment.md).
 
 ### Phase 8 private GKE live Vertex and GCS smoke (2026-12-02)
 
+*Note: Environment-specific identifiers (`PROJECT_ID`, `PROJECT_NUMBER`,
+`OPERATOR_CIDR`, `SQL_PRIVATE_IP`, `TF_STATE_BUCKET`, `ARTIFACTS_BUCKET`, and
+`ARTIFACT_REGISTRY_REPOSITORY`) in the historical Phase 8 records below replace
+the original environment values used when those runs executed.*
+
 | Check | Status | Recorded evidence and scope |
 | --- | --- | --- |
-| Bootstrap & lab Terraform provisioning (`infra/bootstrap/`, `infra/lab/`) | passed | Applied saved `infra/bootstrap` (`12` created, `0` changed, `0` destroyed) and migrated bootstrap state to `gs://project-d27e705f-8a98-409e-89f-api-debugger-tfstate/bootstrap/default.tfstate`; verified shared APIs keep `disable_on_destroy = false`. Applied saved `infra/lab` (`44` created: private GKE Autopilot `api-debugger-gke` in `us-central1` restricted to operator CIDR `47.183.196.26/32`, private Cloud SQL PostgreSQL 16 `api-debugger-pg16` tier `db-custom-1-3840` at private IP `172.18.0.3`, PSA peering, 4 Workload Identity GSAs, 4 Secret Manager secret containers). Fixed `infra/lab/gke.tf` after live `403` pull failure on Autopilot `ek` nodes: removed ignored `node_config` (which caused Autopilot to fall back to default Compute SA `564111056854-compute@developer.gserviceaccount.com` and reject `cluster_autoscaling` overrides with `400 Overriding Autopilot autoscaling settings is not allowed`) and added `data.google_compute_default_service_account.default` with scoped `roles/artifactregistry.reader` on repository `api-debugger` (`1` resource added in-place, zero cluster replacement). Also updated [gcp-deployment.md](gcp-deployment.md) with `--set networkPolicy.cloudSqlCidr=${SQL_PRIVATE_IP}/32` for bootstrap Jobs and in-VPC `app_runtime` role creation. |
-| Digest-pinned image push and ordered Cloud SQL bootstrap | passed | Built `linux/amd64` container from committed `e8f8ecd2fb5a793a7e22021e4a56f2f67ce8c595` (`api-debugger:e8f8ecd`), pushed to `us-central1-docker.pkg.dev/project-d27e705f-8a98-409e-89f/api-debugger/api-debugger@sha256:569d586029eb100cadb5a0342175f1d1c8b4fab25157d8e8d075ce0569214fb2`, and pinned `cloud-sql-proxy:2.14.2` to `sha256:7d2c1b6ed1b92a0320ddf5bb540164797355fcd2ba81d5990aba4262f8753ed1`. Created `db_owner_operator` and Secret Manager versions out-of-band, installed/verified `gke-gcloud-auth-plugin` (`0.5.21`), created `app_runtime` (`NOCREATEDB NOSUPERUSER NOCREATEROLE NOINHERIT`), ran `db-migrate` (`001-vector.sql`, `002..008`, `checkpoint_schema_version: 9`, non-DDL grants verified), `docs-index` (`chunk_count: 8`, `document_count: 3`, `snapshot_id: 0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d`), and `seed-integration` (`lab-demo`, `config_seq: 1`, `customer.created`), then deleted bootstrap Jobs and `api-debugger-owner-db` secret from `api-debugger`. |
-| Private live Vertex + GCS Helm deploy & seeded webhook E2E (`resolved_verified`) | passed | Deployed `api-debugger` release with `-f deploy/chart/values-live.yaml -f deploy/chart/values-gcs.yaml`, `cloud.vertexLocation=global`, `agent.live.probeInputTokenAllowance=64000`, `maxRunTokens=300000`, `maxEstimatedRunCost="0.30"`, `artifacts.bucket=project-d27e705f-8a98-409e-89f-api-debugger-artifacts`, `app.corpusSnapshotId=0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d`, and `networkPolicy.cloudSqlCidr=172.18.0.3/32` (`api`, `mcp`, `worker` `2/2 Running` behind `ClusterIP` services; accessed via `kubectl port-forward`). Worker pod verified `GOOGLE_APPLICATION_CREDENTIALS=None` with `api-debugger-worker` Workload Identity. First webhook run `run-7c946c2e7ffd4fc3beb10356e3678428` completed 2 Vertex AI turns (`3,873` tokens) and exported `v2` artifacts to GCS before stopping `partial` (`model_error: "provider_http_504"`, `config_seq=1` unchanged). Second run `run-7a182cbe105242a6bc26b2a9078fa52e` completed 6 Vertex AI turns (`prompt_token_count: 25,303`, `thoughts_token_count: 1,166`, `candidates_token_count: 717`, `total_token_count: 27,186`, `$0.02603850` charged), 11 MCP calls, and 1 trial (`trial-f9eeb51aa4f94a0ba65e0d2980ddbe98`), proposed `proposal-bcf5031ae99e410db71acbaf2252a8f2` (`[{'path': '/event_type', 'before': 'customer.created', 'after': 'customer.updated'}]`), received operator API approval (`approval-836af246593c49c8a4ce6da7cdd1b99c`), verified (`verify-263ae334c8464d859bcba078982b9ba4`, `op-5915bf59b8504b029a05ca1ade0ee90e`), advanced `lab-demo` once (`config_seq` `1` -> `2`, `a74fa0cea1e01090ab2ad7c918cc7e38f9b540a5491a669766582d524192dcb7`, `customer.updated`), and reached `status: "resolved_verified"`. |
+| Bootstrap & lab Terraform provisioning (`infra/bootstrap/`, `infra/lab/`) | passed | Applied saved `infra/bootstrap` (`12` created, `0` changed, `0` destroyed) and migrated bootstrap state to `gs://TF_STATE_BUCKET/bootstrap/default.tfstate`; verified shared APIs keep `disable_on_destroy = false`. Applied saved `infra/lab` (`44` created: private GKE Autopilot `api-debugger-gke` in `us-central1` restricted to operator CIDR `OPERATOR_CIDR`, private Cloud SQL PostgreSQL 16 `api-debugger-pg16` tier `db-custom-1-3840` at private IP `SQL_PRIVATE_IP`, PSA peering, 4 Workload Identity GSAs, 4 Secret Manager secret containers). Fixed `infra/lab/gke.tf` after live `403` pull failure on Autopilot `ek` nodes: removed ignored `node_config` (which caused Autopilot to fall back to default Compute SA `PROJECT_NUMBER-compute@developer.gserviceaccount.com` and reject `cluster_autoscaling` overrides with `400 Overriding Autopilot autoscaling settings is not allowed`) and added `data.google_compute_default_service_account.default` with scoped `roles/artifactregistry.reader` on repository `api-debugger` (`1` resource added in-place, zero cluster replacement). Also updated [gcp-deployment.md](gcp-deployment.md) with `--set networkPolicy.cloudSqlCidr=${SQL_PRIVATE_IP}/32` for bootstrap Jobs and in-VPC `app_runtime` role creation. |
+| Digest-pinned image push and ordered Cloud SQL bootstrap | passed | Built `linux/amd64` container from committed `e8f8ecd2fb5a793a7e22021e4a56f2f67ce8c595` (`api-debugger:e8f8ecd`), pushed to `ARTIFACT_REGISTRY_REPOSITORY@sha256:569d586029eb100cadb5a0342175f1d1c8b4fab25157d8e8d075ce0569214fb2` (`us-central1`), and pinned `cloud-sql-proxy:2.14.2` to `sha256:7d2c1b6ed1b92a0320ddf5bb540164797355fcd2ba81d5990aba4262f8753ed1`. Created `db_owner_operator` and Secret Manager versions out-of-band, installed/verified `gke-gcloud-auth-plugin` (`0.5.21`), created `app_runtime` (`NOCREATEDB NOSUPERUSER NOCREATEROLE NOINHERIT`), ran `db-migrate` (`001-vector.sql`, `002..008`, `checkpoint_schema_version: 9`, non-DDL grants verified), `docs-index` (`chunk_count: 8`, `document_count: 3`, `snapshot_id: 0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d`), and `seed-integration` (`lab-demo`, `config_seq: 1`, `customer.created`), then deleted bootstrap Jobs and `api-debugger-owner-db` secret from `api-debugger`. |
+| Private live Vertex + GCS Helm deploy & seeded webhook E2E (`resolved_verified`) | passed | Deployed `api-debugger` release with `-f deploy/chart/values-live.yaml -f deploy/chart/values-gcs.yaml`, `cloud.vertexLocation=global`, `agent.live.probeInputTokenAllowance=64000`, `maxRunTokens=300000`, `maxEstimatedRunCost="0.30"`, `artifacts.bucket=ARTIFACTS_BUCKET`, `app.corpusSnapshotId=0bd8bf4ab4252caff98f05d38792e9fdb61911c087cc10863886109753024b4d`, and `networkPolicy.cloudSqlCidr=${SQL_PRIVATE_IP}/32` (`api`, `mcp`, `worker` `2/2 Running` behind `ClusterIP` services; accessed via `kubectl port-forward`). Worker pod verified `GOOGLE_APPLICATION_CREDENTIALS=None` with `api-debugger-worker` Workload Identity. First webhook run `run-7c946c2e7ffd4fc3beb10356e3678428` completed 2 Vertex AI turns (`3,873` tokens) and exported `v2` artifacts to GCS before stopping `partial` (`model_error: "provider_http_504"`, `config_seq=1` unchanged). Second run `run-7a182cbe105242a6bc26b2a9078fa52e` completed 6 Vertex AI turns (`prompt_token_count: 25,303`, `thoughts_token_count: 1,166`, `candidates_token_count: 717`, `total_token_count: 27,186`, `$0.02603850` charged), 11 MCP calls, and 1 trial (`trial-f9eeb51aa4f94a0ba65e0d2980ddbe98`), proposed `proposal-bcf5031ae99e410db71acbaf2252a8f2` (`[{'path': '/event_type', 'before': 'customer.created', 'after': 'customer.updated'}]`), received operator API approval (`approval-836af246593c49c8a4ce6da7cdd1b99c`), verified (`verify-263ae334c8464d859bcba078982b9ba4`, `op-5915bf59b8504b029a05ca1ade0ee90e`), advanced `lab-demo` once (`config_seq` `1` -> `2`, `a74fa0cea1e01090ab2ad7c918cc7e38f9b540a5491a669766582d524192dcb7`, `customer.updated`), and reached `status: "resolved_verified"`. |
 | Sanitized GCS export and authorized API readback | passed | Worker published `runs/run-7a182cbe105242a6bc26b2a9078fa52e/v3/report.json` (`13,488 B`) and `13` evidence objects (`12,608 B`) under `v3/evidence/` (`app.run_exports.status = completed`, `attempts = 1`). Port-forwarded `GET /api/runs/run-7a182cbe105242a6bc26b2a9078fa52e/export` returned `200` (`sha256: f096aa11258ce849f2acec3e1d1a0928f96e3b38ec3684d4f026516bf044c252`, `report.status: resolved_verified`), `GET /api/runs/run-7a182cbe105242a6bc26b2a9078fa52e/export/evidence/870ead7ba67a73e7052da95a1176605b178d9bbbad6ee5a4b16fef27ac31c02c` returned `200` (`sha256: 22038c1a4310c1469f1190b8065055b178d9bbbad6ee5a4b16fef27ac31c02c`), and unauthenticated export requests returned `401`. |
 | Targeted deployment checks & final GKE recovery/teardown gate | passed / pending | `terraform fmt -check -recursive infra`, `terraform -chdir=infra/bootstrap validate`, `terraform -chdir=infra/lab validate`, `helm lint` (`values-demo.yaml`, `values-live.yaml` + `values-gcs.yaml`), `UV_OFFLINE=1 uv run --frozen pytest -q tests/test_deployment_configs.py tests/test_gcs_exports.py tests/test_container_paths.py` (**12 passed in 1.18s**), deterministic `preflight --component lab --mode deterministic`, and `git diff --check` exited `0`; `infra/lab/` left running (`not_run`: abrupt Pod confirmed-stop recovery `runs recover --confirm-stopped` and manual `infra/lab` teardown/recreate/restore remain for the final Phase 8 step). |
 
@@ -508,7 +513,7 @@ See the [GCP deployment lifecycle and teardown runbook](gcp-deployment.md).
 | Completed-run durability after GKE worker restart | passed | Restarted the idle deployment from Pod `api-debugger-worker-786779899c-gfvtm` to `api-debugger-worker-786779899c-6vcpv`. Authorized API reads before and after the restart returned `run-7a182cbe105242a6bc26b2a9078fa52e` as `resolved_verified`, the same GCS `v3` report SHA-256 `f096aa11258ce849f2acec3e1d1a0928f96e3b38ec3684d4f026516bf044c252`, and all 13 evidence objects with matching hashes. Unauthenticated export returned `401`. The source database still had `lab-demo` at `config_seq=2`, `customer.updated`. |
 | Interrupted-job confirmed-stop recovery in GKE | passed | Used the same deployed worker image in a one-shot stub Job with a fresh `lab-demo` events seed in disposable database `api_debugger_phase8_fault` on the private PostgreSQL instance. Hooked `_apply_approved_config_tx` as in the integration test and exited after it committed. The fault marker bound review job `483840e9-b679-4cff-8747-d0a3b7ff488e`, worker UUID `cbdac8cb-78d9-466e-8203-b56638c7d99f`, and claim `24c6089a-5483-4a0b-9038-71ea9d4d9dfa` to Pod `api-debugger-isolated-fault-d2bwk`, UID `70fda8be-c72e-4d94-86fa-22c545d09b14`. Recorded `state.terminated` for worker container `containerd://737626d754d51d3e51b658e1fb7f126b88d9848a7545e8c487e747fb9a323136` on a Ready node, exit `137` at `2026-12-04T01:09:07Z`, before confirming the stop at `2026-12-04T01:12:21.945828Z`. At exit, the operation was `applied_pending_verification` with zero verification requests and results. The replacement completed the same review job under new claim `13cff448-cb39-4c4d-b999-fe5ddd00edb3`. SQL confirmed one checkpoint thread and the same run and thread `run-79d417c8f90a4d4082f16e60a15bacbd`, one operation `op-5704227ca6ea496ea5f6e88d0d5e5d1d`, one revision advance `1 → 2`, one passing verification `verify-2f446039bae14dd7842d974af4676c9a` after eight verification HTTP requests, and one recovery record. Removed the temporary Jobs and database after saving the record. The CLI relied on operator attestation backed by Kubernetes evidence. |
 | Cloud SQL backup and disposable PostgreSQL restore | passed | PostgreSQL 16.16 dumped `api_debugger` through the existing API Pod's Cloud SQL proxy. Restored into `api_debugger_phase8_restore` in a separate, network-isolated local pgvector PostgreSQL 16 container. Restored rows matched the dump's source snapshot, including the completed smoke run, exact config revision `a74fa0cea1e01090ab2ad7c918cc7e38f9b540a5491a669766582d524192dcb7`, revision history `1, 2`, one passing verification, completed GCS export metadata, and the run's 17 checkpoints, 75 checkpoint blobs, and 114 checkpoint writes. Stopped the disposable container. The final archive is `$HOME/.local/state/api-debugger/backups/api-debugger-pg16-2026-12-03-final.dump` (363,831 bytes, SHA-256 `ed665ddde3885c9d652a2b5c8b5c6d4cfb0e350e371ec7bf1982a737c040d065`). The adjacent `.verified.json` contains the restore summary. |
-| Lab-only teardown preview | passed | `scripts/lab-down.sh project-d27e705f-8a98-409e-89f project-d27e705f-8a98-409e-89f-api-debugger-tfstate` checked the `lab/default.tfstate` backend and project and displayed `0 to add, 0 to change, 45 to destroy`. |
+| Lab-only teardown preview | passed | `scripts/lab-down.sh "$PROJECT_ID" "$TF_STATE_BUCKET"` checked the `lab/default.tfstate` backend and project and displayed `0 to add, 0 to change, 45 to destroy` (placeholder variables replace the original project and state bucket values). |
 | Focused checks | passed | Bash syntax, ShellCheck, eight teardown CLI cases using a Terraform stub, and `git diff --check` passed. Offline deployment, GCS export, and container path tests passed under Python 3.13.18 (**12 passed in 0.72s**) outside the sandbox after the sandboxed run stalled in the async API test. |
 | Lab teardown, recreate, and restore on recreated infrastructure | not_run | Manual teardown remains pending. The GKE API, MCP, and live worker deployments each had one ready replica, and Cloud SQL was `RUNNABLE`. |
 
@@ -564,6 +569,20 @@ Usage-based backup storage, logging, egress, and taxes are separate.
 | Recorded examples and benchmark | passed | Compared the sanitized webhook example with the Phase 8 backup restored in a disposable local database and checked the recovery example against the saved termination and verification record. Cross-checked both archived held-out score summaries and the seven follow-up review annotations. Offline `eval-validate` reported 36 cases, 20 templates, and 12 held-out cases. |
 | Repository links and formatting | passed | Checked repo-relative Markdown paths and section anchors and ran `git diff --check`. |
 
+### Post-Phase 9 hosted verification (2026-12-30)
+
+Verified on published commit `0bb079803b74b6ec3587c876d9f552b6aa58aaae`
+(`main`, GitHub Actions on 2026-12-30):
+
+| Check | Status | Recorded evidence and scope |
+| --- | --- | --- |
+| Build and offline quality | passed | [`quality.yml` run `52864414496`](https://github.com/Fatheras/api-debugging-agent/actions/runs/52864414496) (~4m41s): **695** offline Python tests, web build, deterministic preflight, `eval-validate`, both Pyright checks (`0` errors), and whitespace checks. |
+| Integration quality | passed | [`quality.yml` run `52864414496`](https://github.com/Fatheras/api-debugging-agent/actions/runs/52864414496) (~5m21s): **115** integration Python tests against PostgreSQL 16 + `pgvector`, loopback HTTP/MCP, and checksum-verified CPU embeddings (Gemini transport stubbed). |
+| Evaluation quality | passed | [`quality.yml` run `52864414496`](https://github.com/Fatheras/api-debugging-agent/actions/runs/52864414496) (~2m04s): all three deterministic `--stub --apply` splits (`development`, `validation`, `held-out`), semantic verification, and the hybrid retrieval Recall@5 quality gate (`0.85`) passed (keyword-only retrieval is reported as a comparison metric). |
+| Browser acceptance quality | passed | [`quality.yml` run `52864414496`](https://github.com/Fatheras/api-debugging-agent/actions/runs/52864414496) (~5m03s): **9** recorder regression tests and **7** serialized Playwright browser tests on a real cold-start `api-debugger-managed-demo` stack (ownership establishment, image build, readiness, acceptance tests, and teardown before final success reporting). |
+| Deployment checks | passed | [`deployment.yml` run `52864414407`](https://github.com/Fatheras/api-debugging-agent/actions/runs/52864414407): **12** deployment configuration tests, shell checks, offline Terraform validation, and Helm lint/render passed. |
+| Manual image release | not_run | Skipped by design on push (`workflow_dispatch` only). |
+
 ### Phase 0 environment and full-suite reproduction
 
 Run from the repository root using uv and the Python version in
@@ -614,25 +633,64 @@ without `--live-probe`.
 
 ## Deferred checks
 
-These checks remain `not_run` and are not blockers for deterministic Phase 1:
+Historical Phase 0–1 items below have been reconciled against subsequent
+verified runs above. Completed items remain linked to their verification
+records; open items remain `not_run` or limited as stated:
 
-- **Phase 5:** SQLAlchemy persistence type checks require its implementation.
-  The Phase 1 representative Pydantic/SDK check passed in the follow-up above.
-- **Phase 2:** Live Gemini acceptance of the discovered schemas and ordered
-  multi-call responses. The pinned SDK and stubbed provider path passed above.
-- **Phase 4:** Provider token-usage reporting, full agent-driven diagnosis and
-  repair, and evaluation against simpler baselines. The pagination repair
-  candidate is currently selected by the test.
-- **Phases 2 / 4 / 5:** Interleaved and nested correlation context, artifact and
-  trace-span redaction, and worker context propagation beyond the current sinks.
-- **Phase 5:** `Retry-After`, explicit cancellation during backoff/in-flight work,
-  overlapping claims, broader crash recovery and production grants. The tested
-  transport-timeout cancellation and controlled successful restart cover a
-  narrower boundary.
-- **Phases 5 / 8:** Restricted runtime role/object grants and cloud
-  artifact/identity checks need
-  their component implementations as detailed above. Applicable Phase 1 local
-  database/artifact/manifest CLI checks passed; they do not verify these later
-  components.
-- **Phase 8:** Other CPU targets, deployment container build/size/cold start/RSS,
-  uncached embedding bootstrap timing, and cloud identity/connectivity checks.
+### Resolved since the original Phase 0–1 record
+
+- **Phase 2 (live tool schemas and individual calls):** Live Vertex AI
+  validation, benchmark runs, and the December 2, 2026 GKE webhook run
+  exercised discovered tool declarations (including `enum` normalization for
+  `propose_config_patch`) and individual live tool interactions. See
+  [Phase 6 benchmark](#phase-6-held-out-benchmark-2026-11-29) and
+  [Phase 8 private GKE live smoke](#phase-8-private-gke-live-vertex-and-gcs-smoke-2026-12-02).
+  *(Dedicated live verification of ordered multi-call response handling remains
+  deferred below.)*
+- **Phase 4 (provider token usage and baseline comparison):** Usage reporting,
+  usage settlement, full synthetic diagnosis/repair flows, and deterministic
+  plus blind-search baselines were exercised in Phase 6. See
+  [Live model budget admission](#live-model-budget-admission-2026-11-29) and
+  [docs/evaluation.md](evaluation.md).
+- **Phase 5 (restricted runtime roles/grants and single-worker recovery):**
+  Non-DDL `app_runtime` role enforcement and confirmed-stop post-commit
+  recovery were verified locally and in GKE. See
+  [Phase 5 confirmed-stop worker recovery](#phase-5-confirmed-stop-worker-recovery-2026-11-29),
+  [Phase 8 private networking](#phase-8-private-networking-and-checkpoint-bootstrap-preparation-2026-11-30),
+  and [Phase 8 GKE recovery](#phase-8-gke-recovery-and-database-restore-2026-12-03).
+- **Phase 8 (container build, local cold start, GCS export, and GKE identity):**
+  Multi-stage non-root image build, container size/preflight, managed-demo
+  cold-start verification in hosted CI, `ARTIFACT_BACKEND=gcs` create-only
+  export/readback, and GKE Workload Identity connectivity passed. See
+  [Phase 8 container packaging](#phase-8-container-packaging-and-compose-smoke-2026-11-30),
+  [Phase 8 GCS export](#phase-8-gcs-sanitized-artifact-export-and-readback-2026-12-01),
+  and [Post-Phase 9 hosted verification](#post-phase-9-hosted-verification-2026-12-30).
+- **Hosted quality and browser CI:** Offline, integration, deterministic
+  evaluation, and cold-start Playwright browser acceptance jobs passed on
+  commit `0bb0798`.
+
+### Still deferred or limited
+
+- **Phase 5 (SQLAlchemy types):** `not_run` / not applicable — persistence uses
+  `psycopg` directly rather than SQLAlchemy.
+- **Phases 2 / 4 / 5 (observability and redaction):** Interleaved and nested
+  correlation context, trace-span redaction, and worker context propagation
+  beyond the implemented configuration, CLI, API, and export sinks remain
+  `not_run`.
+- **Phase 5 (broader runtime resilience):** `Retry-After` handling, explicit
+  cancellation during backoff/in-flight work, multi-replica/overlapping worker
+  claims, and automated crash recovery without operator stop attestation remain
+  `not_run` (Helm pins one worker with `strategy.type: Recreate`).
+- **Phase 2 (ordered multi-call response handling):** Dedicated live Gemini
+  verification of the stubbed ordered multi-call contract (matching call order
+  and IDs across mixed successful, failing, and pre-dispatch-rejected calls in
+  one turn) remains `not_run`.
+- **Phase 8 (build/runtime targets and CI release):** Non-`linux/amd64` CPU
+  targets, uncached embedding bootstrap timing, deployment container RSS/cold
+  start benchmarks, and manual GitHub-hosted image release (`workflow_dispatch`)
+  remain `not_run`.
+- **Live evaluation target and human review:** Neither live Vertex AI workflow
+  met the 80% held-out target in November 2026 (`0/21` each); no newer full
+  live held-out matrix has run since the December 1 retrieval/schema fixes, and
+  `137/144` follow-up attempts remain unreviewed (`116` lacking complete review
+  material).

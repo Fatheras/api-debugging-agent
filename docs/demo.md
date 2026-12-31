@@ -19,6 +19,69 @@ entries describe the previously verified Vertex AI run.
 | 5:35–6:25 | Keep the resolved report on screen. | Read the [recorded recovery](#recorded-recovery) below. Distinguish the injected worker stop from the live webhook run. |
 | 6:25–7:15 | Close on the report status. | Show the [held-out comparison](evaluation.md#held-out-comparison) and the [later scenario checks](evaluation.md#later-scenario-checks). The two live workflows each missed the held-out target. The successful webhook and restore checks cover individual scenarios. |
 
+## Visual evidence
+
+Sanitized captures from the local **scripted stub** console (`AGENT_MODE=stub`,
+`model_id=scripted-gemini`) are published under `docs/assets/demo/`. No
+operator credentials, browser storage entries, or local filesystem paths appear
+in the captures; the recording script starts capture only after authentication
+completes and `#operator-token-input` detaches from the DOM.
+
+| Asset | Dimensions / size | Source run and content |
+| --- | --- | --- |
+| [`webhook-demo-walkthrough.webm`](assets/demo/webhook-demo-walkthrough.webm) | `1440×900`, `70.8s`, `5 fps`, VP9 silent, `1.85 MB` | Continuous post-auth walkthrough (`run-6b86339c7e6848c1b015eb2de36fd813`, `resolved_verified`, `config_seq 1 → 2`). Click to download or play locally. |
+| [`01-clarification.png`](assets/demo/01-clarification.png) | `1440×900`, `168 KB` | Same run paused at `clarification_required` (`customer.created` vs `customer.updated`). |
+| [`02-review-proposal.png`](assets/demo/02-review-proposal.png) | `1440×1180`, `253 KB` | Same run at proposal review: diagnosis, exact `/event_type` diff, full receipt `evt-42-created`, and v1 contract excerpt. |
+| [`03-trial-legs.png`](assets/demo/03-trial-legs.png) | `1440×900`, `147 KB` | Earlier identical stub walkthrough (`run-3e61c1985ff148deb9174c1b8abad774`), chosen to retain the `Four-Leg Isolated Trial` heading above the aligned four-leg cards and approval buttons. |
+| [`04-verified-outcome.png`](assets/demo/04-verified-outcome.png) | `1440×1100`, `198 KB` | `run-6b86339c7e6848c1b015eb2de36fd813` report: `resolved_verified`, `config_seq 1 → 2`, `0.23s` apply + verify duration, and both passing checks. |
+| [`05-rejection-outcome.png`](assets/demo/05-rejection-outcome.png) | `1440×900`, `173 KB` | Separate reset run (`run-3b0628416e1d44419e35ab96045a7a19`): `diagnosed` / `proposal_rejected`, `config_seq` unchanged at `1`. |
+
+## Operational evidence
+
+The table below compiles verifiable measurements from committed execution
+records and published demo evidence without inventing missing values. Operator
+waiting time (approval delay or stop-confirmation attestation) is separated
+from agent/worker processing.
+
+| Field | Live GKE webhook (`resolved_verified`, Dec 2, 2026) | GKE post-commit recovery (`resolved_verified`, Dec 3, 2026) | Published stub console walkthrough (`resolved_verified`, Dec 30, 2026) |
+| --- | --- | --- | --- |
+| Run ref | `run-7a182cbe105242a6bc26b2a9078fa52e` | `run-79d417c8f90a4d4082f16e60a15bacbd` | `run-6b86339c7e6848c1b015eb2de36fd813` |
+| Backend / model | Live Vertex AI (`gemini-3.8-flash`) | Scripted stub (one-shot fault Job) | Scripted stub (`scripted-gemini`) |
+| Queue wait | Unavailable | Unavailable | Unavailable |
+| Investigation duration | Unavailable | Unavailable | Unavailable |
+| Apply + verify duration | Unavailable | Unavailable | `0.23s` (recorded `applied_at → completed_at` interval) |
+| Worker claims / attempts | Unavailable | 2 claims (initial `exit 137`, replacement completion) | Unavailable |
+| Operator wait / recovery gap | Unavailable | `~3m15s` termination (`01:09:07Z`) to stop confirmation (`01:12:21.95Z`); replacement processing duration unavailable | Operator review wait excluded from `apply + verify` |
+| Model / MCP usage | 6 Vertex turns (`27,186` tokens, `$0.02603850` charged), 11 MCP calls | Unavailable (stub fault test focused on post-apply recovery) | 4 model attempts, 3 MCP calls (`$0.2125` stub estimate) |
+| HTTP request usage | 18 trial HTTP, 8 verification HTTP | 0 verification HTTP before stop; 8 verification HTTP on recovery | 18 trial HTTP, 8 verification HTTP |
+| Config / outcome | `config_seq 1 → 2`, 1 operation, 1 verification, GCS `v3` export (`13` evidence objects) | `config_seq 1 → 2`, 1 operation, 1 verification, 1 recovery record | `config_seq 1 → 2`, 1 operation, 1 verification |
+| Source record | [webhook-report.md](examples/webhook-report.md), [compatibility.md](compatibility.md#phase-8-private-gke-live-vertex-and-gcs-smoke-2026-12-02) | [compatibility.md](compatibility.md#phase-8-gke-recovery-and-database-restore-2026-12-03) | [`04-verified-outcome.png`](assets/demo/04-verified-outcome.png) |
+
+**Measurement boundaries.** `applied_at → completed_at` is the recorded
+operation timestamp interval rather than exact transaction commit timing. The
+GKE recovery interval measures elapsed wall time between recorded container
+termination (`exit 137`) and operator stop confirmation; it is human
+attestation delay rather than worker recovery latency.
+
+**Distinguishing worker states, verification failures, and recovery errors:**
+
+- **Running or slow worker:** `app.jobs` shows `claimed` with an active worker
+  process or container; leave it running rather than invoking recovery.
+- **Confirmed stopped worker:** `app.jobs` remains `claimed` and external exit
+  evidence matches the exact PID/container/UID and claim time; run
+  `runs recover --confirm-stopped` to requeue the same job. A `claimed` row
+  alone does not prove a stalled worker.
+- **Failed verification:** the worker finished the job and persisted a failed
+  verification outcome. If a compare-and-swap confirms the applied revision is
+  still current, the prior configuration is restored as a new revision
+  (`verification_failed_restored`); if another edit landed first (including
+  when verification passed after a concurrent change), rollback is skipped and
+  the operation ends as `verification_failed_needs_attention`.
+- **Ambiguous mutation requiring recovery:** inconsistent or missing mutation
+  records during recovery park the job with `recovery_required` and
+  `recovery_error` for manual inspection instead of automatically re-applying
+  or rolling back.
+
 ## Recorded recovery
 
 In a separate GKE test, the **stub** worker applied the webhook diff and stopped

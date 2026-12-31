@@ -1,7 +1,7 @@
 [project]
 name = "api-debugger"
 version = "0.1.0"
-description = "Offline bootstrap and configuration preflight for the API debugging agent"
+description = "Evidence-based API integration debugging agent with isolated trial checks, operator approval, and post-apply verification"
 requires-python = "==3.13.*"
 dependencies = [
     "fastapi>=0.122,<1",

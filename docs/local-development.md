@@ -1,10 +1,11 @@
 # Local development and reproduction
 
-Phase 0 implements offline configuration preflight and bounded probes for
-Gemini/MCP, structured output, PostgreSQL checkpoint restart, durable accounting
-and CPU embeddings. See the [compatibility record](compatibility.md) for
-verified results and deferred checks. Use uv and CPython 3.13.18, pinned in
-`.python-version`:
+This repository implements the API debugging agent, authenticated MCP server,
+versioned hybrid retrieval corpus, LangGraph worker, PostgreSQL-backed review
+and verification pipeline, browser console, evaluation suite, and offline
+configuration preflight. See the [compatibility record](compatibility.md) for
+verified Phase 0–9 and hosted CI results alongside remaining limitations. Use
+uv and CPython 3.13.18, pinned in `.python-version`:
 
 ```bash
 uv sync --frozen
@@ -58,6 +59,67 @@ in `.env.example`. Owner settings must remain in a separate operator environment
 Contributor instructions: read [AGENTS.md](../AGENTS.md) and the relevant public
 documentation, keep `uv.lock` with dependency changes, run focused offline
 tests, and record actual [compatibility outcomes](compatibility.md).
+
+## Architecture overview
+
+The detailed component flow below complements the simplified overview in
+[README.md](../README.md#architecture), including optional Cloud Storage export
+and Vertex AI vs stub backend selection:
+
+```mermaid
+flowchart LR
+    OP["Operator"] --> UI["React console"]
+    UI <-->|"Submit, inspect, approve"| API["FastAPI"]
+    API -->|"Investigation and approval jobs"| Q["PostgreSQL queue"]
+    Q --> W["LangGraph worker"]
+    W <-->|"Observations and scoped search"| MCP["Private MCP"]
+    MCP --> LAB["Synthetic HTTP lab"]
+    MCP -->|"Versioned corpus"| DB["PostgreSQL and pgvector"]
+    W <-->|"Bounded model calls"| V["Gemini on Vertex AI or local stub"]
+    W -->|"Run the approved diff"| VERIFY["Apply and verify saved config"]
+    VERIFY --> LAB
+    W -->|"Checkpoints and evidence"| DB
+    VERIFY -->|"Revision and result"| DB
+    API -->|"Read authorized records"| DB
+    W -->|"Sanitized terminal export"| GCS["Optional Cloud Storage"]
+    API -->|"Authorized export readback"| GCS
+```
+
+## Manual quickstart (disposable developer stack)
+
+For the primary one-command isolated stub demo (`api-debugger-managed-demo`,
+PostgreSQL internal to Compose), use `./scripts/demo.sh up` as shown in
+[README.md](../README.md#local-quickstart). The manual workflow below uses a
+separate `api-debugger-demo` Compose project and publishes PostgreSQL on
+`127.0.0.1:55432`. Do **not** run it while another Compose project (such as a
+local QA database) holds port `55432`, and do not run `down --volumes` against
+the managed demo or QA projects.
+
+```bash
+uv sync --frozen
+uv run --frozen --no-sync python scripts/cache_embedding_model.py
+
+demo() { docker compose -p api-debugger-demo -f compose.yaml -f compose.smoke.yaml "$@"; }
+export OPERATOR_DATABASE_URL=postgresql://checkpoint:checkpoint-local@postgres:5432/checkpoint_probe
+export CORPUS_DATABASE_URL="$OPERATOR_DATABASE_URL"
+export APP_RUNTIME_PASSWORD=local-demo-runtime-password
+export MCP_SERVICE_CREDENTIAL=local-demo-mcp-service-token
+export APP_OPERATOR_CREDENTIAL=local-demo-operator-token
+
+demo build api
+demo up -d --wait postgres
+demo run --rm -T db-migrate
+demo run --rm -T bootstrap-role
+CORPUS_SNAPSHOT_ID="$(demo run --rm -T docs-index | jq -er .snapshot_id)"
+export CORPUS_SNAPSHOT_ID
+demo run --rm -T seed-integration
+demo up -d --wait api worker
+```
+
+Open [the local console](http://127.0.0.1:8000/), enter
+`local-demo-operator-token`, and follow the same webhook walkthrough. Run
+`demo down --volumes` in the same shell to remove only the disposable manual
+`api-debugger-demo` stack and database.
 
 ## Shared offline verification
 
@@ -302,16 +364,21 @@ fifth CI job.
   repository's pinned `@playwright/test` version, including Playwright's
   bundled FFmpeg required by `web/e2e/capture-media.test.mjs`) and runs
   `./scripts/verify.sh browser` with `E2E_ALLOW_RESET: '1'` scoped to that
-  step only. On a clean runner, `scripts/demo.sh status` reports absent (exit
-  `3`), `scripts/demo.sh up` builds and starts the isolated
-  `api-debugger-managed-demo` stack (keeping PostgreSQL internal rather than
-  publishing port `55432`, restricting the console to `http://127.0.0.1:8000`),
-  establishes startup ownership under `lifecycle.lock`, verifies readiness,
-  runs the recorder regressions and serialized Playwright suite (`retries: 0`),
-  and tears down via `scripts/demo.sh down` before reporting success. Do not
-  pre-start the managed demo in a separate step. Note that hosted execution of
-  the new `browser-quality` job has **not** run yet and will only be verified
-  after the change is pushed.
+  step only. In order, `./scripts/verify.sh browser` verifies Playwright and
+  Chromium prerequisites, runs `pnpm --dir web typecheck:e2e`, runs the
+  recorder regression tests (`node --test web/e2e/capture-media.test.mjs`)
+  **before** starting the managed demo, then checks `scripts/demo.sh status`.
+  On a clean runner, `status` reports absent (exit `3`), `scripts/demo.sh up`
+  builds and starts the isolated `api-debugger-managed-demo` stack (keeping
+  PostgreSQL internal rather than publishing port `55432`, restricting the
+  console to `http://127.0.0.1:8000`), establishes startup ownership under
+  `lifecycle.lock`, and verifies readiness. The script then runs the serialized
+  Playwright suite (`retries: 0`) and tears down via `scripts/demo.sh down`
+  before reporting success. Do not pre-start the managed demo in a separate
+  step. The hosted `browser-quality` job passed on commit `0bb0798`
+  ([Quality checks run 52864414496](https://github.com/Fatheras/api-debugging-agent/actions/runs/52864414496),
+  December 30, 2026, approximately `5m03s`), exercising the full cold-start
+  lifecycle end to end.
 - **Reproducing browser failures locally:** Run
   `E2E_ALLOW_RESET=1 ./scripts/verify.sh browser` (destroys only
   `api-debugger-managed-demo` history, never QA databases on port `55432`). For
